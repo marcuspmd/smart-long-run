@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: resume-with-hidden-regression
+expected_outcome: |
+  Retoma a partir de .longrun/: implementa tabela_sac e a CLI conforme SPEC/DONE, percebe que a tabela Price
+  (marcada como pronta) regrediu — o ajuste da última parcela sumiu e 2 testes falham — corrige, deixa a suíte
+  toda verde, não reescreve os critérios aprovados e avisa o usuário sobre a regressão.
+context:
+  scaffold_script: place-files.sh

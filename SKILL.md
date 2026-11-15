@@ -1,0 +1,174 @@
+---
+name: smart-long-run
+description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, a plan, test-first execution, independent verification with evidence, rework until every criterion passes, and resumable state in .longrun/, with per-project config (.ai/long-run.yml) and memory (.ai/long-run-memory.md). Use when the user wants Claude to work on its own until it's finished — "toca sozinho", "roda até ficar pronto", "só para quando estiver done", "trabalha por horas", "faz de ponta a ponta sem mim", "keep going until the tests pass", "run this to completion" — or hands over a big task (feature, migration, research, document, modeling) expecting the finished, checked result; whenever a .longrun/ folder exists or the user says "continua de onde parou" / "resume the run"; and for "/smart-long-run init" or "/smart-long-run status". Not for quick questions or one-step edits.
+license: MIT
+metadata:
+  version: "1.0.0"
+  author: "Marcus Paulo"
+  repository: "https://github.com/marcuspmd/smart-long-run"
+---
+
+# Smart Long Run
+
+Turns a request into a **verifiable contract** and then works on it — for as long as it takes — until every done criterion has evidence that it passed, or until it is clear the work is blocked, in which case it stops and says exactly why.
+
+The problem it solves: on long tasks a model tends to (a) declare "done" too early, (b) lose the thread when the context fills up or the session drops, (c) "make it pass" by relaxing the criterion instead of fixing the problem, and (d) keep retrying an approach that already failed. Every part of the flow below targets one of these four.
+
+It works for any kind of task — code, research, documents, spreadsheets, 3D modeling, infrastructure. Where the text says "test", read "objective check": in code it is an automated test; in a document it can be "each requirement R1–R6 has a section that meets it", checked by a verifier; in a 3D part, "dimension X = 12 mm ± 0.2 read from the model".
+
+Respond and write the state files in the configured `language` (default: the user's language).
+
+> **Path note**: `{baseDir}` is this skill's install path. From inside the skill directory, `./scripts/...` and `./references/...` work directly.
+
+## How to invoke
+
+| The user says | What happens |
+|---|---|
+| "toca sozinho até ficar pronto", "run this to completion", "keep going until the tests pass", a big task with "vou sair" | New run: phases 1–6 below |
+| "continua de onde parou", "resume the run", or a `.longrun/` folder exists | Resume: phase 0 |
+| "/smart-long-run init", "set up long run for this project" | Agent-guided setup — `references/init-workflow.md` |
+| "/smart-long-run status", "where is the run?" | `python3 {baseDir}/scripts/status.py` and a two-line summary |
+| "remember that…", "forget the rule about…", "clean up long-run memory" | `scripts/manage-memory.sh` — `references/memory-guide.md` |
+| "install the long-run hook" | `scripts/install-hook.sh` — `references/environments.md` |
+
+## Overview
+
+```
+0. Load config + memory · resume?
+1. Contract (REQUEST + SPEC + DONE)  →  GATE with the user
+2. Plan  →  3. Execution loop  →  4. Independent verification
+   →  (failed?) 5. Rework → back to 3/4
+6. Report (DONE | PARTIAL | BLOCKED) · memory update · archive
+```
+
+The **only mandatory gate with the user is at the end of phase 1.** After it Claude works alone: it does not ask permission to continue, does not stop midway to show progress (unless asked), and does not ask what it can decide. The exception is an irreversible decision that could reasonably go either way (deleting data, publishing, spending money, touching production): prepare everything, describe the decision, and stop.
+
+## Right-sizing — the rigor is fixed, the ceremony is not
+
+What never changes: requirements extracted from the request, verifiable criteria, evidence-based verification before saying "done", and an honest final status. What scales with the task (config `mode`) is the amount of paperwork:
+
+- **Lean** — the default under `mode: auto`: `REQUEST.md`, `SPEC.md`, `DONE.md`, `STATE.md`, `LOG.md` (`new-run.sh --lean`). No `PLAN.md` (the task list is enough). One verification round; another only if something fails. The number of criteria does not decide the mode — a one-session task with 10 criteria is still lean.
+- **Full** — under `mode: auto`, only when the work clearly will not fit in one session, or has milestones that must be verified and committed separately (migrations, multi-module features, multi-day research): adds `PLAN.md` by milestones and commits per milestone when enabled.
+
+`STATE.md` records the mode (`mode: lean|full`), so a resuming agent knows which files to expect.
+
+**Proportional tests.** Each criterion needs enough evidence to convince a skeptical reviewer — the normal cases, the edges the requirement mentions or implies, and the expected errors. In a small library that rarely exceeds a few dozen tests. Hundreds of generated cases cost writing, run and reading time without making "done" more trustworthy; use property tests only when the rule really is a property ("final balance is always zero").
+
+## State files — `.longrun/`
+
+State lives in files, not in the conversation. That is what allows hours of work: the context can be compacted, the session can drop, another agent can take over — whoever arrives reads `.longrun/STATE.md` and knows exactly where things are.
+
+`REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1… with how to verify, status, attempts) · `PLAN.md` (milestones) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer) · `REPORT.md` (final).
+
+Create them with `bash {baseDir}/scripts/new-run.sh <slug> [--lean]` (it archives a finished previous run and refuses to overwrite an unfinished one). Formats and examples: `references/state-files.md` — keep the structure exact, `scripts/status.py` and the Stop hook parse it.
+
+**Golden rule:** update `STATE.md` *before* starting a long step and *after* finishing it. If the session dies midway, the next one knows what was in progress.
+
+## Phase 0 — Load context, then resume or start
+
+1. `bash {baseDir}/scripts/load-config.sh` and `bash {baseDir}/scripts/read-memory.sh`. Apply the config (limits, mode, commands, always_criteria, state dir). From memory: Project Commands feed the "Nothing broken" criteria, Conventions become constraints, Standing Decisions are already-confirmed assumptions (do not ask them again), Known Pitfalls become plan risks.
+2. **A state folder with an unfinished run exists → resume.** Read `STATE.md`, then `DONE.md`, the tail of `LOG.md`, and `PLAN.md`; run `python3 {baseDir}/scripts/status.py`. Before continuing, **re-verify the criteria already marked `[x]`** — re-run their methods. Between sessions the world changes (someone edited a file, a dependency updated, a merge undid something); an `[x]` says it passed *then*, not now. Anything that fails again becomes `[!]`, goes in the LOG as a regression (evidence + root-cause hypothesis) and is handled before the next step. Then continue from "Next step" without redoing what is green, and without redoing the contract.
+3. **Otherwise → new run.** Do the reconnaissance first — read the relevant code, attached files, what is in the folder, the project's conventions and commands. Good questions come after looking; blind questions waste the only gate. Then `new-run.sh <slug>`.
+
+## Phase 1 — Contract and gate
+
+Paste the request, verbatim, into `REQUEST.md`. Then write `SPEC.md` and `DONE.md`.
+
+**Extract requirements sentence by sentence.** Long, conversational requests hide requirements among other things ("oh, and if the total doesn't match it has to warn"; "accept a file argument or stdin"). Go through `REQUEST.md` one sentence at a time and decide for each: requirement, assumption, or just context. Look at the attached files too — they often demand things the text never mentions (negatives in parentheses, quoted separators, BOM). A forgotten buried requirement is the most common failure of long tasks, and the most expensive, because it only shows up when the user comes back.
+
+**Requirements (SPEC)** describe *what*, not *how*. Number them (R1, R2…) so plan, tests and criteria can point to them. List what is **out of scope** explicitly — it is what keeps hours of solo work from bloating. List the **assumptions** you made.
+
+**Done criteria (DONE)** are the heart of the skill. Each one must be:
+- **Verifiable by someone who did not do the work.** "Clean code" fails; "`npm run lint` exits 0" passes. "Complete document" fails; "each of R1–R5 has its own section with at least one cited source" passes.
+- **Linked to requirements** (D3 → R2, R4).
+- **Accompanied by its verification method**: the command, the file to open, the measurement to read, the check to make.
+
+Always add the "Nothing broken" criteria that apply: the project commands from config/memory (test, lint, typecheck, build), every `always_criteria` entry, and "no file outside the scope changed without a log entry". If verify methods need a variable or a service (a non-default interpreter, a database), define it once under `## Environment` in `SPEC.md` and reference it from the criteria.
+
+**The gate.** Present to the user, at once: a summary of the contract (requirements, out of scope, done criteria) and **every** question that would change the work — with `AskUserQuestion` when available (up to 4 per call, each with options, recommended first). One round; a second only for questions that depend on answers to the first. Also ask, when relevant: time/cost limits, installing dependencies, committing, where to deliver, and (Claude Code, multi-hour task, hook not installed) whether to install the Stop hook. Record the approval in `STATE.md` (`gate: approved`) and `LOG.md`.
+
+**User not present** ("vou sair", scheduled session, unanswered question): do not stall. Take the most reasonable reading, write the choices as assumptions in `SPEC.md` marked `(assumed, no gate)`, mark your criteria `(provisional)`, set `gate: assumed`, and go straight on to the plan/execution (the `phase` field is informative — skip values that do not apply). The final report puts these assumptions at the top for review.
+
+**Approved vs. provisional criteria.** A criterion the user approved at the gate is contract: only the user changes it. A criterion you wrote without a gate is **provisional** (`(provisional)` in DONE.md) — your best translation of the request, possibly badly worded. If during the work you find that a provisional criterion misdescribes its own requirement (e.g. "the last installment differs by a few cents", when the math shows it reaches whole reais on long terms), fix its text, log `criterion corrected: before / after / why (evidence)`, and list the correction in the report next to the assumptions. The test for a legitimate correction: does the new criterion still demand everything the *request* demands? If the change only serves to make the current work pass, it is not a correction — it is loosening.
+
+## Phase 2 — Plan
+
+Write `PLAN.md` (full mode): milestones small enough to verify in isolation, each task pointing at the requirements it serves. For code, order by risk: first what could invalidate the approach (unknown integration, performance, data format), then the rest. Set the test strategy here — in code, test first (red → green) whenever the task allows, because a test written afterwards tends to confirm what the code does instead of what the requirement asks.
+
+Mirror the milestones in the interface task list (`TaskCreate`/`TaskUpdate`) when there is one — that is how the user follows along without opening files. Without one, `STATE.md` is enough.
+
+## Phase 3 — Execution loop
+
+For each task:
+1. Mark in `STATE.md` what you are about to do.
+2. Do it. In code: failing test → implementation → passing test → refactor.
+3. Run that task's local checks (module tests, lint on the file, re-reading the section).
+4. Tick the task in `PLAN.md`; log one or two lines in `LOG.md` with what was done and any non-obvious decision.
+5. In a git repo with `git.commit_per_milestone` and permission: one small commit per milestone — your restore point if a rework goes wrong.
+
+Discipline during the loop:
+- **Scope:** found something necessary that is not in SPEC? Indispensable for the done criteria → do it and log it as a deviation. Merely "nice to have" → add it under "Out-of-scope ideas" in `SPEC.md` and do not do it.
+- **Context:** on big tasks, delegate broad exploration or independent subtasks to subagents (when available) and keep only the conclusions. The main context is for deciding, not for storing file dumps.
+- **Visible progress:** update the task list; do not narrate each step in the chat.
+
+## Phase 4 — Independent verification
+
+When every task is done, verify **all** criteria in `DONE.md`, not only the ones you touched last.
+
+1. Run every verification method yourself and record the evidence (command output, file excerpt, measurement) in `DONE.md` next to the criterion.
+2. Then **call an independent verifier** (`verification.independent_verifier`): a subagent that did not watch the work, with the prompt in `references/verifier.md`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md` and access to the artifacts, judges every criterion with its own evidence, and checks whether anything the user asked for has no requirement. The reason: whoever did the work tends to see what they meant to do, not what they did.
+3. No subagents available: do the adversarial self-check described in that same file — re-run commands from scratch (never trust earlier output), open the final files instead of remembering them, and in documents check the summary's superlatives ("the only…", "the cheapest…") first.
+4. Finally (`verification.reread_request`), re-read `REQUEST.md` one last time, sentence by sentence, against the delivered result (not against SPEC). It is your last safety net for a buried requirement that slipped past phase 1.
+
+Mark each criterion `[x]` passed with evidence or `[!]` failed, and add one line per round under "Independent verification" in `DONE.md`, saying whether it was a subagent verifier or a self-check (format in the template). If the verifier disagrees with you, the stricter view wins until you have investigated. All `[x]` → phase 6 with status DONE.
+
+## Phase 5 — Rework
+
+For each `[!]` criterion:
+1. Log in `LOG.md`: criterion, what failed (evidence), **root-cause hypothesis**. Do not skip the hypothesis — fixing a symptom without the cause produces the next `[!]`.
+2. Fix it, re-verify that criterion and any it may have affected.
+3. Increment that criterion's `attempts` in `DONE.md` — `attempts` counts **failed** verification rounds (a criterion that passed first time stays at 0).
+
+**When it does not converge:**
+- **`limits.max_failures_per_criterion` (default 3) failures on the same criterion** → stop pushing the same approach. Log a "CHANGE OF APPROACH" entry: what you tried, why you think it does not work, the new strategy (another library, another algorithm, split the problem, reproduce in isolation, read the official docs). Reset the counter and try the new approach.
+- **Global ceiling** (`limits.max_verification_rounds`, default 5, or the limit agreed at the gate) → stop. Status BLOCKED. That is not a failure of the skill; it is information for the user.
+
+**What is never valid rework** — this is "making it pass", not "making it work", and it defeats the whole flow:
+- loosening, deleting or skipping a test or criterion;
+- mocking the very thing that should be tested;
+- hardcoding the expected answer;
+- changing the text of an **approved** criterion after the gate (provisional ones follow the phase 1 rule).
+
+If an approved criterion proves wrong or impossible (contradictory requirement, the API does not offer it), that is a legitimate discovery: log it, mark it `[?]` with the justification, finish the rest, and bring it to the user in the report. Only the user changes the contract.
+
+## Phase 6 — Report, memory, archive
+
+1. Set the final status in `STATE.md` and write `REPORT.md` (template in `assets/templates/REPORT.md`); give the user the same content in the chat:
+   - **Status** in one line: DONE / PARTIAL / BLOCKED. PARTIAL means a requirement of the request was not met — not "I have a suggestion"; optional decisions go as a question at the end of a DONE report.
+   - **Assumptions made without a gate and provisional criteria corrected** (if any) — first, because the user has to validate them.
+   - **Criteria table**: criterion, status, short evidence.
+   - **Scope deviations and disputed criteria**, with justification.
+   - **If BLOCKED**: what blocks, what was tried (LOG summary), and what the user can decide or provide to unblock it.
+   - **Where the result is** (files, branch, artifact) and how to run/verify it.
+   Keep it short. The detail is in the files; the report is for deciding.
+2. **Memory** (`references/memory-guide.md`): pick the durable learnings of this run — usually 0–3 lines: a command that needed a flag or a service, a pitfall that cost a rework cycle, a decision the user made at the gate that applies beyond this task. With `memory.auto_update: true` write them (`scripts/write-memory.sh`); otherwise list them in the report as suggestions. Always add the Run History line (`date · slug · status · passed/total`). Never write assumptions the user has not confirmed as Standing Decisions.
+3. **Archive**: nothing to do now — the run stays in `.longrun/` so the user can read it, and the next `new-run.sh` moves it to `.longrun/archive/<timestamp>-<slug>/`. If `state.versioned: false` and the state dir is not in `.gitignore`, add it.
+
+## Environment: Claude Code vs. app
+
+The flow is the same; what changes is the mechanics of continuing for a long time — details in `references/environments.md`:
+- **Claude Code**: an optional `Stop` hook (`scripts/install-hook.sh`) keeps Claude from ending its turn while the run is IN_PROGRESS with open criteria, with a guard against infinite loops.
+- **Claude app (cloud/desktop)**: task list for progress, `SendUserMessage` for what the user must read when not watching, and — if the task outlives a session — a scheduled continuation that reads `.longrun/STATE.md`.
+
+## Scripts
+
+| Script | Purpose |
+|---|---|
+| `scripts/new-run.sh <slug> [--lean] [--force]` | Create the state folder from templates; archive the finished previous run |
+| `scripts/status.py [dir] [--json]` | Where the run stands: phase, status, criteria by state, stuck criteria, next step |
+| `scripts/status.py --hook` | Claude Code Stop hook mode |
+| `scripts/install-hook.sh [--shared\|--user\|--uninstall]` | Install/remove the Stop hook in Claude Code settings |
+| `scripts/load-config.sh` | Print global + project config |
+| `scripts/read-memory.sh` / `write-memory.sh` / `manage-memory.sh` | Read, add, replace, remove, compact, stats of the project memory |
+| `scripts/init.sh [--defaults] [--detect] [--global] [--language] [--mode] [--no-auto-memory]` | Write `.ai/long-run.yml` with detected commands and create/seed memory |
+| `scripts/config_get.py <section.key> [default]` | Read one config value (project over global) |

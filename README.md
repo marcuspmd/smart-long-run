@@ -1,0 +1,192 @@
+# smart-long-run
+
+Hand a big task to your AI agent and get it back **done and verified** — not "probably done".
+
+`smart-long-run` turns a request into a verifiable contract (requirements + done criteria), works on it test-first for as long as it takes, has an **independent verifier** check every criterion with evidence, reworks until everything passes (or stops with a clear BLOCKED report), and keeps all state in files so the work survives context compaction, dropped sessions and a different agent picking it up tomorrow.
+
+Works for any kind of task: features, migrations, bug hunts, research documents, spreadsheets, 3D models.
+
+---
+
+## Why it exists
+
+On long tasks, agents fail in four predictable ways:
+
+| Failure | What the skill does |
+|---|---|
+| Declares "done" too early | Done = every criterion in `DONE.md` has evidence, confirmed by an independent verifier that re-runs everything |
+| Loses the thread when the context fills or the session drops | All state lives in `.longrun/` (`STATE.md` is the resume pointer); resuming re-verifies what was green |
+| "Makes it pass" by loosening tests | Weakening, skipping or mocking the thing under test is explicitly not rework; approved criteria can only be changed by the user |
+| Keeps retrying a failed approach | 3 failures on one criterion force a logged change of approach; a global round limit ends in an honest BLOCKED report |
+
+Plus: requirements are extracted **sentence by sentence** from the verbatim request, so the one buried in the middle of a long message ("oh, and it must exit with code 2 if the totals don't match") is not lost.
+
+---
+
+## Install
+
+```bash
+# Project-level
+npx skills add marcuspmd/smart-long-run
+
+# Global (every project)
+npx skills add marcuspmd/smart-long-run -g
+```
+
+Or copy this folder to `.claude/skills/smart-long-run/` (project) or `~/.claude/skills/smart-long-run/` (global).
+
+---
+
+## Usage
+
+### Natural language
+
+```
+toca sozinho até ficar pronto: <task>
+run this to completion, I'll be away
+keep going until all tests pass
+continua de onde parou
+```
+
+### Slash commands
+
+```
+/smart-long-run <task>
+/smart-long-run init       # agent-guided project setup
+/smart-long-run status     # where the current run stands
+```
+
+---
+
+## Quick setup
+
+```bash
+bash scripts/init.sh             # interactive: language, mode, detected test/lint/typecheck/build commands
+bash scripts/init.sh --defaults  # no questions
+bash scripts/install-hook.sh     # Claude Code: Stop hook that keeps the run going until done (optional)
+```
+
+---
+
+## What happens in a run
+
+```
+0. Load config + memory · resume?
+1. Contract: REQUEST (verbatim) → SPEC (R1…) → DONE (D1…, each with how to verify)  →  one gate with the user
+2. Plan by milestones (risk first, test-first)
+3. Execution loop (STATE.md updated before/after each step)
+4. Independent verification (subagent, or adversarial self-check) + final re-read of the request
+5. Rework with root-cause hypotheses · change of approach after 3 failures · BLOCKED after 5 rounds
+6. Report (DONE | PARTIAL | BLOCKED) · durable learnings → project memory · run archived on the next start
+```
+
+If you are away ("vou sair"), it does not stall at the gate: it records its assumptions, marks its criteria as *provisional*, and puts both at the top of the report for you to review.
+
+### State folder
+
+```
+.longrun/
+├── REQUEST.md   # the request, verbatim
+├── SPEC.md      # requirements, out of scope, assumptions
+├── DONE.md      # - [x] D1 (R1) — ... | verify: npm test | attempts: 1
+├── PLAN.md      # milestones (full mode)
+├── LOG.md       # attempts, failures, root causes, approach changes
+├── STATE.md     # phase · status · next step  ← resume pointer
+├── REPORT.md    # final report
+└── archive/     # previous runs
+```
+
+```bash
+python3 scripts/status.py
+# smart-long-run: ./.longrun  (run: consignado-lib)
+#   phase: verification  |  status: IN_PROGRESS  |  gate: approved  |  round 1/5
+#   criteria: 4/6 passed, 1 failed, 1 pending, 0 disputed
+#     - D2 [failed, 2 att.] (R2) — rejects installments above 35% of net salary
+#     - D6 [pending, 0 att.] README example runs
+#   next step: fix margin on net salary, re-run D2 and D4
+```
+
+---
+
+## Configuration (`.ai/long-run.yml`)
+
+```yaml
+language: "pt-BR"
+mode: "auto"                      # auto | lean | full
+
+limits:
+  max_verification_rounds: 5
+  max_failures_per_criterion: 3
+  max_hook_continues: 30
+
+verification:
+  independent_verifier: true
+  reread_request: true
+
+commands:                         # become "nothing broken" criteria in every run
+  test: "composer test"
+  lint: "vendor/bin/pint --test"
+  typecheck: "vendor/bin/phpstan analyse"
+  build: ""
+
+always_criteria:
+  - "smart-code-review returns no blocking findings"
+
+state:   { dir: ".longrun", versioned: true, archive: true }
+git:     { commit_per_milestone: false }
+memory:  { file: ".ai/long-run-memory.md", auto_update: true }
+```
+
+Global defaults go in `~/.ai/long-run.yml`. See [`references/config-guide.md`](references/config-guide.md).
+
+---
+
+## Project memory (`.ai/long-run-memory.md`)
+
+What one run learns, the next one knows: how to run the tests (and which services they need), conventions, decisions you made at a gate, pitfalls that cost a rework cycle, and a one-line history of every run.
+
+```bash
+bash scripts/read-memory.sh
+bash scripts/write-memory.sh -s "Known Pitfalls" -e "TS 7 rejects moduleResolution Node10; use NodeNext"
+bash scripts/manage-memory.sh --stats | --compact | --remove "text" | --replace "old" --with "new"
+```
+
+See [`references/memory-guide.md`](references/memory-guide.md).
+
+---
+
+## Claude Code Stop hook
+
+```bash
+bash scripts/install-hook.sh            # .claude/settings.local.json (personal)
+bash scripts/install-hook.sh --shared   # .claude/settings.json (team)
+bash scripts/install-hook.sh --user     # ~/.claude/settings.json (all projects)
+bash scripts/install-hook.sh --uninstall
+```
+
+While a run is `IN_PROGRESS` with open criteria, Claude cannot end its turn — it is told to re-read `STATE.md` and continue. It never blocks without a run, when the run is DONE/PARTIAL/BLOCKED/WAITING_USER, or after 30 forced continuations without progress. See [`references/environments.md`](references/environments.md).
+
+---
+
+## Evals
+
+`evals/` holds the test cases used to develop the skill (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests). With Claude Code ≥ 2.1.269:
+
+```bash
+claude plugin eval . --allow-tools Write,Edit,Bash --scaffold
+```
+
+In development runs, the skill matched the baseline on the basics and won on edge-case robustness (a malformed line that swallowed valid rows), numerical consistency and an auditable trail, at roughly 1.2–1.9× the time. Use it for tasks where being right matters more than being fast.
+
+---
+
+## Works well with
+
+- [`smart-plan-review`](https://github.com/marcuspmd/smart-plan-review) — review the plan before the run starts.
+- [`smart-code-review`](https://github.com/marcuspmd/smart-code-review) — add it to `always_criteria` to review the diff before "done".
+
+---
+
+## License
+
+MIT © Marcus Paulo

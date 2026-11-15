@@ -1,0 +1,39 @@
+# smart-long-run configuration — project: .ai/long-run.yml · global: ~/.ai/long-run.yml
+# Project values win over global; lists are merged (global first). See references/config-guide.md.
+
+# Language for state files, reports and messages ("pt-BR", "en", ...)
+language: "{{LANGUAGE}}"
+
+# auto: pick lean or full by task size · lean: minimal files, 1 verification round · full: every file, milestones
+mode: "auto"
+
+limits:
+  max_verification_rounds: 5      # full verification rounds before BLOCKED
+  max_failures_per_criterion: 3   # failures on the same criterion before a forced change of approach
+  max_hook_continues: 30          # Claude Code Stop hook: forced continuations without progress
+
+verification:
+  independent_verifier: true      # use a subagent when the environment has one
+  reread_request: true            # final sentence-by-sentence pass over REQUEST.md
+
+# Project commands — used for the "nothing broken" criteria. Empty = not applicable.
+commands:
+  test: "{{CMD_TEST}}"
+  lint: "{{CMD_LINT}}"
+  typecheck: "{{CMD_TYPECHECK}}"
+  build: "{{CMD_BUILD}}"
+
+# Extra done criteria added to every run (e.g. "phpstan level 8 passes", "no new TODOs")
+always_criteria: []
+
+state:
+  dir: ".longrun"
+  versioned: true                 # false → add the state dir to .gitignore
+  archive: true                   # move finished runs to <dir>/archive/
+
+git:
+  commit_per_milestone: false     # true → small commit per milestone (only with permission)
+
+memory:
+  file: ".ai/long-run-memory.md"
+  auto_update: true               # write durable learnings at the end of each run (false → only suggest)

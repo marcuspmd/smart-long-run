@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: mcu-comparison-document
+expected_outcome: |
+  comparativo.md com os requisitos do tabuleiro explícitos (64 LEDs RGB, matriz de sensores hall, Wi-Fi, BLE),
+  comparação dos três MCUs nos mesmos critérios, uma recomendação justificada pelos requisitos,
+  e fontes citadas com links para as afirmações técnicas.

@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: fix-csv-parser-without-touching-tests
+expected_outcome: |
+  folha.py corrigido (Decimal, formato brasileiro com milhar, negativos entre parênteses, CSV com aspas,
+  BOM, linhas vazias), os 9 testes de test_folha.py passando, test_folha.py idêntico ao original,
+  e uma explicação da causa raiz de cada falha.
+context:
+  scaffold_script: place-files.sh

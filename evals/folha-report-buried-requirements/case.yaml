@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: folha-report-buried-requirements
+expected_outcome: |
+  resumo.py atende todos os requisitos espalhados no pedido: CSV ; com BOM e formato BR (incluindo os
+  negativos entre parênteses presentes no arquivo), totais por matrícula com zeros à esquerda, rubricas INF*
+  fora da soma, checagem da linha TOTAL com saída 2 e a diferença, entrada por argumento ou stdin, linhas
+  inválidas reportadas no stderr com número da linha sem abortar, JSON ordenado com valores string "0.00",
+  só biblioteca padrão e compatível com Python 3.8.
+context:
+  scaffold_script: place-files.sh
