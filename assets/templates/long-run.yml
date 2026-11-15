@@ -11,6 +11,18 @@ limits:
   max_verification_rounds: 5      # full verification rounds before BLOCKED
   max_failures_per_criterion: 3   # failures on the same criterion before a forced change of approach
   max_hook_continues: 30          # Claude Code Stop hook: forced continuations without progress
+  max_duration: ""                # default active-time budget per run ("90m", "3h"); "" = no limit (the gate can set one)
+  max_tokens: 0                   # default token budget per run ("500k", "5M"): input + output + cache writes; 0 = no limit
+  budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
+  max_parallel_agents: 2          # subagents running at once (scripts/resources.py lowers it to 1 under load)
+
+# Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
+models:
+  explore: "haiku"                # read-only search, locating files, summarizing docs/logs
+  mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
+  implement: "sonnet"             # coding / writing against a clear spec
+  complex: "opus"                 # architecture, hard debugging, the retry after a change of approach
+  verifier: "opus"                # independent verifier (never weaker than what did the work)
 
 verification:
   independent_verifier: true      # use a subagent when the environment has one

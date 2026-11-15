@@ -9,8 +9,9 @@
 | `DONE.md` | done criteria (D1…), each with *how to verify*, status and attempts | criteria: phase 1 (provisional ones may be corrected, see SKILL.md); status: phases 4–5 |
 | `PLAN.md` | milestones and tasks linked to requirements, with checkboxes | phase 2, ticked in phase 3 (skipped in lean mode) |
 | `LOG.md` | append-only diary: attempts, failures, root-cause hypotheses, decisions, approach changes | always (append at the end) |
-| `STATE.md` | resume pointer: run, phase, status, round, gate, in progress, next step | before and after every significant step |
+| `STATE.md` | resume pointer: run, phase, status, round, gate, budget, in progress, next step | before and after every significant step |
 | `REPORT.md` | final report | phase 6 |
+| `usage.json` | sessions of the run, phase snapshots, end mark — machine-written by `scripts/usage.py` and the Stop hook | every checkpoint; never edit by hand |
 
 Finished runs are moved to `.longrun/archive/<timestamp>-<slug>/` by the next `new-run.sh` (when `state.archive: true`).
 
@@ -23,11 +24,16 @@ Finished runs are moved to `.longrun/archive/<timestamp>-<slug>/` by the next `n
 
 run: consignado-lib
 phase: execution          # contract | gate | plan | execution | verification | rework | report
-status: IN_PROGRESS       # IN_PROGRESS | WAITING_USER | DONE | PARTIAL | BLOCKED
+status: IN_PROGRESS       # IN_PROGRESS | WAITING_USER | DONE | PARTIAL | BLOCKED | PAUSED
 mode: full                # lean | full
 verification_round: 1
 max_rounds: 5
 gate: approved            # pending | approved | assumed (user absent)
+started: 2026-11-15 13:05
+budget_time: 3h           # "90m", "3h", "1h30m" | none
+budget_tokens: 5M         # "500k", "5M" | none — input + output + cache writes
+budget_since:             # set when a PAUSED run resumes with a new budget (empty = started)
+stop_reason: none         # none | time_limit | token_limit
 updated: 2026-11-15 14:32
 
 ## In progress
@@ -38,6 +44,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 ```
 
 `WAITING_USER` only during the gate or an irreversible decision; the Stop hook lets Claude stop in that status.
+`PAUSED` only when the budget ran out (`stop_reason` says which); it is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
 
 ## DONE.md — criterion line format
 
@@ -86,8 +93,17 @@ Tried: ... Why it does not work: ... New strategy: ...
 
 ## 2026-11-15 16:50 — REGRESSION on resume (D2)
 D2 was [x] on 11-12 but fails now (balance 0.06). Hypothesis: last-installment adjustment lost after that session.
+
+## 2026-11-15 14:05 — spawn (explore → haiku): map the margin rules in the legacy module
+
+## 2026-11-15 15:20 — spawn (implement → opus, escalated from sonnet): D2 margin fix
+Sonnet's patch ignored the `descontos` parameter twice.
+
+## 2026-11-15 15:30 — dev server started (PID 48122) for D6 — stopped 15:42
 ```
+
+Usage entries (`usage: <phase> → <phase>` and `BUDGET WARN / EXCEEDED`) are appended by `usage.py` itself — do not write them by hand.
 
 ## REPORT.md
 
-See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker (if any), where the result is and how to verify it.
+See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, and the `## Usage` block from `usage.py --markdown`.

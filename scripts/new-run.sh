@@ -7,8 +7,9 @@
 #   bash new-run.sh <slug> [--force] [--dir .longrun] [--lean]
 #     --lean   skip PLAN.md (small, clear tasks)
 #
-# Reads state.dir, state.archive, limits.max_verification_rounds and language from
-# .ai/long-run.yml (project) or ~/.ai/long-run.yml (global) when present.
+# Reads state.dir, state.archive, limits.max_verification_rounds, limits.max_duration and
+# limits.max_tokens from .ai/long-run.yml (project) or ~/.ai/long-run.yml (global) when present.
+# The budget written to STATE.md is the config default; the gate may change it.
 
 set -euo pipefail
 
@@ -38,6 +39,8 @@ cfg() { python3 "$SCRIPT_DIR/config_get.py" "$1" "$2" --root "$ROOT"; }  # secti
 [ -z "$STATE_DIR" ] && STATE_DIR="$(cfg state.dir .longrun)"
 ARCHIVE="$(cfg state.archive true)"
 MAX_ROUNDS="$(cfg limits.max_verification_rounds 5)"
+BUDGET_TIME="$(cfg limits.max_duration none)"; [ -z "$BUDGET_TIME" ] || [ "$BUDGET_TIME" = "0" ] && BUDGET_TIME="none"
+BUDGET_TOKENS="$(cfg limits.max_tokens none)"; [ -z "$BUDGET_TOKENS" ] || [ "$BUDGET_TOKENS" = "0" ] && BUDGET_TOKENS="none"
 MODE_NAME="$( [ "$LEAN" -eq 1 ] && echo lean || echo full )"
 DEST="$ROOT/$STATE_DIR"
 NOW="$(date '+%Y-%m-%d %H:%M')"
@@ -73,7 +76,10 @@ mkdir -p "$DEST"
 for f in REQUEST SPEC DONE STATE LOG PLAN; do
   [ "$f" = "PLAN" ] && [ "$LEAN" -eq 1 ] && continue
   sed -e "s/{{SLUG}}/$SLUG/g" -e "s/{{DATE}}/$NOW/g" -e "s/{{MAX_ROUNDS}}/$MAX_ROUNDS/g" -e "s/{{MODE}}/$MODE_NAME/g" \
+    -e "s/{{BUDGET_TIME}}/$BUDGET_TIME/g" -e "s/{{BUDGET_TOKENS}}/$BUDGET_TOKENS/g" \
     "$TPL_DIR/$f.md" > "$DEST/$f.md"
 done
+# first usage checkpoint: registers this Claude Code session and opens the per-phase table
+python3 "$SCRIPT_DIR/usage.py" "$DEST" --check >/dev/null 2>&1 || true
 echo "[new-run] Created $STATE_DIR/ for run '$SLUG' ($MODE_NAME)"
 echo "[new-run] Next: paste the user's request verbatim into $STATE_DIR/REQUEST.md, then write SPEC.md and DONE.md."

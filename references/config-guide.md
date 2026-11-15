@@ -9,7 +9,7 @@ Configuration lets a team set limits, project commands and extra done criteria o
 
 `bash {baseDir}/scripts/load-config.sh` prints both with labeled headers. Merge rules (applied by the agent):
 
-- **Scalars and nested keys** (`language`, `mode`, `limits.*`, `verification.*`, `commands.*`, `state.*`, `git.*`, `memory.*`): project wins, key by key.
+- **Scalars and nested keys** (`language`, `mode`, `limits.*`, `models.*`, `verification.*`, `commands.*`, `state.*`, `git.*`, `memory.*`): project wins, key by key.
 - **Lists** (`always_criteria`): additive — global first, then project, deduplicated.
 
 No config → defaults below. Create one with `/smart-long-run init` (agent-guided, see `init-workflow.md`) or `bash scripts/init.sh`.
@@ -31,6 +31,18 @@ limits:
   max_verification_rounds: 5      # full verification rounds before status BLOCKED
   max_failures_per_criterion: 3   # same-criterion failures before a forced change of approach
   max_hook_continues: 30          # Claude Code Stop hook: forced continuations without progress
+  max_duration: "3h"              # default active-time budget per run; "" = no limit (the gate confirms or changes it)
+  max_tokens: "5M"                # default token budget: input + output + cache writes (cache reads not counted); 0 = none
+  budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
+  max_parallel_agents: 2          # subagents at once; scripts/resources.py lowers it to 1 under load
+
+# Model per kind of delegated task, passed as the subagent's `model` ("inherit" = same as the main session)
+models:
+  explore: "haiku"                # read-only search, summarizing docs/logs
+  mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
+  implement: "sonnet"             # coding / writing against a clear spec
+  complex: "opus"                 # architecture, hard debugging, the retry after a change of approach
+  verifier: "opus"                # independent verifier — never weaker than what did the work
 
 verification:
   independent_verifier: true      # spawn a verifier subagent when available (else adversarial self-check)
@@ -70,6 +82,10 @@ memory:
 | `limits.max_verification_rounds` | 5 |
 | `limits.max_failures_per_criterion` | 3 |
 | `limits.max_hook_continues` | 30 |
+| `limits.max_duration` / `max_tokens` | none / none |
+| `limits.budget_warn_at` | 0.8 |
+| `limits.max_parallel_agents` | 2 |
+| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | haiku / haiku / sonnet / opus / opus |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |
 | `commands.*` | detected from the project at the contract phase |
@@ -77,6 +93,8 @@ memory:
 | `state.dir` / `versioned` / `archive` | `.longrun` / true / true |
 | `git.commit_per_milestone` | false |
 | `memory.file` / `auto_update` | `.ai/long-run-memory.md` / true |
+
+Budget formats, what each model class covers and the parallelism rules: `budget-and-models.md`.
 
 ## Sharing with smart-code-review / smart-plan-review
 

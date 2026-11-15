@@ -26,7 +26,7 @@ Memory is **project knowledge**, not a task log. The task log is `.longrun/LOG.m
 - Legacy payroll CSVs may contain an unclosed quote in a bad line — parse line by line, csv.reader swallows the following rows.
 
 ## Run History
-- 2026-11-15 · consignado-lib · DONE · 6/6 criteria
+- 2026-11-15 · consignado-lib · DONE · 6/6 criteria · 2h10 · 1.9M tok
 ```
 
 | Section | What goes in | What does not |
@@ -35,13 +35,13 @@ Memory is **project knowledge**, not a task log. The task log is `.longrun/LOG.m
 | Conventions & Constraints | rules of the codebase the user stated or the project enforces | your own style preferences |
 | Standing Decisions | decisions the **user** made at a gate that apply beyond this task | decisions you assumed without a gate (they stay in the run's SPEC until the user confirms) |
 | Known Pitfalls | environment or domain traps that cost a rework cycle | ordinary bugs fixed in this task |
-| Run History | one line per run: date · slug · status · passed/total | details (they live in `.longrun/archive/<timestamp>-<slug>/`) |
+| Run History | one line per run: date · slug · status · passed/total · `usage.py --oneline` | details (they live in `.longrun/archive/<timestamp>-<slug>/`) |
 
 ## Lifecycle
 
 1. **Phase 0** — `bash {baseDir}/scripts/read-memory.sh`. Use Project Commands for the "Nothing broken" criteria, Conventions as constraints in SPEC, Standing Decisions as confirmed assumptions (do not ask them again at the gate), Known Pitfalls as risks in PLAN.
 2. **During the run** — nothing is written to memory; everything goes to `LOG.md`.
-3. **Phase 6** — pick the durable learnings from the run (usually 0–3 lines) and, if `memory.auto_update: true`, write them; otherwise list them in the report as suggestions. Always add the Run History line.
+3. **Phase 6** — pick the durable learnings from the run (usually 0–3 lines) and, if `memory.auto_update: true`, write them; otherwise list them in the report as suggestions. Always add the Run History line — its time and tokens are what the next gate uses to suggest a budget for a similar run.
 4. **The user asks** ("remember that…", "forget the rule about…", "clean up the memory") — use the scripts below.
 
 A memory entry that contradicts what you find in the code is stale: trust the code, fix the entry (`--replace`) and say so in the report.

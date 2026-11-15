@@ -24,9 +24,16 @@ bash {baseDir}/scripts/install-hook.sh --user     # every project (~/.claude/set
 bash {baseDir}/scripts/install-hook.sh --uninstall
 ```
 
+**Budget:** at every turn end the hook also runs a usage checkpoint (it registers the session from its payload). Over budget and still `IN_PROGRESS`, it blocks at most twice with the instruction to pause the run (`status: PAUSED`, report with usage), then lets Claude stop. At `WARN` it adds the wrap-up instruction to its usual message. `PAUSED` is in the "let it stop" list.
+
 When the skill is installed inside the project (`.claude/skills/smart-long-run`), the hook uses `$CLAUDE_PROJECT_DIR/...` so it works for teammates; otherwise it uses the absolute path. Without a state folder the hook does nothing, so it is safe to leave on.
 
 Ask the user (at init or the gate) before installing — it is their environment's configuration.
+
+### Usage, models and load
+- **Tokens and time** come from the transcripts in `~/.claude/projects/<slug>/` (or `$CLAUDE_CONFIG_DIR`); `usage.py` finds the current session through `CLAUDE_CODE_SESSION_ID`.
+- **Models:** the Agent tool takes `model` (`haiku`, `sonnet`, `opus`, …) — always pass the one from `models.*`.
+- **Parallelism:** subagents run in the background; count them until each completion notification and keep to `resources.py`'s `parallel: N`.
 
 ### Other tips
 - Subagents for the independent verifier and for broad exploration; keep only conclusions in the main context.
@@ -42,10 +49,11 @@ Ask the user (at init or the gate) before installing — it is their environment
 - **Files**: the state folder lives in the workspace or in a connected folder on the user's computer, wherever the task is. Deliver results with `SendUserFile` or by writing into the connected folder.
 - **Sessions that run out**: background processes die a few minutes after a reply ends, so do not count on them. If the task does not fit in one go, stop at a clean point (`STATE.md` updated) and, if the user agreed at the gate, schedule the continuation (`send_later` to come back to this conversation, or a scheduled task that starts with "read `.longrun/STATE.md` and continue with the smart-long-run skill").
 - **No subagents**: do the adversarial self-check described in `references/verifier.md`.
+- **Usage**: no transcripts here, so `usage.py` reports wall-clock time only and a token budget cannot be enforced — say so at the gate and offer a time limit instead. Without model choice, log `model: n/a` on spawns.
 - There is no Stop hook here — the discipline of not stopping before done comes from the flow itself: the final report is only written with a definite status.
 
 ---
 
 ## Other agents (Codex, Gemini CLI, Copilot)
 
-The skill is plain Markdown + bash/python scripts. Agents that support `SKILL.md` can run it as is; the Stop hook is Claude Code–specific, but `scripts/status.py` works anywhere to print where the run stands.
+The skill is plain Markdown + bash/python scripts. Agents that support `SKILL.md` can run it as is; the Stop hook and token accounting are Claude Code–specific, but `scripts/status.py`, `usage.py` (time only) and `resources.py` work anywhere.

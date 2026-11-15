@@ -1,9 +1,9 @@
 ---
 name: smart-long-run
-description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, a plan, test-first execution, independent verification with evidence, rework until every criterion passes, and resumable state in .longrun/, with per-project config (.ai/long-run.yml) and memory (.ai/long-run-memory.md). Use when the user wants Claude to work on its own until it's finished — "toca sozinho", "roda até ficar pronto", "só para quando estiver done", "trabalha por horas", "faz de ponta a ponta sem mim", "keep going until the tests pass", "run this to completion" — or hands over a big task (feature, migration, research, document, modeling) expecting the finished, checked result; whenever a .longrun/ folder exists or the user says "continua de onde parou" / "resume the run"; and for "/smart-long-run init" or "/smart-long-run status". Not for quick questions or one-step edits.
+description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, a plan, test-first execution, independent verification with evidence, rework until every criterion passes, and resumable state in .longrun/, optional time/token budgets with a usage log, a model chosen per delegated task and a cap on parallel work, with per-project config (.ai/long-run.yml) and memory (.ai/long-run-memory.md). Use when the user wants Claude to work on its own until it's finished — "toca sozinho", "roda até ficar pronto", "só para quando estiver done", "trabalha por horas", "faz de ponta a ponta sem mim", "keep going until the tests pass", "run this to completion", "com limite de 3 horas", "gasta no máximo 2M tokens" — or hands over a big task (feature, migration, research, document, modeling) expecting the finished, checked result; whenever a .longrun/ folder exists or the user says "continua de onde parou" / "resume the run"; and for "/smart-long-run init" or "/smart-long-run status". Not for quick questions or one-step edits.
 license: MIT
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   author: "Marcus Paulo"
   repository: "https://github.com/marcuspmd/smart-long-run"
 ---
@@ -12,7 +12,7 @@ metadata:
 
 Turns a request into a **verifiable contract** and then works on it — for as long as it takes — until every done criterion has evidence that it passed, or until it is clear the work is blocked, in which case it stops and says exactly why.
 
-The problem it solves: on long tasks a model tends to (a) declare "done" too early, (b) lose the thread when the context fills up or the session drops, (c) "make it pass" by relaxing the criterion instead of fixing the problem, and (d) keep retrying an approach that already failed. Every part of the flow below targets one of these four.
+The problem it solves: on long tasks a model tends to (a) declare "done" too early, (b) lose the thread when the context fills up or the session drops, (c) "make it pass" by relaxing the criterion instead of fixing the problem, and (d) keep retrying an approach that already failed. Every part of the flow below targets one of these four. And because nobody is watching, a run must also account for what it spends and not drown the machine — see "Budget, models and machine load".
 
 It works for any kind of task — code, research, documents, spreadsheets, 3D modeling, infrastructure. Where the text says "test", read "objective check": in code it is an automated test; in a document it can be "each requirement R1–R6 has a section that meets it", checked by a verifier; in a 3D part, "dimension X = 12 mm ± 0.2 read from the model".
 
@@ -28,6 +28,7 @@ Respond and write the state files in the configured `language` (default: the use
 | "continua de onde parou", "resume the run", or a `.longrun/` folder exists | Resume: phase 0 |
 | "/smart-long-run init", "set up long run for this project" | Agent-guided setup — `references/init-workflow.md` |
 | "/smart-long-run status", "where is the run?" | `python3 {baseDir}/scripts/status.py` and a two-line summary |
+| "how much did it spend?", "quanto gastou?" | `python3 {baseDir}/scripts/usage.py` — time and tokens by phase, model and subagent |
 | "remember that…", "forget the rule about…", "clean up long-run memory" | `scripts/manage-memory.sh` — `references/memory-guide.md` |
 | "install the long-run hook" | `scripts/install-hook.sh` — `references/environments.md` |
 
@@ -35,10 +36,11 @@ Respond and write the state files in the configured `language` (default: the use
 
 ```
 0. Load config + memory · resume?
-1. Contract (REQUEST + SPEC + DONE)  →  GATE with the user
+1. Contract (REQUEST + SPEC + DONE + budget)  →  GATE with the user
 2. Plan  →  3. Execution loop  →  4. Independent verification
    →  (failed?) 5. Rework → back to 3/4
-6. Report (DONE | PARTIAL | BLOCKED) · memory update · archive
+6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · usage · memory update · archive
+   (after every step: usage.py --check — over budget → PAUSED)
 ```
 
 The **only mandatory gate with the user is at the end of phase 1.** After it Claude works alone: it does not ask permission to continue, does not stop midway to show progress (unless asked), and does not ask what it can decide. The exception is an irreversible decision that could reasonably go either way (deleting data, publishing, spending money, touching production): prepare everything, describe the decision, and stop.
@@ -58,16 +60,25 @@ What never changes: requirements extracted from the request, verifiable criteria
 
 State lives in files, not in the conversation. That is what allows hours of work: the context can be compacted, the session can drop, another agent can take over — whoever arrives reads `.longrun/STATE.md` and knows exactly where things are.
 
-`REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1… with how to verify, status, attempts) · `PLAN.md` (milestones) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer) · `REPORT.md` (final).
+`REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1… with how to verify, status, attempts) · `PLAN.md` (milestones) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer and budget) · `REPORT.md` (final) · `usage.json` (written by `usage.py`, never by hand).
 
 Create them with `bash {baseDir}/scripts/new-run.sh <slug> [--lean]` (it archives a finished previous run and refuses to overwrite an unfinished one). Formats and examples: `references/state-files.md` — keep the structure exact, `scripts/status.py` and the Stop hook parse it.
 
-**Golden rule:** update `STATE.md` *before* starting a long step and *after* finishing it. If the session dies midway, the next one knows what was in progress.
+**Golden rule:** update `STATE.md` *before* starting a long step and *after* finishing it, then run `python3 {baseDir}/scripts/usage.py --check`. If the session dies midway, the next one knows what was in progress; the check keeps the usage log and tells you whether the budget allows the next step.
+
+## Budget, models and machine load
+
+Details, formats and examples: `references/budget-and-models.md`.
+
+- **Usage log.** `usage.py` measures active time and tokens (input + output + cache writes; cache reads shown apart) of the main session and every subagent, from the Claude Code transcripts. Each check logs phase changes and budget alerts in `LOG.md`; the report gets the full table (by phase, model, subagent). Outside Claude Code: time only.
+- **Budget (optional).** `budget_time` / `budget_tokens` in `STATE.md`, default from config, confirmed at the gate. `--check` says `OK`, `WARN` (≥ 80%) or `EXCEEDED`. **WARN → wrap up**: finish the current task, start no new milestone, verify what exists, prepare the report. **EXCEEDED → pause** at the next clean point: `status: PAUSED`, `stop_reason: time_limit|token_limit`, precise "Next step", REPORT with status PAUSED. Checks run between steps, so a run can overshoot by about one step.
+- **Model per task.** Before every subagent spawn, classify it — `explore`, `mechanical`, `implement`, `complex`, `verifier` — and pass `model` explicitly from `models.*` (default haiku / haiku / sonnet / opus / opus). Log it: `spawn (explore → haiku): <task>`. Escalate one level when a result comes back wrong or shallow; `complex` after a change of approach; the verifier is never weaker than what did the work. Do not delegate tiny things.
+- **Machine load.** Before a parallel batch run `python3 {baseDir}/scripts/resources.py`; never more than its `parallel: N` subagents at once (default cap `limits.max_parallel_agents: 2`; wait for a completion before launching another). Heavy commands — full suite, build, docker, e2e, installs — one at a time and never alongside a subagent that may run one. Cap test-runner workers, no watchers, and stop every background process you started.
 
 ## Phase 0 — Load context, then resume or start
 
-1. `bash {baseDir}/scripts/load-config.sh` and `bash {baseDir}/scripts/read-memory.sh`. Apply the config (limits, mode, commands, always_criteria, state dir). From memory: Project Commands feed the "Nothing broken" criteria, Conventions become constraints, Standing Decisions are already-confirmed assumptions (do not ask them again), Known Pitfalls become plan risks.
-2. **A state folder with an unfinished run exists → resume.** Read `STATE.md`, then `DONE.md`, the tail of `LOG.md`, and `PLAN.md`; run `python3 {baseDir}/scripts/status.py`. Before continuing, **re-verify the criteria already marked `[x]`** — re-run their methods. Between sessions the world changes (someone edited a file, a dependency updated, a merge undid something); an `[x]` says it passed *then*, not now. Anything that fails again becomes `[!]`, goes in the LOG as a regression (evidence + root-cause hypothesis) and is handled before the next step. Then continue from "Next step" without redoing what is green, and without redoing the contract.
+1. `bash {baseDir}/scripts/load-config.sh` and `bash {baseDir}/scripts/read-memory.sh`. Apply the config (limits and budget defaults, models, mode, commands, always_criteria, state dir). From memory: Project Commands feed the "Nothing broken" criteria, Conventions become constraints, Standing Decisions are already-confirmed assumptions (do not ask them again), Known Pitfalls become plan risks.
+2. **A state folder with an unfinished run exists → resume.** Read `STATE.md`, then `DONE.md`, the tail of `LOG.md`, and `PLAN.md`; run `python3 {baseDir}/scripts/status.py`. Before continuing, **re-verify the criteria already marked `[x]`** — re-run their methods. Between sessions the world changes (someone edited a file, a dependency updated, a merge undid something); an `[x]` says it passed *then*, not now. Anything that fails again becomes `[!]`, goes in the LOG as a regression (evidence + root-cause hypothesis) and is handled before the next step. Then continue from "Next step" without redoing what is green, and without redoing the contract. **A `PAUSED` run** (budget reached) needs a new budget first: confirm it with the user (default: another window of the same size), then set `status: IN_PROGRESS`, `stop_reason: none`, `budget_since: <now>` and the new limits.
 3. **Otherwise → new run.** Do the reconnaissance first — read the relevant code, attached files, what is in the folder, the project's conventions and commands. Good questions come after looking; blind questions waste the only gate. Then `new-run.sh <slug>`.
 
 ## Phase 1 — Contract and gate
@@ -85,7 +96,7 @@ Paste the request, verbatim, into `REQUEST.md`. Then write `SPEC.md` and `DONE.m
 
 Always add the "Nothing broken" criteria that apply: the project commands from config/memory (test, lint, typecheck, build), every `always_criteria` entry, and "no file outside the scope changed without a log entry". If verify methods need a variable or a service (a non-default interpreter, a database), define it once under `## Environment` in `SPEC.md` and reference it from the criteria.
 
-**The gate.** Present to the user, at once: a summary of the contract (requirements, out of scope, done criteria) and **every** question that would change the work — with `AskUserQuestion` when available (up to 4 per call, each with options, recommended first). One round; a second only for questions that depend on answers to the first. Also ask, when relevant: time/cost limits, installing dependencies, committing, where to deliver, and (Claude Code, multi-hour task, hook not installed) whether to install the Stop hook. Record the approval in `STATE.md` (`gate: approved`) and `LOG.md`.
+**The gate.** Present to the user, at once: a summary of the contract (requirements, out of scope, done criteria) and **every** question that would change the work — with `AskUserQuestion` when available (up to 4 per call, each with options, recommended first). One round; a second only for questions that depend on answers to the first. Also ask, when relevant: the **time/token budget** (config default, or a value suggested from the memory Run History of similar runs; "no limit" is a valid answer), installing dependencies, committing, where to deliver, and (Claude Code, multi-hour task, hook not installed) whether to install the Stop hook. Record the approval in `STATE.md` (`gate: approved`, `budget_time`, `budget_tokens`) and `LOG.md`.
 
 **User not present** ("vou sair", scheduled session, unanswered question): do not stall. Take the most reasonable reading, write the choices as assumptions in `SPEC.md` marked `(assumed, no gate)`, mark your criteria `(provisional)`, set `gate: assumed`, and go straight on to the plan/execution (the `phase` field is informative — skip values that do not apply). The final report puts these assumptions at the top for review.
 
@@ -108,7 +119,8 @@ For each task:
 
 Discipline during the loop:
 - **Scope:** found something necessary that is not in SPEC? Indispensable for the done criteria → do it and log it as a deviation. Merely "nice to have" → add it under "Out-of-scope ideas" in `SPEC.md` and do not do it.
-- **Context:** on big tasks, delegate broad exploration or independent subtasks to subagents (when available) and keep only the conclusions. The main context is for deciding, not for storing file dumps.
+- **Context:** on big tasks, delegate broad exploration or independent subtasks to subagents (when available) and keep only the conclusions. The main context is for deciding, not for storing file dumps. Every spawn follows "Model per task" and "Machine load" above.
+- **Budget:** at `WARN`, stop opening new work; at `EXCEEDED`, pause (see above) — never skip verification of what is finished to squeeze in one more task.
 - **Visible progress:** update the task list; do not narrate each step in the chat.
 
 ## Phase 4 — Independent verification
@@ -116,7 +128,7 @@ Discipline during the loop:
 When every task is done, verify **all** criteria in `DONE.md`, not only the ones you touched last.
 
 1. Run every verification method yourself and record the evidence (command output, file excerpt, measurement) in `DONE.md` next to the criterion.
-2. Then **call an independent verifier** (`verification.independent_verifier`): a subagent that did not watch the work, with the prompt in `references/verifier.md`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md` and access to the artifacts, judges every criterion with its own evidence, and checks whether anything the user asked for has no requirement. The reason: whoever did the work tends to see what they meant to do, not what they did.
+2. Then **call an independent verifier** (`verification.independent_verifier`): a subagent that did not watch the work, spawned with `model: models.verifier`, with the prompt in `references/verifier.md`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md` and access to the artifacts, judges every criterion with its own evidence, and checks whether anything the user asked for has no requirement. The reason: whoever did the work tends to see what they meant to do, not what they did.
 3. No subagents available: do the adversarial self-check described in that same file — re-run commands from scratch (never trust earlier output), open the final files instead of remembering them, and in documents check the summary's superlatives ("the only…", "the cheapest…") first.
 4. Finally (`verification.reread_request`), re-read `REQUEST.md` one last time, sentence by sentence, against the delivered result (not against SPEC). It is your last safety net for a buried requirement that slipped past phase 1.
 
@@ -130,7 +142,7 @@ For each `[!]` criterion:
 3. Increment that criterion's `attempts` in `DONE.md` — `attempts` counts **failed** verification rounds (a criterion that passed first time stays at 0).
 
 **When it does not converge:**
-- **`limits.max_failures_per_criterion` (default 3) failures on the same criterion** → stop pushing the same approach. Log a "CHANGE OF APPROACH" entry: what you tried, why you think it does not work, the new strategy (another library, another algorithm, split the problem, reproduce in isolation, read the official docs). Reset the counter and try the new approach.
+- **`limits.max_failures_per_criterion` (default 3) failures on the same criterion** → stop pushing the same approach. Log a "CHANGE OF APPROACH" entry: what you tried, why you think it does not work, the new strategy (another library, another algorithm, split the problem, reproduce in isolation, read the official docs). Reset the counter and try the new approach; work delegated on that criterion now uses `models.complex`.
 - **Global ceiling** (`limits.max_verification_rounds`, default 5, or the limit agreed at the gate) → stop. Status BLOCKED. That is not a failure of the skill; it is information for the user.
 
 **What is never valid rework** — this is "making it pass", not "making it work", and it defeats the whole flow:
@@ -144,21 +156,23 @@ If an approved criterion proves wrong or impossible (contradictory requirement, 
 ## Phase 6 — Report, memory, archive
 
 1. Set the final status in `STATE.md` and write `REPORT.md` (template in `assets/templates/REPORT.md`); give the user the same content in the chat:
-   - **Status** in one line: DONE / PARTIAL / BLOCKED. PARTIAL means a requirement of the request was not met — not "I have a suggestion"; optional decisions go as a question at the end of a DONE report.
+   - **Status** in one line: DONE / PARTIAL / BLOCKED / PAUSED. PARTIAL means a requirement of the request was not met — not "I have a suggestion"; optional decisions go as a question at the end of a DONE report. PAUSED means the budget ran out: what is open and how to resume.
    - **Assumptions made without a gate and provisional criteria corrected** (if any) — first, because the user has to validate them.
    - **Criteria table**: criterion, status, short evidence.
    - **Scope deviations and disputed criteria**, with justification.
    - **If BLOCKED**: what blocks, what was tried (LOG summary), and what the user can decide or provide to unblock it.
    - **Where the result is** (files, branch, artifact) and how to run/verify it.
+   - **Usage**: the block from `python3 {baseDir}/scripts/usage.py --markdown` (after setting the final status); in the chat, one line — active time, tokens, the most expensive phase.
    Keep it short. The detail is in the files; the report is for deciding.
-2. **Memory** (`references/memory-guide.md`): pick the durable learnings of this run — usually 0–3 lines: a command that needed a flag or a service, a pitfall that cost a rework cycle, a decision the user made at the gate that applies beyond this task. With `memory.auto_update: true` write them (`scripts/write-memory.sh`); otherwise list them in the report as suggestions. Always add the Run History line (`date · slug · status · passed/total`). Never write assumptions the user has not confirmed as Standing Decisions.
-3. **Archive**: nothing to do now — the run stays in `.longrun/` so the user can read it, and the next `new-run.sh` moves it to `.longrun/archive/<timestamp>-<slug>/`. If `state.versioned: false` and the state dir is not in `.gitignore`, add it.
+2. **Memory** (`references/memory-guide.md`): pick the durable learnings of this run — usually 0–3 lines: a command that needed a flag or a service, a pitfall that cost a rework cycle, a decision the user made at the gate that applies beyond this task. With `memory.auto_update: true` write them (`scripts/write-memory.sh`); otherwise list them in the report as suggestions. Always add the Run History line (`date · slug · status · passed/total · ` + `usage.py --oneline`) — it is what calibrates the budget of the next similar run. Never write assumptions the user has not confirmed as Standing Decisions.
+3. **Clean up**: stop every background process you started (dev servers, watchers) — `LOG.md` has their PIDs.
+4. **Archive**: nothing to do now — the run stays in `.longrun/` so the user can read it, and the next `new-run.sh` moves it to `.longrun/archive/<timestamp>-<slug>/`. If `state.versioned: false` and the state dir is not in `.gitignore`, add it.
 
 ## Environment: Claude Code vs. app
 
 The flow is the same; what changes is the mechanics of continuing for a long time — details in `references/environments.md`:
-- **Claude Code**: an optional `Stop` hook (`scripts/install-hook.sh`) keeps Claude from ending its turn while the run is IN_PROGRESS with open criteria, with a guard against infinite loops.
-- **Claude app (cloud/desktop)**: task list for progress, `SendUserMessage` for what the user must read when not watching, and — if the task outlives a session — a scheduled continuation that reads `.longrun/STATE.md`.
+- **Claude Code**: an optional `Stop` hook (`scripts/install-hook.sh`) keeps Claude from ending its turn while the run is IN_PROGRESS with open criteria, with a guard against infinite loops — and makes it pause the run once the budget is exceeded. Token usage comes from the session transcripts.
+- **Claude app (cloud/desktop)**: task list for progress, `SendUserMessage` for what the user must read when not watching, and — if the task outlives a session — a scheduled continuation that reads `.longrun/STATE.md`. Usage is time only (no transcripts → no token budget).
 
 ## Scripts
 
@@ -166,7 +180,9 @@ The flow is the same; what changes is the mechanics of continuing for a long tim
 |---|---|
 | `scripts/new-run.sh <slug> [--lean] [--force]` | Create the state folder from templates; archive the finished previous run |
 | `scripts/status.py [dir] [--json]` | Where the run stands: phase, status, criteria by state, stuck criteria, next step |
-| `scripts/status.py --hook` | Claude Code Stop hook mode |
+| `scripts/status.py --hook` | Claude Code Stop hook mode (also enforces the budget) |
+| `scripts/usage.py [--check\|--markdown\|--oneline\|--json]` | Time and tokens of the run (by phase, model, subagent) and budget status; every call but `--json` updates `usage.json` and logs phase changes / budget alerts in `LOG.md` |
+| `scripts/resources.py [--json]` | CPUs, load, free memory → how many subagents may run in parallel, whether a heavy command may start |
 | `scripts/install-hook.sh [--shared\|--user\|--uninstall]` | Install/remove the Stop hook in Claude Code settings |
 | `scripts/load-config.sh` | Print global + project config |
 | `scripts/read-memory.sh` / `write-memory.sh` / `manage-memory.sh` | Read, add, replace, remove, compact, stats of the project memory |

@@ -2,8 +2,9 @@
 # Install (or remove) the smart-long-run Stop hook in Claude Code settings.
 # While a long run is IN_PROGRESS with open criteria, the hook stops Claude from ending its
 # turn and tells it to continue from .longrun/STATE.md. It never blocks when there is no
-# run, when the run is DONE/PARTIAL/BLOCKED/WAITING_USER, or after N forced continuations
-# without progress (limits.max_hook_continues, default 30).
+# run, when the run is DONE/PARTIAL/BLOCKED/PAUSED/WAITING_USER, or after N forced continuations
+# without progress (limits.max_hook_continues, default 30). Over the run's time/token budget it
+# blocks at most twice more, telling Claude to pause the run (status PAUSED), then lets it stop.
 #
 # Usage:
 #   bash install-hook.sh              project, personal: .claude/settings.local.json (default)

@@ -18,6 +18,9 @@ On long tasks, agents fail in four predictable ways:
 | Loses the thread when the context fills or the session drops | All state lives in `.longrun/` (`STATE.md` is the resume pointer); resuming re-verifies what was green |
 | "Makes it pass" by loosening tests | Weakening, skipping or mocking the thing under test is explicitly not rework; approved criteria can only be changed by the user |
 | Keeps retrying a failed approach | 3 failures on one criterion force a logged change of approach; a global round limit ends in an honest BLOCKED report |
+| Spends without anyone watching | Time and tokens are logged per phase, model and subagent; optional time/token budgets: wrap-up at 80%, a clean, resumable PAUSED at 100% |
+| Uses the most expensive model for everything | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config — haiku for searches, opus for the hard parts — and every spawn is logged |
+| Freezes the machine | At most N subagents at once (lowered under load by `resources.py`), heavy commands one at a time, no leftover background processes |
 
 Plus: requirements are extracted **sentence by sentence** from the verbatim request, so the one buried in the middle of a long message ("oh, and it must exit with code 2 if the totals don't match") is not lost.
 
@@ -77,7 +80,8 @@ bash scripts/install-hook.sh     # Claude Code: Stop hook that keeps the run goi
 3. Execution loop (STATE.md updated before/after each step)
 4. Independent verification (subagent, or adversarial self-check) + final re-read of the request
 5. Rework with root-cause hypotheses · change of approach after 3 failures · BLOCKED after 5 rounds
-6. Report (DONE | PARTIAL | BLOCKED) · durable learnings → project memory · run archived on the next start
+6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · usage table · durable learnings → project memory · run archived on the next start
+   (after every step: budget check — 80% → wrap up, 100% → PAUSED)
 ```
 
 If you are away ("vou sair"), it does not stall at the gate: it records its assumptions, marks its criteria as *provisional*, and puts both at the top of the report for you to review.
@@ -92,7 +96,8 @@ If you are away ("vou sair"), it does not stall at the gate: it records its assu
 ├── PLAN.md      # milestones (full mode)
 ├── LOG.md       # attempts, failures, root causes, approach changes
 ├── STATE.md     # phase · status · next step  ← resume pointer
-├── REPORT.md    # final report
+├── REPORT.md    # final report (with the Usage block)
+├── usage.json   # sessions + phase snapshots (written by usage.py)
 └── archive/     # previous runs
 ```
 
@@ -104,7 +109,19 @@ python3 scripts/status.py
 #     - D2 [failed, 2 att.] (R2) — rejects installments above 35% of net salary
 #     - D6 [pending, 0 att.] README example runs
 #   next step: fix margin on net salary, re-run D2 and D4
+#   usage: 1h12 active · 1.3M tok — budget OK: active 1h12/3h (40%) · tokens 1.3M/5M (26%)
 ```
+
+### Usage and budget
+
+```bash
+python3 scripts/usage.py --check      # budget: WARN — active 2h31/3h (84%) · tokens 1.9M/5M (38%) → wrap up: ...
+python3 scripts/usage.py --markdown   # ## Usage — totals, per phase, per model, per subagent (goes into REPORT.md)
+python3 scripts/resources.py          # machine: 10 CPUs · load(1m) 7.0 (70% per CPU) · free memory 30%
+                                      # parallel: 1 (lowered from 2: load 7.0 on 10 CPUs) · heavy: ok
+```
+
+Tokens = input + output + cache writes of the main session and every subagent, read from the Claude Code transcripts (cache reads are shown but not counted). Time = active time, ignoring idle gaps over 15 min. Set a budget at the gate ("com limite de 3h", "no máximo 2M tokens") or as a default in config. When it runs out the run is **PAUSED** — report written, state clean — and "continua de onde parou" resumes it with a new budget. See [`references/budget-and-models.md`](references/budget-and-models.md).
 
 ---
 
@@ -118,6 +135,16 @@ limits:
   max_verification_rounds: 5
   max_failures_per_criterion: 3
   max_hook_continues: 30
+  max_duration: ""                # e.g. "3h" — default budget, confirmed at the gate
+  max_tokens: 0                   # e.g. "5M"
+  max_parallel_agents: 2
+
+models:                           # model per delegated task
+  explore: "haiku"
+  mechanical: "haiku"
+  implement: "sonnet"
+  complex: "opus"
+  verifier: "opus"
 
 verification:
   independent_verifier: true
@@ -164,11 +191,13 @@ bash scripts/install-hook.sh --user     # ~/.claude/settings.json (all projects)
 bash scripts/install-hook.sh --uninstall
 ```
 
-While a run is `IN_PROGRESS` with open criteria, Claude cannot end its turn — it is told to re-read `STATE.md` and continue. It never blocks without a run, when the run is DONE/PARTIAL/BLOCKED/WAITING_USER, or after 30 forced continuations without progress. See [`references/environments.md`](references/environments.md).
+While a run is `IN_PROGRESS` with open criteria, Claude cannot end its turn — it is told to re-read `STATE.md` and continue. It never blocks without a run, when the run is DONE/PARTIAL/BLOCKED/PAUSED/WAITING_USER, or after 30 forced continuations without progress. Over budget, it makes Claude pause the run cleanly and then lets it stop. See [`references/environments.md`](references/environments.md).
 
 ---
 
 ## Evals
+
+Script tests (stdlib only): `python3 -m unittest discover -s tests`.
 
 `evals/` holds the test cases used to develop the skill (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests). With Claude Code ≥ 2.1.269:
 

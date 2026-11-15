@@ -10,7 +10,9 @@ In --hook mode the project dir comes from CLAUDE_PROJECT_DIR, the "cwd" field of
 the hook payload, or the current directory, in that order.
 
 Config (.ai/long-run.yml, then ~/.ai/long-run.yml): state.dir, limits.max_hook_continues,
-limits.max_failures_per_criterion.
+limits.max_failures_per_criterion, and the budget keys read by usage.py.
+The hook also enforces the run's time/token budget (usage.py): over budget, it blocks once
+more to make Claude pause the run cleanly (status PAUSED + report), then lets it stop.
 Env overrides: LONGRUN_DIR, LONGRUN_MAX_CONTINUES.
 Standard library only; Python 3.8+. Accepts the older Portuguese keys as well.
 """
@@ -27,11 +29,12 @@ KV_RE = re.compile(r"^\s*([a-z_]+)\s*:\s*([^#\n]*?)\s*(?:#.*)?$", re.I)
 
 # Portuguese aliases (state files written by earlier versions)
 KEY_ALIASES = {"fase": "phase", "rodada_verificacao": "verification_round", "max_rodadas": "max_rounds",
-               "atualizado": "updated"}
+               "atualizado": "updated", "motivo_parada": "stop_reason"}
 STATUS_ALIASES = {"EM_ANDAMENTO": "IN_PROGRESS", "AGUARDANDO_USUARIO": "WAITING_USER",
-                  "PARCIAL": "PARTIAL", "BLOQUEADO": "BLOCKED"}
+                  "PARCIAL": "PARTIAL", "BLOQUEADO": "BLOCKED", "PAUSADO": "PAUSED"}
 SECTION_ALIASES = {"em andamento": "in progress", "próximo passo": "next step", "proximo passo": "next step"}
-STOP_OK = {"DONE", "PARTIAL", "BLOCKED", "WAITING_USER"}
+STOP_OK = {"DONE", "PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"}
+BUDGET_BLOCKS = 2  # forced continuations used to pause an over-budget run before letting it stop
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,6 +42,10 @@ try:
     from config_get import get as _cfg_get
 except Exception:  # config helper missing: fall back to defaults
     _cfg_get = None
+try:
+    import usage as _usage
+except Exception:  # usage accounting is optional: never break status / the hook
+    _usage = None
 
 
 def read_config_value(root: Path, dotted: str):
@@ -110,7 +117,16 @@ def plan_done(d: Path) -> int:
     return len(re.findall(r"^\s*-\s*\[[xX]\]", f.read_text(encoding="utf-8"), re.M))
 
 
-def summarize(d: Path) -> dict:
+def measure_usage(d: Path, checkpoint=False, sid=None, transcript_path=None):
+    if not _usage:
+        return None
+    try:
+        return _usage.checkpoint(d, sid, transcript_path) if checkpoint else _usage.measure(d)
+    except Exception:
+        return None
+
+
+def summarize(d: Path, usage=None) -> dict:
     state = parse_state(d)
     try:
         root = next((a for a in d.parents if (a / ".ai").is_dir()), d.parent)
@@ -141,6 +157,8 @@ def summarize(d: Path) -> dict:
         "plan_tasks_done": plan_done(d),
         "in_progress": " ".join(sec.get("in progress", [])),
         "next_step": " ".join(sec.get("next step", [])),
+        "stop_reason": state.get("stop_reason", ""),
+        "usage": usage,
     }
 
 
@@ -161,6 +179,11 @@ def print_human(s: dict):
         print(f"  in progress: {s['in_progress'][:200]}")
     if s["next_step"]:
         print(f"  next step: {s['next_step'][:200]}")
+    if s["status"] == "PAUSED" and s["stop_reason"] not in ("", "none"):
+        print(f"  paused: {s['stop_reason']} — resume with a new budget (see SKILL.md, phase 0)")
+    u = s.get("usage")
+    if u and _usage:
+        print(f"  usage: {_usage.status_line(u)}")
 
 
 def hook_mode() -> int:
@@ -172,7 +195,8 @@ def hook_mode() -> int:
     d = find_state_dir(base)
     if d is None:
         return 0  # no long run here: do not interfere
-    s = summarize(d)
+    u = measure_usage(d, checkpoint=True, sid=payload.get("session_id"), transcript_path=payload.get("transcript_path"))
+    s = summarize(d, u)
     counter = d / ".hook_count"
     if s["status"] in STOP_OK or s["total"] == 0:
         try:
@@ -199,6 +223,21 @@ def hook_mode() -> int:
     if data["count"] > max_cont:
         return 0  # no progress for too many forced continuations: stop forcing
 
+    budget = (u or {}).get("budget", {}).get("status")
+    if budget == "EXCEEDED":
+        data["budget_blocks"] = int(data.get("budget_blocks", 0)) + 1
+        counter.write_text(json.dumps(data))
+        if data["budget_blocks"] > BUDGET_BLOCKS:
+            return 0  # already told to pause: let it stop
+        reason = (
+            f"smart-long-run budget exceeded ({_usage.budget_line(u)}). Do not start new work. Pause the run now: "
+            f"in {d.name}/STATE.md set status: PAUSED and stop_reason: {u['budget']['reason']}, write a precise "
+            f"'Next step'; write REPORT.md with status PAUSED, what is done/open and the block from "
+            f"`python3 {Path(__file__).resolve().parent}/usage.py --markdown`; then stop."
+        )
+        print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+        return 0
+
     ids = ", ".join(x["id"] for x in s["open"][:10])
     reason = (
         f"smart-long-run is not finished: status {s['status']}, phase {s['phase']}, "
@@ -206,6 +245,8 @@ def hook_mode() -> int:
         f"If you are truly blocked or need the user, set status to BLOCKED or WAITING_USER in "
         f"STATE.md and write the report. (forced continuation {data['count']}/{max_cont})"
     )
+    if budget == "WARN":
+        reason += f" Budget almost used ({_usage.budget_line(u)}): {_usage.advice('WARN')}"
     print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
     return 0
 
@@ -219,7 +260,7 @@ def main(argv) -> int:
     if d is None:
         print(f"no long-run state (.longrun/STATE.md) in {base.resolve()} or above")
         return 1
-    s = summarize(d)
+    s = summarize(d, measure_usage(d))
     if "--json" in argv:
         print(json.dumps(s, ensure_ascii=False, indent=2))
     else:
