@@ -18,11 +18,11 @@ limits:
 
 # Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
 models:
-  explore: "haiku"                # read-only search, locating files, summarizing docs/logs
-  mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
-  implement: "sonnet"             # coding / writing against a clear spec
-  complex: "opus"                 # architecture, hard debugging, the retry after a change of approach
-  verifier: "opus"                # independent verifier (never weaker than what did the work)
+  explore: "flash-lite"           # read-only search, locating files, summarizing docs/logs
+  mechanical: "flash-lite"        # renames, formatting, boilerplate, run a command and report
+  implement: "flash"              # coding / writing against a clear spec
+  complex: "pro"                  # architecture, hard debugging, the retry after a change of approach
+  verifier: "pro"                 # independent verifier (never weaker than what did the work)
 
 verification:
   independent_verifier: true      # use a subagent when the environment has one

@@ -38,11 +38,11 @@ limits:
 
 # Model per kind of delegated task, passed as the subagent's `model` ("inherit" = same as the main session)
 models:
-  explore: "haiku"                # read-only search, summarizing docs/logs
-  mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
-  implement: "sonnet"             # coding / writing against a clear spec
-  complex: "opus"                 # architecture, hard debugging, the retry after a change of approach
-  verifier: "opus"                # independent verifier — never weaker than what did the work
+  explore: "flash-lite"           # read-only search, summarizing docs/logs
+  mechanical: "flash-lite"        # renames, formatting, boilerplate, run a command and report
+  implement: "flash"              # coding / writing against a clear spec
+  complex: "pro"                  # architecture, hard debugging, the retry after a change of approach
+  verifier: "pro"                 # independent verifier — never weaker than what did the work
 
 verification:
   independent_verifier: true      # spawn a verifier subagent when available (else adversarial self-check)
@@ -85,7 +85,7 @@ memory:
 | `limits.max_duration` / `max_tokens` | none / none |
 | `limits.budget_warn_at` | 0.8 |
 | `limits.max_parallel_agents` | 2 |
-| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | haiku / haiku / sonnet / opus / opus |
+| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | flash-lite / flash-lite / flash / pro / pro |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |
 | `commands.*` | detected from the project at the contract phase |

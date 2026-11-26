@@ -19,7 +19,7 @@ On long tasks, agents fail in four predictable ways:
 | "Makes it pass" by loosening tests | Weakening, skipping or mocking the thing under test is explicitly not rework; approved criteria can only be changed by the user |
 | Keeps retrying a failed approach | 3 failures on one criterion force a logged change of approach; a global round limit ends in an honest BLOCKED report |
 | Spends without anyone watching | Time and tokens are logged per phase, model and subagent; optional time/token budgets: wrap-up at 80%, a clean, resumable PAUSED at 100% |
-| Uses the most expensive model for everything | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config — haiku for searches, opus for the hard parts — and every spawn is logged |
+| Uses the most expensive model for everything | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config — flash-lite for searches, pro for the hard parts — and every spawn is logged |
 | Freezes the machine | At most N subagents at once (lowered under load by `resources.py`), heavy commands one at a time, no leftover background processes |
 
 Plus: requirements are extracted **sentence by sentence** from the verbatim request, so the one buried in the middle of a long message ("oh, and it must exit with code 2 if the totals don't match") is not lost.
@@ -140,11 +140,11 @@ limits:
   max_parallel_agents: 2
 
 models:                           # model per delegated task
-  explore: "haiku"
-  mechanical: "haiku"
-  implement: "sonnet"
-  complex: "opus"
-  verifier: "opus"
+  explore: "flash-lite"
+  mechanical: "flash-lite"
+  implement: "flash"
+  complex: "pro"
+  verifier: "pro"
 
 verification:
   independent_verifier: true

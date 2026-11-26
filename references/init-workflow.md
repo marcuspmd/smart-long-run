@@ -14,9 +14,7 @@ Present what you found in two lines, then ask with `AskUserQuestion` when availa
 1. **Language** for reports and state files (pt-BR / en).
 2. **Mode**: auto (recommended) / always lean / always full.
 3. **Commands**: confirm or correct the detected ones (and services they need).
-4. **Stop hook** (Claude Code only): install for this project (personal), shared with the team, or not now.
-
-Optional free-text: team rules that should be done criteria in every run (`always_criteria`), whether `.longrun/` should be versioned, a default time/token budget per run (`limits.max_duration` / `max_tokens` — the gate still confirms it), and whether the default models per task class fit (`models.*`: haiku for exploration/mechanical work, sonnet to implement, opus for complex work and the verifier). On a small machine, lower `limits.max_parallel_agents` to 1.
+4. **Stop hook**: install for this project (personal), shared with the team, or not now.
 
 ## Step 3 — Write
 
@@ -27,4 +25,4 @@ Optional free-text: team rules that should be done criteria in every run (`alway
 
 ## Step 4 — Close
 
-One short message: what was written, and how to use it — "say *toca sozinho até ficar pronto* (or `/smart-long-run <task>`) and I'll run it end to end; `/smart-long-run status` shows where a run stands".
+One short message: what was written, and how to use it — "say _toca sozinho até ficar pronto_ (or `/smart-long-run <task>`) and I'll run it end to end; `/smart-long-run status` shows where a run stands".

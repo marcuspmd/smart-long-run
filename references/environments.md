@@ -31,11 +31,12 @@ When the skill is installed inside the project (`.claude/skills/smart-long-run`)
 Ask the user (at init or the gate) before installing — it is their environment's configuration.
 
 ### Usage, models and load
+
 - **Tokens and time** come from the transcripts in `~/.claude/projects/<slug>/` (or `$CLAUDE_CONFIG_DIR`); `usage.py` finds the current session through `CLAUDE_CODE_SESSION_ID`.
-- **Models:** the Agent tool takes `model` (`haiku`, `sonnet`, `opus`, …) — always pass the one from `models.*`.
 - **Parallelism:** subagents run in the background; count them until each completion notification and keep to `resources.py`'s `parallel: N`.
 
 ### Other tips
+
 - Subagents for the independent verifier and for broad exploration; keep only conclusions in the main context.
 - Commit per milestone (`git.commit_per_milestone: true`, with permission) = restore points for rework.
 - For unattended runs the user may choose a broader permission mode; never change it yourself.
@@ -57,3 +58,5 @@ Ask the user (at init or the gate) before installing — it is their environment
 ## Other agents (Codex, Gemini CLI, Copilot)
 
 The skill is plain Markdown + bash/python scripts. Agents that support `SKILL.md` can run it as is; the Stop hook and token accounting are Claude Code–specific, but `scripts/status.py`, `usage.py` (time only) and `resources.py` work anywhere.
+
+**Gemini CLI models:** the default `models.*` are Gemini CLI aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). Aliases follow the latest release; pin a full ID (e.g. `gemini-3.8-flash`) only if you need a fixed version.

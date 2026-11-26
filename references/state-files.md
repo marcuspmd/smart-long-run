@@ -94,10 +94,10 @@ Tried: ... Why it does not work: ... New strategy: ...
 ## 2026-11-15 16:50 — REGRESSION on resume (D2)
 D2 was [x] on 11-12 but fails now (balance 0.06). Hypothesis: last-installment adjustment lost after that session.
 
-## 2026-11-15 14:05 — spawn (explore → haiku): map the margin rules in the legacy module
+## 2026-11-15 14:05 — spawn (explore → flash-lite): map the margin rules in the legacy module
 
-## 2026-11-15 15:20 — spawn (implement → opus, escalated from sonnet): D2 margin fix
-Sonnet's patch ignored the `descontos` parameter twice.
+## 2026-11-15 15:20 — spawn (implement → pro, escalated from flash): D2 margin fix
+Flash's patch ignored the `descontos` parameter twice.
 
 ## 2026-11-15 15:30 — dev server started (PID 48122) for D6 — stopped 15:42
 ```
