@@ -39,9 +39,12 @@ BUDGET_BLOCKS = 2  # forced continuations used to pause an over-budget run befor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
-    from config_get import get as _cfg_get
+    from config_get import get as _cfg_get, project_root as _project_root
 except Exception:  # config helper missing: fall back to defaults
     _cfg_get = None
+
+    def _project_root(d):
+        return Path(d).resolve().parent
 try:
     import usage as _usage
 except Exception:  # usage accounting is optional: never break status / the hook
@@ -181,7 +184,7 @@ def measure_usage(d: Path, checkpoint=False, sid=None, transcript_path=None):
 def summarize(d: Path, usage=None) -> dict:
     state = parse_state(d)
     try:
-        root = next((a for a in d.parents if (a / ".ai").is_dir()), d.parent)
+        root = _project_root(d)
         stuck_at = int(read_config_value(root, "limits.max_failures_per_criterion") or 3)
     except ValueError:
         stuck_at = 3

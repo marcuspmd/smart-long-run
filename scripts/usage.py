@@ -37,9 +37,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
-    from config_get import get as _cfg_get
+    from config_get import get as _cfg_get, project_root as _project_root
 except Exception:  # config helper missing: fall back to defaults
     _cfg_get = None
+
+    def _project_root(d):
+        return Path(d).resolve().parent
 
 IDLE_GAP_S = 15 * 60
 META_FILE = "usage.json"
@@ -156,7 +159,7 @@ def is_final(state: dict) -> bool:
 
 
 def cfg_root(d: Path) -> Path:
-    return next((a for a in d.parents if (a / ".ai").is_dir()), d.parent)
+    return _project_root(d)
 
 
 def cfg(d: Path, dotted: str, default=None):

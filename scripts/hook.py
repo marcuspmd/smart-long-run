@@ -14,7 +14,11 @@ Configured under `hooks:` in `.ai/long-run.yml`:
     post_verification: "smart-code-review"
     on_change_of_approach: ""
     on_decision: ""
-    telemetry: "python3 scripts/telemetry.py"
+
+A value with a space, path separator or shell metacharacter (or ending in .sh/.py/.js)
+is run as a shell command from the project root; anything else is a skill name the agent
+must invoke. Every trigger is recorded in telemetry.jsonl (decisions are always recorded
+by telemetry.py — there is no separate "telemetry" hook).
 
 Usage:
   python3 hook.py run <hook_name> [state_dir] [--reason "..."] [--evidence "..."]
@@ -46,7 +50,6 @@ KNOWN_HOOKS = [
     "post_verification",
     "on_change_of_approach",
     "on_decision",
-    "telemetry"
 ]
 
 
@@ -81,7 +84,7 @@ def is_command(target: str) -> bool:
 def run_hook(hook_name: str, state_dir: Path, reason: str = "", evidence: str = "",
              env_extra: dict = None) -> dict:
     state_dir = Path(state_dir).resolve()
-    root = state_dir.parent if state_dir.name != ".longrun" else state_dir.parent
+    root = config_get.project_root(state_dir)
     hook_val = get_hook_config(hook_name, root=root)
 
     if not hook_val:

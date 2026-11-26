@@ -4,12 +4,14 @@
 # An unfinished run is never overwritten unless --force (then it is archived as "interrupted").
 #
 # Usage:
-#   bash new-run.sh <slug> [--force] [--dir .longrun] [--lean] [--per-run | --no-per-run]
-#     --lean         skip PLAN.md (small, clear tasks)
+#   bash new-run.sh <slug> [--force] [--dir .longrun] [--lean | --full] [--per-run | --no-per-run]
+#     --lean         skip PLAN.md (one-session tasks)
+#     --full         include PLAN.md (work that spans sessions or has milestones)
+#                    neither → config `mode`: lean → lean, full → full, auto → lean
 #     --per-run      store artifacts in dedicated folder .longrun/<slug> (default)
 #     --no-per-run   store artifacts directly in .longrun (legacy flat mode)
 #
-# Reads state.dir, state.per_run_dir, state.archive, limits.max_verification_rounds,
+# Reads mode, state.dir, state.per_run_dir, state.archive, limits.max_verification_rounds,
 # limits.max_duration and limits.max_tokens from .ai/long-run.yml.
 # The budget written to STATE.md is the config default; the gate may change it.
 
@@ -20,7 +22,7 @@ TPL_DIR="$SCRIPT_DIR/../assets/templates"
 ROOT="${PWD}"
 SLUG=""
 FORCE=0
-LEAN=0
+LEAN=""
 STATE_DIR=""
 PER_RUN=""
 
@@ -28,6 +30,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --force|-f)   FORCE=1; shift ;;
     --lean)       LEAN=1; shift ;;
+    --full)       LEAN=0; shift ;;
     --dir|-d)     STATE_DIR="${2:-}"; shift 2 ;;
     --per-run)    PER_RUN="true"; shift ;;
     --no-per-run) PER_RUN="false"; shift ;;
@@ -36,7 +39,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[ -z "$SLUG" ] && { echo "usage: new-run.sh <slug> [--force] [--lean] [--dir <path>] [--per-run|--no-per-run]" >&2; exit 1; }
+[ -z "$SLUG" ] && { echo "usage: new-run.sh <slug> [--force] [--lean|--full] [--dir <path>] [--per-run|--no-per-run]" >&2; exit 1; }
 SLUG="$(echo "$SLUG" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-48)"
 
 cfg() { python3 "$SCRIPT_DIR/config_get.py" "$1" "$2" --root "$ROOT"; }  # section-aware lookup
@@ -45,6 +48,9 @@ BASE_DIR="$STATE_DIR"
 [ -z "$BASE_DIR" ] && BASE_DIR="$(cfg state.dir .longrun)"
 [ -z "$PER_RUN" ] && PER_RUN="$(cfg state.per_run_dir true)"
 
+if [ -z "$LEAN" ]; then
+  case "$(cfg mode auto)" in full) LEAN=0 ;; *) LEAN=1 ;; esac
+fi
 ARCHIVE="$(cfg state.archive true)"
 MAX_ROUNDS="$(cfg limits.max_verification_rounds 5)"
 BUDGET_TIME="$(cfg limits.max_duration none)"; [ -z "$BUDGET_TIME" ] || [ "$BUDGET_TIME" = "0" ] && BUDGET_TIME="none"

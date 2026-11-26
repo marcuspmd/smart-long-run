@@ -1,37 +1,57 @@
 #!/usr/bin/env bash
-# Initialize smart-long-run for a project: writes .ai/long-run.yml (with detected
-# test/lint/typecheck/build commands) and seeds .ai/long-run-memory.md.
+# Initialize smart-long-run for a project: writes .ai/long-run.yml (detected commands,
+# models for the agent in use, hooks, budget defaults) and seeds .ai/long-run-memory.md.
 #
 # The preferred path is the agent-guided init ("/smart-long-run init", see
 # references/init-workflow.md); this script is the deterministic part it calls.
 #
 # Usage:
-#   bash init.sh                      interactive (asks language, mode, memory auto-update)
-#   bash init.sh --defaults           no questions; language from --language or pt-BR
-#   bash init.sh --language en        set language
+#   bash init.sh                      interactive (asks every question below)
+#   bash init.sh --defaults           no questions; everything from flags or defaults
+#   bash init.sh --language en        language for reports and state files (default pt-BR)
 #   bash init.sh --mode lean          auto | lean | full (default auto)
+#   bash init.sh --env claude-code    claude-code | antigravity | gemini-cli | other | auto
+#                                     (default: detected by env.py) — sets models.* for that agent
+#   bash init.sh --hooks review       review: smart-plan-review after grill-me/plan and
+#                                     smart-code-review after verification · none (default)
+#   bash init.sh --budget-time 3h     default active-time budget per run (default: none)
+#   bash init.sh --budget-tokens 5M   default token budget per run (default: none)
+#   bash init.sh --unversioned        state.versioned: false and the state dir goes to .gitignore
+#   bash init.sh --criterion "..."    add an always_criteria entry (repeatable)
 #   bash init.sh --no-auto-memory     memory.auto_update: false (only suggest learnings)
-#   bash init.sh --global             write ~/.ai/long-run.yml instead (no command detection)
+#   bash init.sh --global             write ~/.ai/long-run.yml instead (no command detection, no memory)
 #   bash init.sh --force              overwrite an existing config
-#   bash init.sh --detect             only print the detected commands
+#   bash init.sh --detect             only print the detected commands and environment
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TPL="$SCRIPT_DIR/../assets/templates/long-run.yml"
 ROOT="${PWD}"
 DEFAULTS=0; GLOBAL=0; FORCE=0; DETECT_ONLY=0; LANGUAGE=""; MODE=""; AUTO_MEM=""
+ENVNAME=""; HOOKS=""; BUDGET_TIME=""; BUDGET_TOKENS=""; VERSIONED=""; CRITERIA=()
+
+die() { echo "[init] $*" >&2; exit 1; }
+need() { # need <flag> <value...>
+  [ $# -ge 2 ] && [ -n "$2" ] && [[ "$2" != --* ]] || die "$1 needs a value (bash init.sh --help)"
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --defaults|-y) DEFAULTS=1; shift ;;
-    --global|-g)   GLOBAL=1; shift ;;
-    --force|-f)    FORCE=1; shift ;;
-    --detect)      DETECT_ONLY=1; shift ;;
-    --language|-l) LANGUAGE="${2:-}"; shift 2 ;;
-    --mode|-m)     MODE="${2:-}"; shift 2 ;;
+    --defaults|-y)   DEFAULTS=1; shift ;;
+    --global|-g)     GLOBAL=1; shift ;;
+    --force|-f)      FORCE=1; shift ;;
+    --detect)        DETECT_ONLY=1; shift ;;
+    --language|-l)   need "$@"; LANGUAGE="$2"; shift 2 ;;
+    --mode|-m)       need "$@"; MODE="$2"; shift 2 ;;
+    --env|-e)        need "$@"; ENVNAME="$2"; shift 2 ;;
+    --hooks)         need "$@"; HOOKS="$2"; shift 2 ;;
+    --budget-time)   need "$@"; BUDGET_TIME="$2"; shift 2 ;;
+    --budget-tokens) need "$@"; BUDGET_TOKENS="$2"; shift 2 ;;
+    --criterion)     need "$@"; CRITERIA+=("$2"); shift 2 ;;
+    --unversioned)   VERSIONED="false"; shift ;;
     --no-auto-memory) AUTO_MEM="false"; shift ;;
-    *) shift ;;
+    -h|--help)       sed -n '2,24p' "$0"; exit 0 ;;
+    *) die "unknown option: $1 (bash init.sh --help)" ;;
   esac
 done
 
@@ -40,7 +60,7 @@ TEST=""; LINT=""; TYPECHECK=""; BUILD=""
 pm="npm"
 [ -f "$ROOT/pnpm-lock.yaml" ] && pm="pnpm"
 [ -f "$ROOT/yarn.lock" ] && pm="yarn"
-[ -f "$ROOT/bun.lockb" ] || [ -f "$ROOT/bun.lock" ] && pm="bun"
+{ [ -f "$ROOT/bun.lockb" ] || [ -f "$ROOT/bun.lock" ]; } && pm="bun"
 
 has_json_script() { # has_json_script <file> <name>
   python3 - "$1" "$2" <<'PY' 2>/dev/null
@@ -84,8 +104,11 @@ if [ -f "$ROOT/Makefile" ]; then
   grep -qE '^build:' "$ROOT/Makefile" && [ -z "$BUILD" ] && BUILD="make build"
 fi
 
+DETECTED_ENV="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import env; print(env.detect()[0])' "$SCRIPT_DIR")"
+
 if [ "$DETECT_ONLY" -eq 1 ]; then
   echo "test: ${TEST:-<none>}"; echo "lint: ${LINT:-<none>}"; echo "typecheck: ${TYPECHECK:-<none>}"; echo "build: ${BUILD:-<none>}"
+  echo "environment: $DETECTED_ENV"
   exit 0
 fi
 
@@ -98,12 +121,20 @@ if [ -f "$CFG" ] && [ "$FORCE" -ne 1 ]; then
   echo "[init] $CFG already exists (use --force to overwrite)."; exit 0
 fi
 
+no() { case "$1" in n|N|no|nao|não) return 0 ;; *) return 1 ;; esac; }
+
 if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
   read -r -p "Language for reports and state files [${LANGUAGE:-pt-BR}]: " a; LANGUAGE="${a:-${LANGUAGE:-pt-BR}}"
   read -r -p "Mode (auto/lean/full) [${MODE:-auto}]: " a; MODE="${a:-${MODE:-auto}}"
+  read -r -p "Agent (claude-code/antigravity/gemini-cli/other/auto) [${ENVNAME:-$DETECTED_ENV}]: " a; ENVNAME="${a:-${ENVNAME:-$DETECTED_ENV}}"
+  read -r -p "Review hooks: smart-plan-review after grill-me/plan, smart-code-review after verification (review/none) [${HOOKS:-none}]: " a; HOOKS="${a:-${HOOKS:-none}}"
+  read -r -p "Default time budget per run (e.g. 3h; empty = none) [${BUDGET_TIME}]: " a; BUDGET_TIME="${a:-$BUDGET_TIME}"
+  read -r -p "Default token budget per run (e.g. 5M; empty = none) [${BUDGET_TOKENS}]: " a; BUDGET_TOKENS="${a:-$BUDGET_TOKENS}"
+  if [ -z "$VERSIONED" ] && [ "$GLOBAL" -ne 1 ]; then
+    read -r -p "Commit the run state folder (.longrun/) to git? (Y/n): " a; no "$a" && VERSIONED="false"
+  fi
   if [ -z "$AUTO_MEM" ]; then
-    read -r -p "Write durable learnings to memory automatically at the end of each run? (Y/n): " a
-    case "$a" in n|N|no|nao|não) AUTO_MEM="false" ;; esac
+    read -r -p "Write durable learnings to memory automatically at the end of each run? (Y/n): " a; no "$a" && AUTO_MEM="false"
   fi
   if [ "$GLOBAL" -ne 1 ]; then
     echo "Detected commands (press Enter to keep, '-' to clear):"
@@ -112,25 +143,35 @@ if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
     read -r -p "  typecheck [${TYPECHECK}]: " a; [ "$a" = "-" ] && TYPECHECK="" || TYPECHECK="${a:-$TYPECHECK}"
     read -r -p "  build [${BUILD}]: " a; [ "$a" = "-" ] && BUILD="" || BUILD="${a:-$BUILD}"
   fi
+  while read -r -p "Extra done criterion for every run (empty to finish): " a && [ -n "$a" ]; do CRITERIA+=("$a"); done
 fi
-LANGUAGE="${LANGUAGE:-pt-BR}"; MODE="${MODE:-auto}"; AUTO_MEM="${AUTO_MEM:-true}"
-case "$MODE" in auto|lean|full) ;; *) echo "[init] invalid --mode '$MODE' (auto|lean|full)" >&2; exit 1 ;; esac
+LANGUAGE="${LANGUAGE:-pt-BR}"; MODE="${MODE:-auto}"; ENVNAME="${ENVNAME:-$DETECTED_ENV}"; HOOKS="${HOOKS:-none}"
+case "$MODE" in auto|lean|full) ;; *) die "invalid --mode '$MODE' (auto|lean|full)" ;; esac
+case "$ENVNAME" in auto|claude-code|antigravity|gemini-cli|other) ;; *) die "invalid --env '$ENVNAME' (claude-code|antigravity|gemini-cli|other|auto)" ;; esac
+case "$HOOKS" in review|none) ;; *) die "invalid --hooks '$HOOKS' (review|none)" ;; esac
 
-mkdir -p "$(dirname "$CFG")"
-python3 - "$TPL" "$CFG" "$LANGUAGE" "$MODE" "$AUTO_MEM" "$TEST" "$LINT" "$TYPECHECK" "$BUILD" <<'PY'
-import sys
-tpl, out, lang, mode, auto_mem, t, l, tc, b = sys.argv[1:]
-s = open(tpl, encoding="utf-8").read()
-for k, v in {"{{LANGUAGE}}": lang, "{{CMD_TEST}}": t, "{{CMD_LINT}}": l, "{{CMD_TYPECHECK}}": tc, "{{CMD_BUILD}}": b}.items():
-    s = s.replace(k, v.replace('"', '\\"'))
-s = s.replace('mode: "auto"', f'mode: "{mode}"', 1)
-s = s.replace("auto_update: true ", f"auto_update: {auto_mem} ", 1)
-open(out, "w", encoding="utf-8").write(s)
-PY
-echo "[init] Wrote $CFG"
+ARGS=(--language "$LANGUAGE" --mode "$MODE" --env "$ENVNAME" --detected-env "$DETECTED_ENV" --hooks "$HOOKS"
+      --test "$TEST" --lint "$LINT" --typecheck "$TYPECHECK" --build "$BUILD"
+      --budget-time "$BUDGET_TIME" --budget-tokens "$BUDGET_TOKENS")
+[ "$VERSIONED" = "false" ] && ARGS+=(--unversioned)
+[ "$AUTO_MEM" = "false" ] && ARGS+=(--no-auto-memory)
+for c in "${CRITERIA[@]+"${CRITERIA[@]}"}"; do ARGS+=(--criterion "$c"); done
+python3 "$SCRIPT_DIR/render_config.py" "$CFG" "${ARGS[@]}"
+echo "[init] Wrote $CFG (environment: $ENVNAME, mode: $MODE, hooks: $HOOKS)"
 
 if [ "$GLOBAL" -ne 1 ]; then
+  # state dir out of git when not versioned
+  if [ "$VERSIONED" = "false" ]; then
+    SDIR="$(python3 "$SCRIPT_DIR/config_get.py" state.dir .longrun --root "$ROOT")"
+    if ! grep -qsxE "/?${SDIR%/}/?" "$ROOT/.gitignore"; then
+      { [ -s "$ROOT/.gitignore" ] && [ -n "$(tail -c1 "$ROOT/.gitignore")" ] && echo; echo "${SDIR%/}/"; } >> "$ROOT/.gitignore"
+      echo "[init] Added ${SDIR%/}/ to .gitignore"
+    fi
+  fi
+
+  # memory: re-seed the detected commands (drop stale ones from an earlier init)
   bash "$SCRIPT_DIR/manage-memory.sh" --init >/dev/null
+  bash "$SCRIPT_DIR/manage-memory.sh" --remove "(detected by init)" --section "Project Commands" >/dev/null
   SEEDED=0
   for pair in "test:$TEST" "lint:$LINT" "typecheck:$TYPECHECK" "build:$BUILD"; do
     name="${pair%%:*}"; cmd="${pair#*:}"
@@ -142,5 +183,11 @@ if [ "$GLOBAL" -ne 1 ]; then
   MEMF="$(python3 "$SCRIPT_DIR/config_get.py" memory.file .ai/long-run-memory.md --root "$ROOT")"
   if [ "$SEEDED" -gt 0 ]; then echo "[init] Memory at $MEMF seeded with $SEEDED detected command(s)"
   else echo "[init] Memory at $MEMF created empty (no project commands detected — that is expected for a bare folder)"; fi
-  echo "[init] Optional (Claude Code): bash $SCRIPT_DIR/install-hook.sh   # Stop hook that keeps the run going until done"
+
+  case "$ENVNAME" in
+    claude-code) echo "[init] Optional: bash $SCRIPT_DIR/install-hook.sh       # Stop hook that keeps the run going until done"
+                 echo "[init] Optional: bash $SCRIPT_DIR/install-commands.sh   # /goal and /grill-me slash commands" ;;
+    gemini-cli)  echo "[init] Optional: bash $SCRIPT_DIR/install-commands.sh   # /goal and /grill-me slash commands" ;;
+    antigravity) echo "[init] Antigravity: native /goal and /grill-me are used (adapters: auto)" ;;
+  esac
 fi

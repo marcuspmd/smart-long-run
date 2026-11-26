@@ -34,8 +34,10 @@ def _strip_comment(v: str) -> str:
 
 def _scalar(v: str):
     v = _strip_comment(v)
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        return v[1:-1]
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
     return v
 
 
@@ -92,6 +94,22 @@ def lookup(data: dict, dotted: str):
             return None
         cur = cur[part]
     return cur
+
+
+def project_root(state_dir: Path) -> Path:
+    """Project root for a state dir: .longrun, .longrun/<slug>, or a custom state.dir.
+
+    The nearest ancestor that has a .ai/ folder (never $HOME, whose .ai/ is the global
+    config); otherwise the parent of the base state folder (.longrun/<slug> → project).
+    """
+    d = Path(state_dir).resolve()
+    home = Path.home().resolve()
+    for a in [d, *d.parents]:
+        if a != home and (a / ".ai").is_dir():
+            return a
+    if d.parent.name == ".longrun" or (d.parent / "current").is_file():
+        return d.parent.parent
+    return d.parent
 
 
 def get(dotted: str, root: Path = None, default=None):

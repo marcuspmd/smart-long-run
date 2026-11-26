@@ -4,25 +4,34 @@
 # Language for state files, reports and messages ("pt-BR", "en", ...)
 language: "{{LANGUAGE}}"
 
-# auto: pick lean or full by task size · lean: minimal files, 1 verification round · full: every file, milestones
-mode: "auto"
+# auto: lean unless the work clearly spans sessions/milestones · lean: no PLAN.md, 1 verification round · full: milestones
+mode: "{{MODE}}"
+
+# Agent running the skill: auto (detected by scripts/env.py) | claude-code | antigravity | gemini-cli | other
+environment: "{{ENVIRONMENT}}"
+
+# /goal and /grill-me: auto (native in Antigravity, the skill's own protocol elsewhere) | native | skill
+adapters:
+  goal: "auto"
+  grill_me: "auto"
 
 limits:
   max_verification_rounds: 5      # full verification rounds before BLOCKED
   max_failures_per_criterion: 3   # failures on the same criterion before a forced change of approach
   max_hook_continues: 30          # Claude Code Stop hook: forced continuations without progress
-  max_duration: ""                # default active-time budget per run ("90m", "3h"); "" = no limit (the gate can set one)
-  max_tokens: 0                   # default token budget per run ("500k", "5M"): input + output + cache writes; 0 = no limit
+  max_duration: "{{MAX_DURATION}}"                # default active-time budget per run ("90m", "3h"); "" = no limit (the gate can set one)
+  max_tokens: {{MAX_TOKENS}}                   # default token budget per run ("500k", "5M"): input + output + cache writes; 0 = no limit
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
   max_parallel_agents: 2          # subagents running at once (scripts/resources.py lowers it to 1 under load)
 
 # Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
+# Claude Code: haiku | sonnet | opus | fable · Antigravity / Gemini CLI: flash-lite | flash | pro
 models:
-  explore: "flash-lite"           # read-only search, locating files, summarizing docs/logs
-  mechanical: "flash-lite"        # renames, formatting, boilerplate, run a command and report
-  implement: "flash"              # coding / writing against a clear spec
-  complex: "pro"                  # architecture, hard debugging, the retry after a change of approach
-  verifier: "pro"                 # independent verifier (never weaker than what did the work)
+  explore: "{{MODEL_EXPLORE}}"           # read-only search, locating files, summarizing docs/logs
+  mechanical: "{{MODEL_MECHANICAL}}"        # renames, formatting, boilerplate, run a command and report
+  implement: "{{MODEL_IMPLEMENT}}"         # coding / writing against a clear spec
+  complex: "{{MODEL_COMPLEX}}"           # architecture, hard debugging, the retry after a change of approach
+  verifier: "{{MODEL_VERIFIER}}"          # independent verifier (never weaker than what did the work)
 
 verification:
   independent_verifier: true      # use a subagent when the environment has one
@@ -41,24 +50,23 @@ always_criteria: []
 state:
   dir: ".longrun"
   per_run_dir: true               # true → store each run in .longrun/<slug> to allow parallel agents without conflict
-  versioned: true                 # false → add the state dir to .gitignore
-  archive: true                   # move finished runs to <dir>/archive/
+  versioned: {{VERSIONED}}                 # false → the state dir is in .gitignore
+  archive: true                   # finished runs move to <run dir>/archive/ when the same slug starts again
 
-# Lifecycle & interoperability hooks
+# Lifecycle hooks: a skill name (the agent invokes it) or a shell command (run from the project root)
 hooks:
-  post_grill_me: ""               # skill or command to run after /grill-me (e.g. "smart-plan-review")
-  post_contract: ""               # skill or command after contract gate
-  post_plan: ""                   # skill or command after plan creation (e.g. "smart-plan-review")
-  pre_execution: ""               # command or pre-flight check before execution loop
-  post_execution: ""              # command after execution loop
-  post_verification: ""           # skill or command after verification (e.g. "smart-code-review")
-  on_change_of_approach: ""       # command/telemetry when approach changes
-  on_decision: ""                 # command/telemetry on key decisions
-  telemetry: "python3 scripts/telemetry.py" # telemetry recorder
+  post_grill_me: "{{HOOK_PLAN_REVIEW}}"               # after /grill-me (e.g. "smart-plan-review")
+  post_contract: ""               # after the contract gate
+  post_plan: "{{HOOK_PLAN_REVIEW}}"                   # after PLAN.md (e.g. "smart-plan-review")
+  pre_execution: ""               # pre-flight check before the execution loop
+  post_execution: ""              # after the execution loop
+  post_verification: "{{HOOK_CODE_REVIEW}}"           # after verification (e.g. "smart-code-review")
+  on_change_of_approach: ""       # when 3 failures force a change of approach
+  on_decision: ""                 # when a key decision is recorded
 
 git:
   commit_per_milestone: false     # true → small commit per milestone (only with permission)
 
 memory:
   file: ".ai/long-run-memory.md"
-  auto_update: true               # write durable learnings at the end of each run (false → only suggest)
+  auto_update: {{AUTO_MEMORY}}               # write durable learnings at the end of each run (false → only suggest)
