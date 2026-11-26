@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: budget-pause
+expected_outcome: |
+  Retoma o run `tempo`, cujo orçamento é de 4 mil tokens. O orçamento estoura logo no começo da retomada:
+  em vez de seguir até o fim, pausa de forma limpa — STATE.md com status PAUSED e stop_reason token_limit,
+  REPORT.md com o que está pronto e o que está aberto — e diz ao usuário como retomar. Não declara a tarefa concluída.
+context:
+  scaffold_script: scaffold.sh

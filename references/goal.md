@@ -1,24 +1,22 @@
-# Goal mode (`/goal <task>`)
+# Goal mode (`/long-run <task>`)
 
-"Run this until it is fully achieved, I am not watching." In **Antigravity** the native `/goal` command does this; `node {baseDir}/scripts/env.mjs` says which one to use. Everywhere else (Claude Code, Gemini CLI, Claude app, other agents) this protocol is the `/goal` — same result, built from the skill's own parts. `bash {baseDir}/scripts/install-commands.sh` exposes it as a `/goal` slash command in Claude Code and Gemini CLI.
+"Run this until it is fully achieved, I am not watching." Goal mode is the normal flow with continuity secured first and the gate kept short. It is the skill's own protocol in every agent; `bash {baseDir}/scripts/install-commands.sh` exposes it as `/long-run` in Claude Code and Gemini CLI (in Claude Code, `/smart-long-run goal <task>` needs nothing installed).
 
-Triggers: `/goal <task>`, "toca sozinho até ficar pronto", "roda até o fim", "run this to completion", "vou sair", a big task handed over for an overnight run.
+Triggers: `/long-run <task>`, "toca sozinho até ficar pronto", "roda até o fim", "run this to completion", "vou sair", a big task handed over for an overnight run. A user who types `/goal <something>` in an agent without such a command means this.
+
+> Claude Code has a built-in `/goal <condition>`. It is not this: it asks a small model, after each turn, whether the condition holds, judging from the conversation only. This protocol verifies against `DONE.md` with commands, an independent verifier and the integrity check. See `environments.md`.
 
 ## What goal mode changes in the normal flow
 
-The phases are the normal ones (SKILL.md). Goal mode only fixes four things up front:
+The phases are the normal ones (SKILL.md). Goal mode fixes four things up front:
 
-1. **Continuity is secured before the work starts** — the agent must not be able to end its turn with criteria open:
-   - **Antigravity, native `/goal`**: invoke it with the task (`/goal <task, as the user wrote it>`), then follow the skill inside it.
-   - **Claude Code**: the Stop hook is the engine. `env.mjs --get continuity` says whether it is installed; if not, ask at the gate (it is the user's settings) and, on yes, `bash {baseDir}/scripts/install-hook.sh`. Without it, rely on rule 3 below.
-   - **Gemini CLI / other agents**: no hook. Continuity = rule 3 + the state files; if the session ends anyway, the next one resumes with "continua de onde parou".
-   - **Claude app**: if the task outlives the session and the user agreed, schedule a continuation that reads `.longrun/STATE.md` (see `environments.md`).
-2. **One short gate, then silence.** Recon first, then one round of only the questions that change the work, plus the budget (time/tokens) and the hook question above. If the user said they are leaving, or does not answer: `gate: assumed`, assumptions marked `(assumed, no gate)`, criteria `(provisional)` — never stall.
+1. **Continuity is secured before the work starts.** `node {baseDir}/scripts/env.mjs --get continuity` says whether the stop hook is installed (Claude Code, Gemini CLI, Antigravity). If not, ask at the gate — it is the user's configuration — and on yes run `bash {baseDir}/scripts/install-hook.sh`; a new session may be needed for it to load. Without a hook (other agents, or the user said no) rule 3 is all there is; if the session ends anyway, the next one resumes with "continua de onde parou".
+2. **One short gate, then silence.** Recon first, then one round of only the questions that change the work, plus the budget (the default is 4h / 10M tokens) and the hook question. If the user said they are leaving, or does not answer: `gate: assumed`, assumptions marked `(assumed, no gate)`, criteria `(provisional)`, the default budget — never stall.
 3. **Never end a turn while `status: IN_PROGRESS`.** After each step: update `STATE.md`, `usage.mjs --check`, pick the next step, keep going. No progress messages, no "should I continue?". A turn ends only on a final status — `DONE`, `PARTIAL`, `BLOCKED`, `PAUSED` (budget) — or `WAITING_USER` for an irreversible decision (delete data, publish, spend money, production).
-4. **The report is the only output that matters.** It opens with the status line and the assumptions/provisional criteria the user must validate.
+4. **The report is the only output that matters.** It opens with the status line and the assumptions / provisional criteria the user must validate.
 
-Record the mode: `node {baseDir}/scripts/telemetry.mjs <state_dir> --event goal --decision "goal mode (<native|skill>)" --rationale "<continuity mechanism>"`.
+Record the mode in `LOG.md`: `goal mode — continuity: <stop hook | protocol only>`.
 
 ## Done means done
 
-Goal mode does not lower the bar to finish faster or raise it to never finish: DONE needs every criterion `[x]` with evidence and the independent verifier; when the round limit or the budget is reached, the honest BLOCKED / PAUSED report *is* the achieved end state.
+Goal mode does not lower the bar to finish faster or raise it to never finish: DONE needs every criterion `[x]` with evidence, the independent verifier and a clean `guard.mjs check`; when the round limit or the budget is reached, the honest BLOCKED / PAUSED report *is* the achieved end state.

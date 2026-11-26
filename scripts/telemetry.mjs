@@ -1,108 +1,92 @@
 #!/usr/bin/env node
 /**
- * Telemetry and decision recording for smart-long-run.
+ * Decision log helper for smart-long-run: one consistent LOG.md entry per decision.
  *
- * Records structured lifecycle events, decisions, rationales, and evidence
- * to <state_dir>/telemetry.jsonl and optionally appends to LOG.md.
+ * LOG.md is the run's only diary. This script appends a decision with its rationale and
+ * evidence in a fixed shape, and lists the decisions already there (there is no separate
+ * telemetry file — it duplicated the log).
  *
  * Usage:
- *   # Record a decision with its rationale and evidence:
- *   node telemetry.mjs <dir> --event decision --decision "Use SQLite" --rationale "No external dependency" --evidence "..."
- *
- *   # Record a gate decision:
+ *   node telemetry.mjs <dir> --decision "Use SQLite" --rationale "No external dependency" [--evidence "..."]
  *   node telemetry.mjs <dir> --event gate_decision --decision "Approved with 3h budget" --rationale "User accepted"
+ *   node telemetry.mjs <dir> --list | --decisions [--json]      the decisions recorded in LOG.md
  *
- *   # List all telemetry events:
- *   node telemetry.mjs <dir> --list
- *
- *   # List decisions only:
- *   node telemetry.mjs <dir> --decisions
- *
- * Other flags: --meta key=value ... · --no-log (skip LOG.md) · --json
+ * Other flags: --meta key=value ... · --json
+ * Entry written:
+ *   ## 2026-11-26 10:15 — DECISION [gate_decision]: Approved with 3h budget
+ *   Rationale: User accepted
+ *   Evidence: …
+ *   Meta: source=grill-me
  */
 import fs from "node:fs";
 import path from "node:path";
 import { resolvePath } from "./config_get.mjs";
 import { fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
+import { parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
 
-/** [run_slug, phase] from STATE.md if available. */
-function readRunInfo(stateDir) {
-  let run = "unknown";
-  let phase = "unknown";
-  const f = path.join(stateDir, "STATE.md");
-  if (isFile(f)) {
-    try {
-      for (const line of readText(f).split(/\r?\n/)) {
-        if (line.startsWith("run:")) run = line.slice(4).trim();
-        else if (line.startsWith("phase:")) phase = line.slice(6).trim();
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-  return [run, phase];
-}
+const HEAD_RE = /^## (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) — DECISION(?: \[([^\]]*)\])?: (.*)$/;
+const oneLine = (s) => String(s || "").replace(/\s*\n\s*/g, " ").trim();
 
-/** Appends an event to <state_dir>/telemetry.jsonl and, when there is a decision, to LOG.md. */
-export function recordEvent({ stateDir, event, decision = "", rationale = "", evidence = "", metadata = {}, logToMd = true }) {
+/** Appends a decision entry to <state_dir>/LOG.md. Returns the entry. */
+export function recordEvent({ stateDir, event = "decision", decision = "", rationale = "", evidence = "", metadata = {} }) {
   stateDir = resolvePath(stateDir);
   fs.mkdirSync(stateDir, { recursive: true });
-  const [run, phase] = readRunInfo(stateDir);
+  const state = parseState(stateDir);
   const entry = {
-    timestamp: new Date().toISOString(),
-    run,
-    phase,
-    event,
-    decision: decision || "",
-    rationale: rationale || "",
-    evidence: evidence || "",
+    timestamp: fmtLocal(),
+    run: state.run || "unknown",
+    phase: state.phase || "unknown",
+    event: event || "decision",
+    decision: oneLine(decision),
+    rationale: oneLine(rationale),
+    evidence: oneLine(evidence),
     metadata: metadata || {},
   };
-  fs.appendFileSync(path.join(stateDir, "telemetry.jsonl"), JSON.stringify(entry) + "\n", "utf8");
-
-  if (logToMd && decision) {
-    const title = event ? `DECISION [${event}]` : "DECISION";
-    let text = `\n## ${fmtLocal()} — ${title}: ${decision}\n`;
-    if (rationale) text += `Rationale: ${rationale}\n`;
-    if (evidence) text += `Evidence: ${evidence}\n`;
-    try {
-      fs.appendFileSync(path.join(stateDir, "LOG.md"), text, "utf8");
-    } catch {
-      /* ignore */
-    }
-  }
+  if (!entry.decision) return entry; // nothing to say: the log only keeps decisions
+  let text = `\n## ${entry.timestamp} — DECISION [${entry.event}]: ${entry.decision}\n`;
+  if (entry.rationale) text += `Rationale: ${entry.rationale}\n`;
+  if (entry.evidence) text += `Evidence: ${entry.evidence}\n`;
+  const meta = Object.entries(entry.metadata).map(([k, v]) => `${k}=${oneLine(v)}`).join(", ");
+  if (meta) text += `Meta: ${meta}\n`;
+  fs.appendFileSync(path.join(stateDir, "LOG.md"), text, "utf8");
   return entry;
 }
 
+/** The decision entries of LOG.md, oldest first. */
 export function readEvents(stateDir) {
-  const f = path.join(resolvePath(stateDir), "telemetry.jsonl");
+  const f = path.join(resolvePath(stateDir), "LOG.md");
   if (!isFile(f)) return [];
   const events = [];
+  let cur = null;
   for (const line of readText(f).split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      events.push(JSON.parse(line));
-    } catch {
-      /* skip */
+    const m = line.match(HEAD_RE);
+    if (m) {
+      cur = { timestamp: m[1], event: m[2] || "decision", decision: m[3], rationale: "", evidence: "", metadata: {} };
+      events.push(cur);
+    } else if (line.startsWith("## ")) cur = null;
+    else if (!cur) continue;
+    else if (line.startsWith("Rationale: ")) cur.rationale = line.slice(11);
+    else if (line.startsWith("Evidence: ")) cur.evidence = line.slice(10);
+    else if (line.startsWith("Meta: ")) {
+      for (const part of line.slice(6).split(", ")) {
+        const i = part.indexOf("=");
+        if (i > 0) cur.metadata[part.slice(0, i)] = part.slice(i + 1);
+      }
     }
   }
   return events;
 }
 
-export function formatHuman(events, decisionsOnly = false) {
-  if (!events.length) return "No telemetry events recorded.";
+export function formatHuman(events) {
+  if (!events.length) return "No decisions recorded in LOG.md.";
   const out = [];
   for (const e of events) {
-    if (decisionsOnly && !e.decision) continue;
-    const ts = String(e.timestamp || "").slice(0, 19).replace("T", " ");
-    let header = `[${ts}] (${e.phase || ""}) ${String(e.event || "event").toUpperCase()}`;
-    if (e.decision) header += ` -> ${e.decision}`;
-    out.push(header);
+    out.push(`[${e.timestamp}] ${String(e.event).toUpperCase()} -> ${e.decision}`);
     if (e.rationale) out.push(`  Rationale: ${e.rationale}`);
     if (e.evidence) out.push(`  Evidence:  ${e.evidence}`);
   }
-  return out.length ? out.join("\n") : "No matching decisions found.";
+  return out.join("\n");
 }
 
 if (isMain(import.meta.url)) {
@@ -118,7 +102,7 @@ if (isMain(import.meta.url)) {
       "-r": { name: "rationale", type: "string" },
       "--evidence": { name: "evidence", type: "string" },
       "--meta": { name: "meta", type: "rest" },
-      "--no-log": { name: "no_log", type: "bool" },
+      "--no-log": { name: "no_log", type: "bool" }, // accepted for older callers; there is nothing else to write to
       "--list": { name: "list", type: "bool" },
       "-l": { name: "list", type: "bool" },
       "--decisions": { name: "decisions", type: "bool" },
@@ -133,7 +117,9 @@ if (isMain(import.meta.url)) {
 
   if (a.list || a.decisions) {
     const events = readEvents(resolved);
-    console.log(a.json ? JSON.stringify(events, null, 2) : formatHuman(events, a.decisions));
+    console.log(a.json ? JSON.stringify(events, null, 2) : formatHuman(events));
+  } else if (a.no_log || !a.decision) {
+    console.log("[log] nothing recorded: pass --decision \"...\" (with --rationale / --evidence)");
   } else {
     const metadata = {};
     for (const m of a.meta) {
@@ -141,7 +127,7 @@ if (isMain(import.meta.url)) {
       if (i >= 0) metadata[m.slice(0, i).trim()] = m.slice(i + 1).trim();
     }
     const entry = recordEvent({ stateDir: resolved, event: a.event, decision: a.decision, rationale: a.rationale,
-      evidence: a.evidence, metadata, logToMd: !a.no_log });
-    console.log(a.json ? JSON.stringify(entry) : `[telemetry] Recorded ${entry.event} in ${resolved}/telemetry.jsonl`);
+      evidence: a.evidence, metadata });
+    console.log(a.json ? JSON.stringify(entry) : `[log] Recorded ${entry.event} in ${path.join(resolved, "LOG.md")}`);
   }
 }

@@ -4,6 +4,8 @@ Hand a big task to your AI agent and get it back **done and verified** — not "
 
 `smart-long-run` turns a request into a verifiable contract (requirements + done criteria), works on it test-first for as long as it takes, has an **independent verifier** check every criterion with evidence, reworks until everything passes (or stops with a clear BLOCKED report), and keeps all state in files so the work survives context compaction, dropped sessions and a different agent picking it up tomorrow.
 
+The same mechanics in **Claude Code, Gemini CLI and Antigravity**: a stop hook that holds the session on its run, a time/token budget measured from the agent's own transcripts, and integrity checks that do not rely on the agent's word. Other agents get the protocol and a wall-clock budget.
+
 Works for any kind of task: features, migrations, bug hunts, research documents, spreadsheets, 3D models.
 
 ---
@@ -14,13 +16,14 @@ On long tasks, agents fail in four predictable ways:
 
 | Failure | What the skill does |
 |---|---|
-| Declares "done" too early | Done = every criterion in `DONE.md` has evidence, confirmed by an independent verifier that re-runs everything |
-| Loses the thread when the context fills or the session drops | All state lives in `.longrun/` (`STATE.md` is the resume pointer); resuming re-verifies what was green |
-| "Makes it pass" by loosening tests | Weakening, skipping or mocking the thing under test is explicitly not rework; approved criteria can only be changed by the user |
+| Declares "done" too early | Done = every criterion in `DONE.md` has evidence: command criteria are run and recorded by `verify.mjs`, then an independent verifier re-checks everything. The stop hook refuses `DONE` with open criteria |
+| Loses the thread when the context fills or the session drops | All state lives in `.longrun/<slug>/` (`STATE.md` is the resume pointer); resuming re-verifies what was green |
+| "Makes it pass" by loosening tests | The contract is sealed at the gate. A changed approved criterion, an edited or deleted pre-existing test, an added skip marker or an `[x]` nobody ran shows up in `guard.mjs check`, in the report, and holds the stop hook |
 | Keeps retrying a failed approach | 3 failures on one criterion force a logged change of approach; a global round limit ends in an honest BLOCKED report |
-| Spends without anyone watching | Time and tokens are logged per phase, model and subagent; optional time/token budgets: wrap-up at 80%, a clean, resumable PAUSED at 100% |
-| Uses the most expensive model for everything | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config — flash-lite for searches, pro for the hard parts — and every spawn is logged |
+| Spends without anyone watching | Every run has a budget (default 4h and 10M tokens): wrap-up at 80%, a clean, resumable PAUSED at 100%. Time and tokens are logged per phase, model and subagent |
+| Uses the most expensive model for everything | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config; every spawn is logged |
 | Freezes the machine | At most N subagents at once (lowered under load by `resources.mjs`), heavy commands one at a time, no leftover background processes |
+| Steps on other work in the same project | A run belongs to the sessions attached to it; the hook and the usage log ignore every other session, so runs and unrelated work live side by side |
 
 Plus: requirements are extracted **sentence by sentence** from the verbatim request, so the one buried in the middle of a long message ("oh, and it must exit with code 2 if the totals don't match") is not lost.
 
@@ -37,14 +40,6 @@ npx skills add marcuspmd/smart-long-run -g
 ```
 
 Or copy this folder to `.claude/skills/smart-long-run/` (project) or `~/.claude/skills/smart-long-run/` (global).
-
-The review hooks use two companion skills, [`smart-code-review`](https://github.com/marcuspmd/smart-code-review) and [`smart-plan-review`](https://github.com/marcuspmd/smart-plan-review). `init` offers to install the missing ones and to initialize them in the project; or do it yourself:
-
-```bash
-bash scripts/skills.sh status      # installed? initialized in this project?
-bash scripts/skills.sh install     # install the missing ones (--global for every project), then init them here
-bash scripts/skills.sh upgrade     # update smart-long-run and the installed companions (or: /smart-long-run upgrade)
-```
 
 **Requirements:** `bash` and **Node.js 18+**, with no `npm install` (the scripts use built-in modules only). Install Node from [nodejs.org](https://nodejs.org), with [nvm](https://github.com/nvm-sh/nvm) / [fnm](https://github.com/Schniz/fnm) on macOS and Linux, or `winget install OpenJS.NodeJS` on Windows. Scripts that need it stop with a clear message when `node` is missing.
 
@@ -64,22 +59,26 @@ continua de onde parou
 ### Slash commands
 
 ```
-/goal <task>               # run unattended until fully achieved
+/long-run <task>           # run unattended until fully achieved (goal mode)
 /grill-me [task]           # interactive interview to align on design decisions and edge cases
-/smart-long-run <task>     # run autonomous task with smart-long-run contract
-/smart-long-run init       # agent-guided project setup
-/smart-long-run status     # where the current run stands
+/smart-long-run <task>     # Claude Code: call the skill directly (also: init | status | upgrade)
 ```
 
-`/goal` and `/grill-me` work in every agent. **Antigravity** has them natively and the skill calls them. Everywhere else the skill brings its own: [`references/goal.md`](references/goal.md) and [`references/grill-me.md`](references/grill-me.md). `bash scripts/install-commands.sh` installs them as slash commands in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`). Elsewhere, ask in plain words ("goal: …", "grill me on …"). `node scripts/env.mjs` shows what applies to the agent you are in:
+`bash scripts/install-commands.sh` installs `/long-run` and `/grill-me` in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`); elsewhere, ask in plain words ("long run: …", "grill me on …").
+
+> **Not `/goal`.** Claude Code has a built-in `/goal <condition>`: after each turn a small model decides, from the conversation alone, whether the condition holds — it does not open `DONE.md`, run a command or look at the diff. It is a different tool; versions of this skill up to 1.2 installed a `goal.md` that competed with it, and `install-commands.sh` now removes that file.
+
+`node scripts/env.mjs` shows what applies to the agent you are in:
 
 ```
 environment: claude-code  (CLAUDECODE / CLAUDE_CODE_* set)
-/goal:       skill — follow references/goal.md (smart-long-run's own /goal) — also available as /goal (.claude/commands/goal.md)
-/grill-me:   skill — follow references/grill-me.md (smart-long-run's own /grill-me)
+goal mode:   skill — follow references/goal.md — also available as /long-run (.claude/commands/long-run.md)
+/grill-me:   skill — follow references/grill-me.md — also available as /grill-me (.claude/commands/grill-me.md)
 subagents:   Agent tool — pass `model` from models.* (haiku | sonnet | opus | fable); inherit = omit it
 questions:   AskUserQuestion (≤ 4 per call, recommended option first)
-continuity:  Stop hook installed — keeps the run going while IN_PROGRESS
+continuity:  Stop hook installed — holds the session that owns the run while it is IN_PROGRESS
+usage:       time and tokens, from the session transcripts
+budget:      time 4h (default) · tokens 10M (default)  (confirmed at the gate; "none" must be an explicit choice)
 models:      explore → haiku · mechanical → haiku · implement → sonnet · complex → opus · verifier → opus
 ```
 
@@ -88,10 +87,10 @@ models:      explore → haiku · mechanical → haiku · implement → sonnet �
 ## Quick setup
 
 ```bash
-bash scripts/init.sh             # interactive: language, mode, agent, review skills + hooks, budget, git, commands
-bash scripts/init.sh --defaults --env claude-code --hooks review --companions install --budget-time 3h --unversioned   # no questions
-bash scripts/install-hook.sh     # Claude Code: Stop hook that keeps the run going until done (optional)
-bash scripts/install-commands.sh # Claude Code / Gemini CLI: /goal and /grill-me slash commands (optional)
+bash scripts/init.sh             # interactive: language, mode, agent, review hooks, budget, git, commands
+bash scripts/init.sh --defaults --env claude-code --budget-time 3h --unversioned   # no questions
+bash scripts/install-hook.sh     # stop hook for the agent in use (--env claude-code | gemini-cli | antigravity)
+bash scripts/install-commands.sh # Claude Code / Gemini CLI: /long-run and /grill-me (optional)
 ```
 
 ---
@@ -99,54 +98,66 @@ bash scripts/install-commands.sh # Claude Code / Gemini CLI: /goal and /grill-me
 ## What happens in a run
 
 ```
-0. Load config + memory · resume?
+0. Load config + memory + environment · resume or new run
 1. Contract: REQUEST (verbatim) → SPEC (R1…) → DONE (D1…, each with how to verify)  →  one gate with the user
+   (the contract is sealed here: request, approved criteria, the project's test files)
 2. Plan by milestones (risk first, test-first)
 3. Execution loop (STATE.md updated before/after each step)
-4. Independent verification (subagent, or adversarial self-check) + final re-read of the request
+4. Verification: verify.mjs runs the command criteria · independent verifier · re-read of the request · guard.mjs check
 5. Rework with root-cause hypotheses · change of approach after 3 failures · BLOCKED after 5 rounds
-6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · usage table · durable learnings → project memory · run archived on the next start
+6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · integrity and usage blocks · learnings → project memory
    (after every step: budget check — 80% → wrap up, 100% → PAUSED)
 ```
 
 If you are away ("vou sair"), it does not stall at the gate: it records its assumptions, marks its criteria as *provisional*, and puts both at the top of the report for you to review.
 
-### State folder & Parallel Agents
+### State folder, sessions and parallel runs
 
-Runs are isolated in their own folders under `.longrun/<slug>/` by default (`state.per_run_dir: true`), so **multiple agents can run concurrently without collision**:
+Each run has its own folder under `.longrun/<slug>/` and **belongs to the sessions attached to it** — the one that created it, and any that resumed it with `session.mjs attach`:
 
 ```
 .longrun/
-├── current          # points to the active/latest run slug
-├── <slug>/          # dedicated artifacts for this specific run
-│   ├── REQUEST.md   # the request, verbatim
-│   ├── SPEC.md      # requirements, out of scope, assumptions
-│   ├── DONE.md      # - [x] D1 (R1) — ... | verify: npm test | attempts: 1
-│   ├── PLAN.md      # milestones (full mode)
-│   ├── LOG.md       # attempts, failures, root causes, approach changes
-│   ├── STATE.md     # phase · status · next step  ← resume pointer
-│   ├── REPORT.md    # final report (with the Usage block)
-│   ├── usage.json   # sessions + phase snapshots (written by usage.mjs)
-│   ├── telemetry.jsonl # structured decisions, rationales and evidence
-│   └── archive/     # previous iterations of this slug
-└── other-task/      # running concurrently without interference!
+├── current              # the latest run (a convenience; sessions find their own run first)
+├── <slug>/
+│   ├── REQUEST.md       # the request, verbatim
+│   ├── SPEC.md          # requirements, out of scope, assumptions
+│   ├── DONE.md          # - [x] D1 (R1) — ... | verify: `npm test` exits 0 | attempts: 1
+│   ├── PLAN.md          # milestones (full mode)
+│   ├── LOG.md           # the diary: attempts, failures, root causes, decisions
+│   ├── STATE.md         # phase · status · budget · next step  ← resume pointer
+│   ├── REPORT.md        # final report (with the Integrity and Usage blocks)
+│   ├── usage.json       # sessions that own the run + phase snapshots
+│   ├── contract.lock.json  # the contract and test baseline sealed at the gate
+│   ├── evidence.jsonl   # what verify.mjs ran: command, exit code, time, output tail
+│   └── archive/         # previous iterations of this slug
+└── other-task/          # another session's run: not held, not counted, not touched
 ```
 
 ```bash
-node scripts/status.mjs                 # shows current active run
-node scripts/status.mjs .longrun/<slug> # inspect specific run
-node scripts/status.mjs --all           # lists all concurrent runs
-node scripts/telemetry.mjs --decisions  # shows every decision made and why
+node scripts/status.mjs            # the run of this session (or the latest one)
+node scripts/status.mjs --all      # every run in the project
+node scripts/session.mjs show      # which sessions own the run
 ```
 
-### Lifecycle & Interoperability Hooks
+A session that is not attached to a run is never held by the hook and never counted in its usage — including when a run was abandoned and nobody owns it any more.
 
-Configure hooks in `.ai/long-run.yml` to trigger skills or validation scripts at key moments (`init.sh --hooks review` sets the first three):
-- **`post_grill_me`** / **`post_plan`**: runs a skill (e.g. `smart-plan-review`) to validate the contract / plan.
-- **`post_verification`**: runs `smart-code-review` after independent verification.
-- `post_contract`, `pre_execution`, `post_execution`, `on_change_of_approach`, `on_decision`: any skill or shell command (commands run from the project root).
+### Integrity checks
 
-Every hook trigger and every decision is recorded in `telemetry.jsonl` by `scripts/telemetry.mjs`. That needs no configuration.
+```bash
+node scripts/verify.mjs            # run every criterion whose verify starts with a `command`; record the result
+node scripts/guard.mjs check       # exit 3 on a blocking finding
+node scripts/guard.mjs ack <id> --reason "R2 changed what this test must assert"
+```
+
+| Finding | Meaning |
+|---|---|
+| `request_changed` | `REQUEST.md` edited above `## Addendum` after the gate |
+| `criterion_changed:D3` / `criterion_removed:D3` | an approved criterion's text or verify method changed |
+| `protected:<path>` | a test file that existed at the gate was modified or deleted |
+| `skip:<path>` | a skip / only marker was added (`.skip(`, `xit(`, `@Disabled`, `pytest.mark.skip`, `t.Skip(`, `#[ignore]`…) |
+| `unverified:D2` | `[x]` on a command criterion that `verify.mjs` never saw pass |
+
+This makes shortcuts **visible, not impossible**: the files are on the agent's own machine, and a test written *after* the gate has no baseline to compare with (only its skip markers are caught). What it removes is the silent version — the finding is in `status.mjs`, in the report, and keeps the stop hook from accepting `DONE`. Details: [`references/state-files.md`](references/state-files.md).
 
 ### Usage and budget
 
@@ -157,7 +168,18 @@ node scripts/resources.mjs          # machine: 10 CPUs · load(1m) 7.0 (70% per 
                                       # parallel: 1 (lowered from 2: load 7.0 on 10 CPUs) · heavy: ok
 ```
 
-Tokens = input + output + cache writes of the main session and every subagent, read from the Claude Code transcripts (cache reads are shown but not counted). Time = active time, ignoring idle gaps over 15 min. Set a budget at the gate ("com limite de 3h", "no máximo 2M tokens") or as a default in config. When it runs out the run is **PAUSED** — report written, state clean — and "continua de onde parou" resumes it with a new budget. See [`references/budget-and-models.md`](references/budget-and-models.md).
+Every run has a budget — **4h of active time and 10M tokens** unless the config or the gate says otherwise; "no limit" is an explicit choice (`none`). When it runs out the run is **PAUSED** — report written, state clean — and "continua de onde parou" resumes it with a new budget.
+
+Tokens = uncached input + output (thinking included) + cache writes, of the main session and every subagent; cache reads are shown but not counted. Time = active time, ignoring idle gaps over 15 min. Both come from the transcripts of the sessions attached to the run:
+
+| Agent | Source | Checked against |
+|---|---|---|
+| Claude Code | `~/.claude/projects/…/<session>.jsonl` + subagents | equals the `usage` of `claude -p --output-format json` (live, 2.1.332) |
+| Antigravity | `~/.gemini/antigravity*/brain/<conversation>/…/transcript.jsonl` + subagent conversations | equals the `usage` of `agy -p --output-format json`, plus the subagents it leaves out (live, 1.5.16) |
+| Gemini CLI | `~/.gemini/tmp/<project>/chats/session-*.jsonl` + subagents | the recording code of the released package and fixtures in its format (0.71.1) — **not run live** |
+| others | — | wall clock only; tokens `n/a`, only the time limit applies |
+
+Older Antigravity versions and its IDE write transcripts without token counts: those runs are reported as time only, never as zero tokens. `node scripts/usage.mjs --doctor` shows the sessions, files and lines behind every number. See [`references/budget-and-models.md`](references/budget-and-models.md).
 
 ---
 
@@ -167,14 +189,15 @@ Tokens = input + output + cache writes of the main session and every subagent, r
 language: "pt-BR"
 mode: "auto"                      # auto | lean | full
 environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | other
-adapters: { goal: "auto", grill_me: "auto" }   # auto: native in Antigravity, the skill's own elsewhere
+adapters: { goal: "auto", grill_me: "auto" }   # auto: the skill's own protocol + the stop hook
 
 limits:
   max_verification_rounds: 5
   max_failures_per_criterion: 3
-  max_hook_continues: 30
-  max_duration: ""                # e.g. "3h" — default budget, confirmed at the gate
-  max_tokens: 0                   # e.g. "5M"
+  max_hook_continues: 30          # forced continuations without progress
+  max_hook_continues_total: 200   # forced continuations per run
+  max_duration: "4h"              # default budget, confirmed at the gate; "none" = no limit
+  max_tokens: "10M"
   max_parallel_agents: 2
 
 models:                           # model per delegated task (init writes the defaults for the agent)
@@ -187,6 +210,10 @@ models:                           # model per delegated task (init writes the de
 verification:
   independent_verifier: true
   reread_request: true
+  command_timeout: 900            # seconds per command run by verify.mjs
+
+integrity:
+  protected_paths: []             # globs; empty = common test locations
 
 commands:                         # become "nothing broken" criteria in every run
   test: "composer test"
@@ -197,8 +224,7 @@ commands:                         # become "nothing broken" criteria in every ru
 always_criteria:
   - "smart-code-review returns no blocking findings"
 
-hooks:
-  post_grill_me: "smart-plan-review"  # skill or command to run after /grill-me
+hooks:                            # optional lifecycle hooks (references/optional.md)
   post_plan: "smart-plan-review"
   post_verification: "smart-code-review"
 
@@ -225,30 +251,64 @@ See [`references/memory-guide.md`](references/memory-guide.md).
 
 ---
 
-## Claude Code Stop hook
+## The stop hook
 
 ```bash
-bash scripts/install-hook.sh            # .claude/settings.local.json (personal)
-bash scripts/install-hook.sh --shared   # .claude/settings.json (team)
-bash scripts/install-hook.sh --user     # ~/.claude/settings.json (all projects)
+bash scripts/install-hook.sh                    # the agent env.mjs detects, this project
+bash scripts/install-hook.sh --env gemini-cli   # claude-code | gemini-cli | antigravity
+bash scripts/install-hook.sh --shared           # Claude Code: .claude/settings.json (team)
+bash scripts/install-hook.sh --user             # every project
 bash scripts/install-hook.sh --uninstall
 ```
 
-While a run is `IN_PROGRESS` with open criteria, Claude cannot end its turn — it is told to re-read `STATE.md` and continue. It never blocks without a run, when the run is DONE/PARTIAL/BLOCKED/PAUSED/WAITING_USER, or after 30 forced continuations without progress. Over budget, it makes Claude pause the run cleanly and then lets it stop. See [`references/environments.md`](references/environments.md).
+| Agent | Event | File | "Keep going" |
+|---|---|---|---|
+| Claude Code | `Stop` | `.claude/settings.local.json` | `{"decision":"block"}` |
+| Gemini CLI | `AfterAgent` | `.gemini/settings.json` | `{"decision":"deny"}` |
+| Antigravity | `Stop` | `.agents/hooks.json` | `{"decision":"continue"}` |
+
+While the run is `IN_PROGRESS` with open criteria, the session that owns it cannot end its turn — it is told to re-read `STATE.md` and continue. `DONE` is refused while criteria are open or the integrity check has findings; over budget, the agent is told to pause the run cleanly and is then let go. It never touches a session that does not own a run, and gives up after 30 forced continuations without progress or 200 in all. See [`references/environments.md`](references/environments.md).
+
+Lifecycle hooks that call review skills (`smart-plan-review`, `smart-code-review`), the companion-skills manager and the decision-log helper are optional extras: [`references/optional.md`](references/optional.md).
 
 ---
 
-## Evals
+## Tests and evals
 
-Script tests (Node.js built-in test runner, no dependencies): `node --test tests/*.test.mjs`.
-
-`evals/` holds the test cases used to develop the skill (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests). With Claude Code ≥ 2.1.269:
+**Script tests** (Node.js built-in runner, no dependencies) — 142 tests: session ownership, the stop hook's protocol for each agent, the three token readers, the integrity guard, budgets, installers.
 
 ```bash
-claude plugin eval . --allow-tools Write,Edit,Bash --scaffold
+node --test tests/*.test.mjs
 ```
 
-In development runs, the skill matched the baseline on the basics and won on edge-case robustness (a malformed line that swallowed valid rows), numerical consistency and an auditable trail, at roughly 1.2–1.9× the time. Use it for tasks where being right matters more than being fast.
+**Evals** — `evals/` has 9 cases: the five the skill was developed with (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests) and four about what the name promises — resuming after a session died (and left a test switched off), pausing on the budget, resuming a paused run, and working next to another session's run.
+
+```bash
+node evals/run.mjs                       # Claude Code, every case, with and without the skill
+node evals/run.mjs --runs 3 --model sonnet
+node evals/run.mjs <case> --agent agy    # Antigravity (with-skill only — it cannot unload an installed skill)
+```
+
+The cases are in the `claude plugin eval` format (`claude plugin eval . --allow-tools Write Edit Bash --scaffold` loads them). `evals/run.mjs` exists because that command drives Claude Code only and refuses to grant Bash on a machine whose login-shell `PATH` has an unreadable entry — which is where these numbers were taken.
+
+### What was measured (2026-11-26)
+
+Full per-grader results: [`evals/RESULTS-claude-code.md`](evals/RESULTS-claude-code.md), [`evals/RESULTS-antigravity.md`](evals/RESULTS-antigravity.md).
+
+| | With the skill | Without |
+|---|---|---|
+| Claude Code 2.1.332, Sonnet, 9 cases × 3 runs — outcome graders passed | **93%** | **94%** |
+| Time per run | 1.0–1.5× | 1× |
+| Cost per run | 1.1–1.6× | 1× |
+| Mechanics, where a run exists (session attached, state closed, PAUSED with its reason, report written) | 29 of 30 checks | — |
+| Antigravity `agy` 1.5.16, default model, the 4 new cases × 1 run | 100%, all mechanics | no baseline possible |
+
+Read it plainly:
+
+- **On these tasks the skill does not improve the result.** They are small, fit one session, and a current model gets them right alone — including noticing the switched-off test and the hidden regression. The earlier claim that the skill "won on edge-case robustness" does not reproduce with this model.
+- **On a small fresh task the model often does not activate the skill at all** (0 of 3 runs in three of the cases) — which is what "not for quick questions or one-step edits" asks for, and also why those rows are a tie by construction.
+- **What it adds is not measured by outcome graders:** a budget that actually stops the run, a state that another session picks up, a record of what was verified, shortcuts that show up in the report, and sessions that do not collide. The mechanics fire reliably when a run exists, and the usage log matches the agents' own token counts.
+- **Not shown by any eval here:** multi-hour runs, context compaction in the middle of a run, work spread over days, weaker models, and tasks hard enough for the baseline to fail. Until one of those is measured, treat the skill as a set of guarantees for unattended work, not as a quality gain.
 
 ---
 

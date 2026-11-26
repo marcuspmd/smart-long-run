@@ -1,0 +1,147 @@
+/**
+ * Gemini CLI session recordings: ($GEMINI_CLI_HOME or ~)/.gemini/tmp/<project>/chats/
+ *   session-<timestamp>-<first 8 chars of the session id>.jsonl   current format, one record per line
+ *   session-….json                                               legacy format, one ConversationRecord
+ *   <parent session id>/<subagent session id>.jsonl               subagents
+ * JSONL records: a metadata header ({sessionId, kind, …}), messages ({id, timestamp, type, …};
+ * a later line with the same id replaces the earlier one), and $set / $patch / $rewindTo lines.
+ * Tokens (gemini messages): input = promptTokenCount, which INCLUDES `cached`; output excludes
+ * `thoughts`; `tool` is the tool-use prompt; total = input + output + thoughts + tool.
+ * Rewound messages still count: those tokens were spent.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isDir, isFile, readText } from "../lib.mjs";
+
+export const name = "gemini";
+export const label = "Gemini CLI session files";
+
+export const geminiHome = () => path.join(process.env.GEMINI_CLI_HOME || os.homedir(), ".gemini");
+const ls = (dir) => {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+const isSessionFile = (n) => n.startsWith("session-") && (n.endsWith(".jsonl") || n.endsWith(".json"));
+
+/** {header, messages: Map(id → record), lines, skipped} for either format. */
+export function load(file) {
+  const out = { header: {}, messages: new Map(), lines: 0, skipped: 0 };
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return out;
+  }
+  if (file.endsWith(".json")) { // legacy: one object
+    try {
+      const o = JSON.parse(text);
+      out.header = { sessionId: o.sessionId, kind: o.kind, summary: o.summary };
+      for (const m of o.messages || []) {
+        out.lines++;
+        if (m && typeof m.id === "string") out.messages.set(m.id, m);
+      }
+    } catch {
+      out.skipped++;
+    }
+    return out;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    out.lines++;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      out.skipped++;
+      continue;
+    }
+    if (!o || typeof o !== "object") continue;
+    if (o.$set && typeof o.$set === "object") Object.assign(out.header, o.$set);
+    else if ("$patch" in o || "$rewindTo" in o) continue;
+    else if (typeof o.id === "string") out.messages.set(o.id, o); // last line with an id wins
+    else if (o.sessionId) Object.assign(out.header, o);
+  }
+  return out;
+}
+
+const sessionIdOf = (file) => load(file).header.sessionId || null;
+
+function mainFiles(session) {
+  const hits = new Set();
+  if (session.transcript && isFile(session.transcript)) hits.add(session.transcript);
+  const short = String(session.id).slice(0, 8);
+  const tmp = path.join(geminiHome(), "tmp");
+  // a resumed session keeps its id and may get another file: take every file of this session
+  const dirs = session.transcript ? [path.dirname(session.transcript)] : ls(tmp).map((p) => path.join(tmp, p, "chats"));
+  for (const dir of dirs) {
+    for (const n of ls(dir)) {
+      if (!isSessionFile(n) || !n.includes(`-${short}.`)) continue;
+      const f = path.join(dir, n);
+      if (!hits.has(f) && sessionIdOf(f) === session.id) hits.add(f);
+    }
+  }
+  return [...hits].sort();
+}
+
+export function locate(session) {
+  const files = [];
+  for (const f of mainFiles(session)) {
+    files.push({ file: f, kind: "main", info: { session: session.id } });
+    const subDir = path.join(path.dirname(f), session.id);
+    if (!isDir(subDir)) continue;
+    for (const n of ls(subDir).filter((x) => x.endsWith(".jsonl") || x.endsWith(".json")).sort()) {
+      const sub = path.join(subDir, n);
+      if (files.some((x) => x.file === sub)) continue;
+      files.push({ file: sub, kind: "subagent", info: { session: session.id, id: n.replace(/\.jsonl?$/, ""),
+        description: String(load(sub).header.summary || ""), type: "" } });
+    }
+  }
+  return files;
+}
+
+export function recent(sinceMs) {
+  const tmp = path.join(geminiHome(), "tmp");
+  const out = [];
+  for (const p of ls(tmp)) {
+    const dir = path.join(tmp, p, "chats");
+    for (const n of ls(dir)) {
+      if (!isSessionFile(n)) continue;
+      const f = path.join(dir, n);
+      try {
+        if (fs.statSync(f).mtimeMs < sinceMs) continue;
+      } catch {
+        continue;
+      }
+      const id = sessionIdOf(f);
+      if (id) out.push({ id, provider: name, transcript: f });
+    }
+  }
+  return out;
+}
+
+export function scan(file, since = null, until = null) {
+  const { messages, lines, skipped } = load(file);
+  const events = [];
+  const rows = [];
+  let untracked = 0; // model messages recorded without a token summary
+  for (const m of messages.values()) {
+    const ts = Date.parse(m.timestamp);
+    if (Number.isNaN(ts) || (since && ts < since) || (until && ts > until)) continue;
+    if (m.type === "user" || m.type === "gemini") events.push(ts);
+    const t = m.tokens;
+    if (m.type !== "gemini") continue;
+    if (!t || typeof t !== "object") {
+      untracked++;
+      continue;
+    }
+    const num = (k) => parseInt(t[k] || 0, 10) || 0;
+    const cached = Math.min(num("cached"), num("input"));
+    rows.push({ key: m.id, ts, model: m.model || "?", input: num("input") - cached + num("tool"),
+      output: num("output") + num("thoughts"), cache_write: 0, cache_read: cached });
+  }
+  return { events, rows, lines, skipped, untracked };
+}

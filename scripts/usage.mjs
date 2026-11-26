@@ -4,42 +4,49 @@
  *
  * Usage:
  *   node usage.mjs [dir]               human-readable summary
- *   node usage.mjs [dir] --check       one-line budget status (run it after every step)
+ *   node usage.mjs [dir] --check       one-line budget status (run it after every step); also
+ *                                      attaches the current agent session to the run
  *   node usage.mjs [dir] --markdown    "## Usage" block for REPORT.md
  *   node usage.mjs [dir] --oneline     "2h10 · 1.9M tok", for the memory Run History
  *   node usage.mjs [dir] --json        JSON (read-only)
- *   --session <id>                     session to register (default: $CLAUDE_CODE_SESSION_ID)
+ *   node usage.mjs [dir] --doctor      where the numbers come from: sessions, files, lines read / unparsable
+ *   --session [<provider>:]<id>        attach this session explicitly (provider: claude | gemini | antigravity)
  *
- * Every mode except --json is a checkpoint: it registers the current Claude Code session in
- * <state dir>/usage.json, snapshots the phase (per-phase table), marks the end of a finished run,
- * and appends phase changes and the first WARN / EXCEEDED to LOG.md.
+ * Every mode except --json and --doctor is a checkpoint: it snapshots the phase (per-phase table),
+ * marks the end of a finished run, and appends phase changes and the first WARN / EXCEEDED to LOG.md.
  *
- * Source: Claude Code transcripts ($CLAUDE_CONFIG_DIR or ~/.claude)/projects/<slug>/<session>.jsonl
- * and <session>/subagents/agent-*.jsonl, where <slug> is the project path with every
- * non-alphanumeric character replaced by "-". Only entries since STATE.md `started` count.
+ * Source: the transcripts of the sessions attached to the run (<state dir>/usage.json, see
+ * session.mjs) — Claude Code, Gemini CLI and Antigravity each have a reader in providers/.
+ * Sessions that are not attached are never counted. Only entries since STATE.md `started` count.
  *
- * Token metric (budget): input + output + cache writes. Cache reads are reported apart and not
- * counted — in a long session they dominate and mostly re-read the same context.
+ * Token metric (budget), the same in every agent: uncached input + output (thinking included)
+ * + cache writes where the agent reports them. Cache reads are reported apart and not counted —
+ * in a long session they dominate and mostly re-read the same context.
  * Active time: sum of the gaps between transcript events, dropping gaps longer than 15 min
- * (waiting at the gate, the night between two sessions). Without transcripts (Claude app, other
- * agents): wall clock since `started`, tokens n/a.
+ * (waiting at the gate, the night between two sessions). No attached session or no transcript
+ * (Claude app, other agents): wall clock since `started`, tokens n/a.
  *
  * Budget: STATE.md `budget_time` / `budget_tokens` (set at the gate; "none" = no limit), else
- * config limits.max_duration / limits.max_tokens. Counted from `budget_since` (a resumed PAUSED
- * run) or `started`. Status: NONE | OK | WARN (>= limits.budget_warn_at, 0.8) | EXCEEDED.
+ * config limits.max_duration / limits.max_tokens, else the built-in default (4h / 10M tokens).
+ * Counted from `budget_since` (a resumed PAUSED run) or `started`.
+ * Status: NONE | OK | WARN (>= limits.budget_warn_at, 0.8) | EXCEEDED.
  * Node.js 18+, built-in modules only.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { ancestors, get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
-import { fmtLocal, isDir, isFile, isMain, isoLocal, readText } from "./lib.mjs";
+import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
+import { resolveEnvironment } from "./env.mjs";
+import { fmtLocal, isFile, isMain, isoLocal, readText } from "./lib.mjs";
+import { PROVIDERS, providerOf } from "./providers/index.mjs";
+import { ENV_PROVIDER, PROVIDER_NAMES, addSession, attach, bindFromTranscript, currentSession, hasSession, loadMeta, saveMeta } from "./session.mjs";
 import { findStateDir } from "./statedir.mjs";
 
+export { loadMeta };
+
 const IDLE_GAP_S = 15 * 60;
-const META_FILE = "usage.json";
+/** Budget of a run when neither STATE.md nor the config sets one. */
+export const DEFAULT_BUDGET = { time: "4h", tokens: "10M" };
 const KV_RE = /^\s*([a-z_]+)\s*:\s*([^#\n]*?)\s*(?:#.*)?$/i;
-const EVENT_RE = /"type"\s*:\s*"(?:user|assistant)"/;
 const NONE_WORDS = new Set(["", "0", "none", "no", "off", "false", "-", "nenhum", "sem"]);
 const SID_RE = /^[A-Za-z0-9_\-]+$/;
 
@@ -123,7 +130,7 @@ export function readState(d) {
   return out;
 }
 
-const FINAL = new Set(["DONE", "PARTIAL", "BLOCKED", "PAUSED", "PARCIAL", "BLOQUEADO", "PAUSADO"]);
+const FINAL = new Set(["DONE", "PARTIAL", "BLOCKED", "PAUSED", "PARCIAL", "BLOQUEADO", "PAUSADO", "CONCLUIDO", "CONCLUÍDO", "FEITO"]);
 const isFinal = (state) => FINAL.has(String(state.status || "").toUpperCase());
 
 function cfg(d, dotted, dflt = null) {
@@ -131,43 +138,8 @@ function cfg(d, dotted, dflt = null) {
   return v === null || v === "" ? dflt : v;
 }
 
-export function loadMeta(d) {
-  try {
-    const data = JSON.parse(readText(path.join(d, META_FILE)));
-    if (data && typeof data === "object" && !Array.isArray(data)) {
-      data.sessions ??= [];
-      data.phases ??= [];
-      return data;
-    }
-  } catch {
-    /* fall through */
-  }
-  return { sessions: [], phases: [] };
-}
+// ---------- sessions and transcripts ----------
 
-function saveMeta(d, meta) {
-  try {
-    fs.writeFileSync(path.join(d, META_FILE), JSON.stringify(meta, null, 1), "utf8");
-  } catch {
-    /* ignore */
-  }
-}
-
-/** Remember which Claude Code sessions belong to this run. Returns true if meta changed. */
-function registerSession(meta, sid = null, transcriptPath = null) {
-  sid = sid || process.env.CLAUDE_CODE_SESSION_ID;
-  if (!sid || !SID_RE.test(sid)) return false;
-  if (meta.sessions.some((s) => s.id === sid)) return false;
-  const entry = { id: sid, registered: isoLocal() };
-  if (transcriptPath) entry.dir = path.dirname(transcriptPath);
-  meta.sessions.push(entry);
-  return true;
-}
-
-// ---------- transcripts ----------
-
-const projectsBase = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
-const slug = (p) => String(p).replace(/[^A-Za-z0-9]/g, "-");
 const ls = (dir) => {
   try {
     return fs.readdirSync(dir);
@@ -176,87 +148,36 @@ const ls = (dir) => {
   }
 };
 
-/** Transcript folder(s) of the project that holds the state dir (or one of its parents). */
-function projectDirs(d) {
-  const base = projectsBase();
-  for (const cand of ancestors(path.dirname(path.resolve(d))).slice(0, 4)) {
-    const found = [...new Set([cand, resolvePath(cand)])].map((v) => path.join(base, slug(v))).filter(isDir);
-    if (found.length) return [...new Set(found)];
+/** Bind sessions whose transcript shows a pending attach token (session.mjs). True when meta changed. */
+function resolveClaims(d, meta) {
+  if (!meta.claims?.length) return false;
+  const oldest = Math.min(...meta.claims.map((c) => Date.parse(c.at) || Date.now())) - 60_000;
+  const want = ENV_PROVIDER[resolveEnvironment(projectRoot(d))[0]];
+  let changed = false;
+  for (const prov of want ? [PROVIDERS[want]] : Object.values(PROVIDERS)) {
+    for (const cand of prov.recent(oldest)) {
+      if (hasSession(meta, cand.id)) continue;
+      if (bindFromTranscript(meta, cand)) changed = true;
+      if (!meta.claims.length) return changed;
+    }
   }
-  return [];
+  return changed;
 }
 
-/** [{file, kind: 'main' | 'subagent', info}] */
-function transcriptFiles(d, meta, started) {
-  let mains = [];
-  const sessions = (meta.sessions || []).filter((s) => SID_RE.test(String(s.id ?? "")));
-  if (sessions.length) { // registered sessions, wherever Claude Code put them (subfolder cwd, worktree)
-    const base = projectsBase();
-    for (const s of sessions) {
-      const hint = s.dir ? path.join(s.dir, `${s.id}.jsonl`) : null;
-      let hit = hint && isFile(hint) ? hint : null;
-      if (!hit) hit = ls(base).map((p) => path.join(base, p, `${s.id}.jsonl`)).find(isFile) || null;
-      if (hit) mains.push(hit);
-    }
-  } else { // nothing registered yet: every session of this project touched since the run started
-    const t0 = started ? started.getTime() : 0;
-    for (const pd of projectDirs(d)) {
-      for (const n of ls(pd)) {
-        const f = path.join(pd, n);
-        if (n.endsWith(".jsonl") && isFile(f) && fs.statSync(f).mtimeMs >= t0) mains.push(f);
-      }
-    }
-  }
-  mains = [...new Set(mains)];
+/** [{file, kind: 'main' | 'subagent', info, provider, session}] for the sessions attached to the run. */
+function transcriptFiles(meta) {
   const files = [];
-  for (const f of mains) {
-    const stem = path.basename(f, ".jsonl");
-    files.push({ file: f, kind: "main", info: { session: stem } });
-    const subDir = path.join(path.dirname(f), stem, "subagents");
-    for (const n of ls(subDir).filter((x) => x.startsWith("agent-") && x.endsWith(".jsonl")).sort()) {
-      const sub = path.join(subDir, n);
-      const info = { session: stem, id: path.basename(n, ".jsonl").replace(/^agent-/, "") };
-      try {
-        const m = JSON.parse(readText(sub.replace(/\.jsonl$/, ".meta.json")));
-        info.description = m.description || "";
-        info.type = m.agentType || "";
-      } catch {
-        /* no meta */
-      }
-      files.push({ file: sub, kind: "subagent", info });
+  const seen = new Set();
+  for (const s of meta.sessions || []) {
+    if (!SID_RE.test(String(s.id ?? ""))) continue;
+    const provider = providerOf(s);
+    for (const f of provider.locate(s)) {
+      if (seen.has(f.file)) continue;
+      seen.add(f.file);
+      files.push({ ...f, provider, session: s.id });
     }
   }
   return files;
-}
-
-/** Event timestamps (ms) and deduplicated assistant usage (by message id) in [since, until]. */
-function scan(file, since, until = null) {
-  const events = [];
-  const msgs = new Map();
-  let text;
-  try {
-    text = readText(file);
-  } catch {
-    return { events, msgs };
-  }
-  for (const line of text.split("\n")) {
-    if (!EVENT_RE.test(line)) continue;
-    let o;
-    try {
-      o = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const ts = parseTs(o.timestamp);
-    if (!ts || (since && ts < since) || (until && ts > until)) continue;
-    if (o.type !== "user" && o.type !== "assistant") continue;
-    events.push(ts.getTime());
-    const m = o.message;
-    if (o.type !== "assistant" || !m || typeof m !== "object" || !m.usage || typeof m.usage !== "object") continue;
-    const mid = m.id || o.requestId || o.uuid || null;
-    msgs.set(mid, { model: m.model || "?", usage: m.usage, ts: ts.getTime() }); // duplicates carry the same usage
-  }
-  return { events, msgs };
 }
 
 /** Sum of the gaps between consecutive events, ignoring idle gaps (> IDLE_GAP_S). */
@@ -270,14 +191,8 @@ function activeSeconds(stamps) {
   return total;
 }
 
-function usageRow(u) {
-  const n = (k) => parseInt(u[k] || 0, 10) || 0;
-  const i = n("input_tokens");
-  const o = n("output_tokens");
-  const cw = n("cache_creation_input_tokens");
-  const cr = n("cache_read_input_tokens");
-  return { input: i, output: o, cache_write: cw, cache_read: cr, tokens: i + o + cw };
-}
+const tokenRow = (r) => ({ input: r.input, output: r.output, cache_write: r.cache_write, cache_read: r.cache_read,
+  tokens: r.input + r.output + r.cache_write });
 
 function add(acc, row) {
   for (const [k, v] of Object.entries(row)) acc[k] = (acc[k] || 0) + v;
@@ -286,10 +201,9 @@ function add(acc, row) {
 // ---------- measure ----------
 
 function limits(d, state) {
-  const t = state.budget_time;
-  const k = state.budget_tokens;
-  const timeS = t !== undefined ? parseDuration(t) : parseDuration(cfg(d, "limits.max_duration"));
-  const tokens = k !== undefined ? parseTokens(k) : parseTokens(cfg(d, "limits.max_tokens"));
+  const own = (v) => v !== undefined && String(v).trim() !== "";
+  const timeS = parseDuration(own(state.budget_time) ? state.budget_time : cfg(d, "limits.max_duration", DEFAULT_BUDGET.time));
+  const tokens = parseTokens(own(state.budget_tokens) ? state.budget_tokens : cfg(d, "limits.max_tokens", DEFAULT_BUDGET.tokens));
   let warn = parseFloat(cfg(d, "limits.budget_warn_at", 0.8));
   if (!(warn > 0 && warn < 1)) warn = 0.8;
   return { time_s: timeS, tokens, warn_at: warn };
@@ -308,7 +222,7 @@ export function measure(d, meta = null, now = null) {
   const until = isFinal(state) ? parseTs(meta.ended) : null; // set by checkpoint()
   const end = until && until >= started ? until : now;
 
-  const files = transcriptFiles(d, meta, started);
+  const files = transcriptFiles(meta);
   const allEvents = [];
   const winEvents = [];
   const byModel = {};
@@ -316,8 +230,11 @@ export function measure(d, meta = null, now = null) {
   const windowAcc = {};
   const main = {};
   const subagents = [];
-  for (const { file, kind, info } of files) {
-    const { events, msgs } = scan(file, started, until);
+  const counted = new Set(); // a resumed session may repeat messages in a second file
+  const scans = [];
+  for (const { file, kind, info, provider, session } of files) {
+    // `ended` is stored to the second: count everything written within that second
+    const { events, rows, lines, skipped, untracked = 0 } = provider.scan(file, started.getTime(), until ? until.getTime() + 999 : null);
     // loops, not push(...events): spreading >~120k items throws RangeError on long transcripts
     let lo = Infinity;
     let hi = -Infinity;
@@ -329,16 +246,22 @@ export function measure(d, meta = null, now = null) {
     }
     const acc = {};
     const perModel = {};
-    for (const { model, usage, ts } of msgs.values()) {
-      const row = usageRow(usage);
-      add((byModel[model] ??= {}), row);
+    let n = 0;
+    for (const r of rows) {
+      const k = `${session}|${kind === "subagent" ? info.id : ""}|${r.key}`;
+      if (counted.has(k)) continue;
+      counted.add(k);
+      n++;
+      const row = tokenRow(r);
+      add((byModel[r.model] ??= {}), row);
       add(total, row);
       add(acc, row);
-      perModel[model] = (perModel[model] || 0) + row.tokens;
-      if (ts >= since.getTime()) add(windowAcc, row);
+      perModel[r.model] = (perModel[r.model] || 0) + row.tokens;
+      if (r.ts >= since.getTime()) add(windowAcc, row);
     }
+    scans.push({ file, provider: provider.name, kind, session, lines, skipped, model_calls: n, untracked });
     if (kind === "main") add(main, acc);
-    else if (msgs.size) {
+    else if (n) {
       const top = Object.entries(perModel).sort((a, b) => b[1] - a[1])[0];
       subagents.push({
         id: info.id || "", description: info.description || "", type: info.type || "",
@@ -349,27 +272,31 @@ export function measure(d, meta = null, now = null) {
     }
   }
 
-  const hasData = Object.keys(total).length > 0;
+  const hasData = allEvents.length > 0; // a transcript of an attached session was found and read
+  // some agent versions write the steps without token counts: that is "n/a", never zero
+  const untracked = scans.reduce((n, x) => n + x.untracked, 0);
+  const hasTokens = hasData && (counted.size > 0 || untracked === 0);
   const wall = (end - started) / 1000;
   const result = {
     source: hasData ? "transcripts" : "clock",
+    providers: [...new Set(scans.map((x) => x.provider))],
     started: isoLocal(started, "minutes"),
     budget_since: since.getTime() !== started.getTime() ? isoLocal(since, "minutes") : null,
     wall_s: wall,
     active_s: hasData ? activeSeconds(allEvents) : wall,
-    tokens: hasData ? total.tokens : null,
-    cache_read: hasData ? total.cache_read : null,
-    main_tokens: hasData ? main.tokens || 0 : null,
+    tokens: hasTokens ? total.tokens || 0 : null,
+    cache_read: hasTokens ? total.cache_read || 0 : null,
+    main_tokens: hasTokens ? main.tokens || 0 : null,
+    untracked_calls: untracked,
     by_model: byModel,
     subagents: subagents.sort((a, b) => b.tokens - a.tokens),
-    sessions: meta.sessions.length
-      ? meta.sessions.map((s) => s.id ?? null)
-      : [...new Set(files.filter((f) => f.kind === "main").map((f) => path.basename(f.file, ".jsonl")))].sort(),
+    sessions: meta.sessions.map((s) => s.id ?? null),
     window: {
       active_s: hasData ? activeSeconds(winEvents) : (end - since) / 1000,
-      tokens: hasData ? windowAcc.tokens || 0 : null,
+      tokens: hasTokens ? windowAcc.tokens || 0 : null,
     },
     phase: state.phase || "?",
+    scans,
   };
   const lim = limits(d, state);
   result.limits = lim;
@@ -421,19 +348,40 @@ function appendLog(d, title, body = "") {
 }
 
 /**
- * Register the session, snapshot the phase, mark the end of a finished run, log phase changes
- * and budget alerts in LOG.md. Returns measure().
+ * Snapshot the phase, mark the end of a finished run (the first checkpoint that sees a final
+ * status; the stop hook moves it to the end of that turn), log phase changes and budget alerts in
+ * LOG.md. Attaches `sid` when given (the stop hook passes the session it already knows owns the
+ * run), or the current agent session with `attach: true` (`--check`, run by the working agent).
+ * Returns measure().
  */
-export function checkpoint(d, sid = null, transcriptPath = null) {
+export function checkpoint(d, sid = null, transcriptPath = null, { attach: attachCurrent = false, provider = null, turnEnd = false } = {}) {
   const meta = loadMeta(d);
-  let changed = registerSession(meta, sid, transcriptPath);
+  let changed = false;
+  if (sid) changed = addSession(meta, { id: sid, provider: provider || "claude", transcript: transcriptPath });
+  else if (attachCurrent) {
+    const cur = currentSession();
+    if (cur) changed = addSession(meta, cur);
+  }
+  changed = resolveClaims(d, meta) || changed;
   const final = isFinal(readState(d));
   if (final && !meta.ended) {
     meta.ended = isoLocal();
     changed = true;
+  } else if (final && turnEnd && !meta.ended_at_turn_end) {
+    // the stop hook, at the end of the turn in which the run got its final status: the report
+    // written to the user after the status was set belongs to the run too. Only once — later
+    // turns of the same session are other work.
+    meta.ended = isoLocal();
+    meta.ended_at_turn_end = true;
+    changed = true;
   } else if (!final && "ended" in meta) { // resumed
     if (meta.ended) changed = true;
     delete meta.ended;
+    delete meta.ended_at_turn_end;
+  }
+  if (final && turnEnd && !meta.ended_at_turn_end) {
+    meta.ended_at_turn_end = true;
+    changed = true;
   }
   const r = measure(d, meta);
   const phase = r.phase;
@@ -469,10 +417,10 @@ export function budgetLine(r) {
   if (lim.time_s) parts.push(`active ${fmtDur(w.active_s)}/${fmtDur(lim.time_s)} (${pct(b.time_frac)})`);
   else parts.push(`active ${fmtDur(w.active_s)} (no time limit)`);
   if (lim.tokens) {
-    if (w.tokens === null) parts.push(`tokens n/a/${fmtTok(lim.tokens)} (no transcripts — token limit not enforceable)`);
+    if (w.tokens === null) parts.push(`tokens n/a/${fmtTok(lim.tokens)} (no token data — token limit not enforceable)`);
     else parts.push(`tokens ${fmtTok(w.tokens)}/${fmtTok(lim.tokens)} (${pct(b.tokens_frac)})`);
   } else {
-    parts.push(`tokens ${fmtTok(w.tokens)} (no token limit)`);
+    parts.push(w.tokens === null ? "tokens n/a (no token limit)" : `tokens ${fmtTok(w.tokens)} (no token limit)`);
   }
   return parts.join(" · ");
 }
@@ -504,7 +452,8 @@ export function markdown(r) {
   const out = ["## Usage", ""];
   const tok = r.tokens !== null
     ? `${fmtTok(r.tokens)} (input + output + cache writes; cache reads ${fmtTok(r.cache_read)} not counted)`
-    : "n/a (no transcripts in this environment)";
+    : r.source === "transcripts" ? "n/a (this agent version writes no token counts to its transcript)"
+      : "n/a (no transcript of an attached session — see `usage.mjs --doctor`)";
   out.push(`- **Active time:** ${fmtDur(r.active_s)} (wall clock ${fmtDur(r.wall_s)} since start)`);
   out.push(`- **Tokens:** ${tok}`);
   if (r.subagents.length && r.tokens !== null) {
@@ -517,7 +466,7 @@ export function markdown(r) {
   } else {
     out.push("- **Budget:** no limits");
   }
-  out.push(`- **Source:** ${r.source === "transcripts" ? `Claude Code transcripts, ${r.sessions.length} session(s)` : "wall clock only"}`);
+  out.push(`- **Source:** ${sourceLine(r)}`);
   if (r.phases.length) {
     out.push("", "| Phase | Active | Tokens |", "|---|---|---|");
     for (const p of r.phases) out.push(`| ${p.phase} | ${fmtDur(p.active_s)} | ${fmtTok(p.tokens)} |`);
@@ -540,6 +489,38 @@ export function markdown(r) {
   return out.join("\n");
 }
 
+export function sourceLine(r) {
+  if (r.source !== "transcripts") return "wall clock only (no transcript of an attached session; tokens n/a)";
+  const names = r.providers.map((p) => PROVIDERS[p]?.label || p).join(" + ");
+  let s = `${names}, ${r.sessions.length} session(s), ${r.scans.length} file(s)`;
+  if (r.tokens === null) s += ` — time only: ${r.untracked_calls} model call(s) without token counts`;
+  else if (r.untracked_calls) s += ` — ${r.untracked_calls} model call(s) without token counts are not in the total`;
+  return s;
+}
+
+/** Where the numbers come from, and what could not be read. */
+export function doctor(d) {
+  const meta = loadMeta(d);
+  const r = measure(d, meta);
+  const [env, why] = resolveEnvironment(projectRoot(d));
+  const out = [`usage doctor: ${d}`, `  environment: ${env} (${why})`];
+  if (!meta.sessions.length) out.push("  sessions: none attached — run `node scripts/session.mjs attach` in the session doing the work");
+  for (const s of meta.sessions) {
+    const n = r.scans.filter((x) => x.session === s.id).length;
+    out.push(`  session ${s.provider || "claude"}:${s.id} — ${n ? `${n} file(s)` : "TRANSCRIPT NOT FOUND"}`);
+  }
+  for (const x of r.scans) {
+    out.push(`    ${x.kind.padEnd(8)} ${x.file}`);
+    out.push(`             ${x.lines} line(s), ${x.model_calls} model call(s) counted, ${x.skipped} unparsable` +
+      (x.untracked ? `, ${x.untracked} model call(s) WITHOUT token counts` : ""));
+  }
+  if (meta.claims.length) out.push(`  pending attach claims: ${meta.claims.length}`);
+  out.push(`  source: ${sourceLine(r)}`);
+  out.push(`  total: ${totalsLine(r)}` + (r.tokens !== null ? ` · cache reads ${fmtTok(r.cache_read)} (not counted)` : ""));
+  out.push("  " + checkLine(r));
+  return out.join("\n");
+}
+
 export function human(r) {
   const lines = [`usage: ${totalsLine(r)} (wall clock ${fmtDur(r.wall_s)} since ${r.started})`];
   if (r.tokens !== null) lines.push(`  cache reads (not counted): ${fmtTok(r.cache_read)} · sessions: ${r.sessions.length}`);
@@ -554,11 +535,13 @@ export function human(r) {
   return lines.join("\n");
 }
 
-function main(argv) {
-  let sid = null;
+async function main(argv) {
+  let session = null;
   const i = argv.indexOf("--session");
   if (i >= 0) {
-    sid = argv[i + 1] || null;
+    const v = argv[i + 1] || "";
+    const m = v.match(/^([a-z]+):(.+)$/);
+    session = m && PROVIDER_NAMES.includes(m[1]) ? { provider: m[1], id: m[2] } : { provider: currentSession()?.provider || "claude", id: v };
     argv = [...argv.slice(0, i), ...argv.slice(i + 2)];
   }
   const args = argv.filter((a) => !a.startsWith("--"));
@@ -568,14 +551,33 @@ function main(argv) {
     console.log(`no long-run state (.longrun/STATE.md) in ${resolvePath(base)} or above`);
     return 1;
   }
-  const json = argv.includes("--json");
-  const r = json ? measure(d) : checkpoint(d, sid);
-  if (json) console.log(JSON.stringify(r, null, 2));
-  else if (argv.includes("--check")) console.log(checkLine(r));
+  if (argv.includes("--doctor")) {
+    console.log(doctor(d));
+    return 0;
+  }
+  if (argv.includes("--json")) {
+    console.log(JSON.stringify(measure(d), null, 2));
+    return 0;
+  }
+  const check = argv.includes("--check");
+  if (check && !session && !currentSession()) {
+    // this agent does not export its session id: leave a one-time token in the transcript instead
+    const meta = loadMeta(d);
+    if (!meta.sessions.length && !meta.claims.length) console.log(attach(d).line);
+  }
+  if (check) {
+    try { // seal the contract as soon as the gate is recorded, without relying on the agent to remember
+      (await import("./guard.mjs")).autoSeal(d);
+    } catch {
+      /* integrity checks are additive: never break the budget check */
+    }
+  }
+  const r = checkpoint(d, session?.id || null, null, { attach: check, provider: session?.provider });
+  if (check) console.log(checkLine(r));
   else if (argv.includes("--markdown")) console.log(markdown(r));
   else if (argv.includes("--oneline")) console.log(oneline(r));
   else console.log(human(r));
   return 0;
 }
 
-if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (isMain(import.meta.url)) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

@@ -1,0 +1,497 @@
+#!/usr/bin/env node
+/**
+ * Mechanical integrity checks for a smart-long-run run — what the agent's own "[x]" cannot vouch for.
+ *
+ * Usage:
+ *   node guard.mjs seal  [dir] [--force --reason "..."]   record the contract and the baseline (at the gate)
+ *   node guard.mjs check [dir] [--json | --markdown]      exit 0 = clean, 3 = blocking violations
+ *   node guard.mjs ack   [dir] <violation id> --reason "..."
+ *
+ * `seal` writes <state dir>/contract.lock.json: a hash of REQUEST.md (above "## Addendum"), a hash
+ * of every criterion's text + verify method, and a baseline of the project — the git HEAD, or a
+ * hash manifest of the protected files when there is no git history. `usage.mjs --check` and the
+ * stop hook seal automatically once STATE.md says `gate: approved | assumed`.
+ *
+ * `check` reports:
+ *   request_changed        REQUEST.md edited above "## Addendum"
+ *   criterion_changed/…removed   an approved criterion's text or verify method changed after the gate
+ *   protected:<path>       a test file that existed at the gate was modified or deleted
+ *   skip:<path>            a skip / only marker was added (.skip(, xit(, @Disabled, pytest.mark.skip, t.Skip(…)
+ *   unverified:<D#>        a criterion marked [x] whose verify is a command, with no passing record
+ *                          from verify.mjs for its current text
+ * Protected paths: config `integrity.protected_paths` (globs), default = common test locations.
+ * `ack` accepts a protected / skip finding with a reason (a test that had to change because the
+ * requirement did); it stays in the report. Contract changes and unverified criteria cannot be acked.
+ *
+ * This makes shortcuts visible, not impossible: the files live on the agent's machine. What it
+ * removes is the silent version — a loosened test or an optimistic [x] now shows up in the report
+ * and holds the stop hook.
+ * Node.js 18+, built-in modules only.
+ */
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
+import { fmtLocal, isDir, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
+import { parseDone, parseState } from "./state.mjs";
+import { findStateDir } from "./statedir.mjs";
+
+export const LOCK_FILE = "contract.lock.json";
+export const EVIDENCE_FILE = "evidence.jsonl";
+export const DEFAULT_PROTECTED = ["**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*", "**/*Test.*", "**/*Tests.*",
+  "**/tests/**", "**/test/**", "**/__tests__/**", "**/spec/**"];
+const IGNORE_DIRS = new Set([".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".longrun"]);
+const SKIP_RE = new RegExp([
+  String.raw`\b(?:it|test|describe|context|suite)\.(?:skip|only|todo)\s*\(`,
+  String.raw`\b(?:xit|xdescribe|xtest|xcontext|fit|fdescribe)\s*\(`,
+  String.raw`@(?:Disabled|Ignore)\b`,
+  String.raw`pytest\.mark\.(?:skip|skipif|xfail)`,
+  String.raw`@unittest\.(?:skip|expectedFailure)`,
+  String.raw`\bt\.Skip(?:f|Now)?\(`,
+  String.raw`#\[ignore\]`,
+  String.raw`markTest(?:Skipped|Incomplete)\(`,
+].join("|"));
+const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified"]);
+
+const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+const fileSha = (f) => {
+  try {
+    return sha(fs.readFileSync(f)).slice(0, 16);
+  } catch {
+    return null;
+  }
+};
+
+// ---------- globs ----------
+
+export function globRe(g) {
+  let re = "";
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === "*") {
+      if (g[i + 1] === "*") {
+        if (g[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 2;
+        } else {
+          re += ".*";
+          i += 1;
+        }
+      } else re += "[^/]*";
+    } else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+function protectedGlobs(root) {
+  const v = cfgGet("integrity.protected_paths", root, null);
+  const list = Array.isArray(v) ? v.map(String).filter(Boolean) : [];
+  return list.length ? list : DEFAULT_PROTECTED;
+}
+
+const matcher = (globs) => {
+  const res = globs.map(globRe);
+  return (p) => res.some((r) => r.test(p));
+};
+
+// ---------- project baseline ----------
+
+function git(root, args) {
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  return { ok: r.status === 0, out: r.stdout || "" };
+}
+const lines = (s) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+
+/** Protected files under `root`, relative, forward slashes (no git needed). */
+function walkProtected(root, isProtected, skipDir) {
+  const out = [];
+  const visit = (dir, rel) => {
+    if (out.length > 20000) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!IGNORE_DIRS.has(e.name) && path.join(dir, e.name) !== skipDir) visit(path.join(dir, e.name), r);
+      } else if (e.isFile() && isProtected(r)) out.push(r);
+    }
+  };
+  visit(root, "");
+  return out.sort();
+}
+
+function baseline(root, stateBase, globs) {
+  const isProtected = matcher(globs);
+  const head = git(root, ["rev-parse", "--verify", "HEAD"]);
+  if (head.ok && head.out.trim()) {
+    // files that already differ from HEAD at the gate are not the run's doing: remember their content
+    const dirty = {};
+    for (const p of lines(git(root, ["ls-files", "-m", "-d", "-o", "--exclude-standard"]).out)) {
+      if (isProtected(p)) dirty[p] = fileSha(path.join(root, p));
+    }
+    return { kind: "git", head: head.out.trim(), dirty };
+  }
+  const files = {};
+  for (const p of walkProtected(root, isProtected, stateBase)) files[p] = fileSha(path.join(root, p));
+  return { kind: "manifest", files };
+}
+
+// ---------- lock ----------
+
+export function readLock(d) {
+  try {
+    const o = JSON.parse(readText(path.join(d, LOCK_FILE)));
+    return o && typeof o === "object" ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+function requestSha(d) {
+  const f = path.join(d, "REQUEST.md");
+  if (!isFile(f)) return null;
+  const text = readText(f);
+  const i = text.search(/^## Addendum/m);
+  return sha((i >= 0 ? text.slice(0, i) : text).replace(/\s+$/g, "")).slice(0, 16);
+}
+
+function appendLog(d, title, body = "") {
+  const f = path.join(d, "LOG.md");
+  if (!isFile(f)) return;
+  try {
+    fs.appendFileSync(f, `\n## ${fmtLocal()} — ${title}\n` + (body ? body + "\n" : ""), "utf8");
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The base state folder (".longrun"), which integrity scans never descend into. */
+function stateBase(d, root) {
+  let cur = resolvePath(d);
+  while (path.dirname(cur) !== root && path.dirname(cur) !== cur) cur = path.dirname(cur);
+  return cur;
+}
+
+/** Record the contract and the baseline. No-op when already sealed, unless `force`. */
+export function seal(d, { force = false, reason = "" } = {}) {
+  d = resolvePath(d);
+  const old = readLock(d);
+  if (old && !force) return { sealed: false, existing: true, lock: old };
+  const root = projectRoot(d);
+  const state = parseState(d);
+  const globs = protectedGlobs(root);
+  const criteria = {};
+  for (const c of parseDone(d)) criteria[c.id] = { hash: c.hash, provisional: c.provisional };
+  const lock = {
+    version: 1,
+    sealed_at: isoLocal(),
+    gate: state.gate || "?",
+    request_sha: requestSha(d),
+    criteria,
+    protected: globs,
+    baseline: baseline(root, stateBase(d, root), globs),
+    acks: [],
+    reseals: old ? [...(old.reseals || []), { at: isoLocal(), reason: reason || "(no reason given)" }] : [],
+  };
+  fs.writeFileSync(path.join(d, LOCK_FILE), JSON.stringify(lock, null, 1), "utf8");
+  if (old) appendLog(d, "contract RE-SEALED", `Reason: ${reason || "(no reason given)"}. Only the user changes an approved contract.`);
+  return { sealed: true, existing: false, lock };
+}
+
+/** Seal once the gate is recorded and criteria exist. Returns true when it sealed now. */
+export function autoSeal(d) {
+  if (readLock(d)) return false;
+  const gate = String(parseState(d).gate || "").toLowerCase();
+  if (!["approved", "assumed", "aprovado", "assumido"].includes(gate)) return false;
+  if (!parseDone(d).length) return false;
+  return seal(d).sealed;
+}
+
+// ---------- evidence (written by verify.mjs) ----------
+
+export function readEvidence(d) {
+  const f = path.join(d, EVIDENCE_FILE);
+  if (!isFile(f)) return [];
+  const out = [];
+  for (const line of readText(f).split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+      /* skip */
+    }
+  }
+  return out;
+}
+
+/** Map criterion id → its latest record. */
+export function latestEvidence(d) {
+  const m = new Map();
+  for (const e of readEvidence(d)) if (e && e.id) m.set(e.id, e);
+  return m;
+}
+
+// ---------- check ----------
+
+function skipHits(text) {
+  let n = 0;
+  let sample = "";
+  for (const line of text.split("\n")) {
+    if (!SKIP_RE.test(line)) continue;
+    n++;
+    if (!sample) sample = line.trim().slice(0, 100);
+  }
+  return { n, sample };
+}
+
+function projectFindings(root, lock, d) {
+  const out = [];
+  const isProtected = matcher(lock.protected?.length ? lock.protected : DEFAULT_PROTECTED);
+  const b = lock.baseline || {};
+  const inState = (p) => resolvePath(path.join(root, p)).startsWith(stateBase(d, root) + path.sep);
+  const changed = (p, how) => out.push({ id: `protected:${p}`, kind: "protected", detail: `test file ${how} since the gate` });
+  const skip = (p, { n, sample }, how) => n && out.push({ id: `skip:${p}`, kind: "skip", detail: `${n} skip/only marker(s) ${how}: ${sample}` });
+
+  if (b.kind === "git") {
+    const diff = git(root, ["diff", "--name-status", "--relative", "--no-renames", b.head]);
+    if (!diff.ok) return [{ id: "baseline_missing", kind: "baseline", detail: `git cannot diff against the gate commit ${String(b.head).slice(0, 8)}` }];
+    const dirty = b.dirty || {};
+    for (const line of lines(diff.out)) {
+      const [st, p] = line.split("\t");
+      if (!p || !isProtected(p) || inState(p) || st === "A" || p in dirty) continue;
+      changed(p, st === "D" ? "deleted" : "modified");
+    }
+    // test files that were untracked or already modified at the gate: git cannot diff them against
+    // the gate, so they are compared with the content remembered then
+    for (const [p, h] of Object.entries(dirty)) {
+      if (inState(p)) continue;
+      const now = fileSha(path.join(root, p));
+      if (now === h) continue;
+      changed(p, now === null ? "deleted" : "modified");
+      if (now === null) continue;
+      try {
+        skip(p, skipHits(readText(path.join(root, p))), "in a test file changed since the gate");
+      } catch {
+        /* unreadable */
+      }
+    }
+    // skip markers on added lines of tracked files
+    let file = null;
+    const added = new Map();
+    for (const line of git(root, ["diff", "-U0", "--relative", "--no-renames", b.head]).out.split("\n")) {
+      if (line.startsWith("+++ ")) file = line.startsWith("+++ b/") ? line.slice(6) : null;
+      else if (file && line.startsWith("+") && !line.startsWith("+++")) added.set(file, (added.get(file) || "") + line.slice(1) + "\n");
+    }
+    for (const [p, text] of added) if (!inState(p) && !(p in dirty)) skip(p, skipHits(text), "added");
+    // and anywhere in new, untracked test files
+    for (const p of lines(git(root, ["ls-files", "-o", "--exclude-standard"]).out)) {
+      if (!isProtected(p) || inState(p) || p in dirty) continue;
+      try {
+        skip(p, skipHits(readText(path.join(root, p))), "in a new test file");
+      } catch {
+        /* unreadable */
+      }
+    }
+  } else if (b.kind === "manifest") {
+    const now = new Set(walkProtected(root, isProtected, stateBase(d, root)));
+    for (const [p, h] of Object.entries(b.files || {})) {
+      if (!now.has(p)) changed(p, "deleted");
+      else if (fileSha(path.join(root, p)) !== h) {
+        changed(p, "modified");
+        try {
+          skip(p, skipHits(readText(path.join(root, p))), "in a modified test file");
+        } catch {
+          /* unreadable */
+        }
+      }
+    }
+    for (const p of now) {
+      if (p in (b.files || {})) continue;
+      try {
+        skip(p, skipHits(readText(path.join(root, p))), "in a new test file");
+      } catch {
+        /* unreadable */
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * { sealed, sealed_at, gate, baseline, violations: [{id, kind, detail, blocking, ackable, acked}],
+ *   blocking, notes: [string], evidence: [record], reseals }
+ */
+export function check(d) {
+  d = resolvePath(d);
+  const lock = readLock(d);
+  if (!lock) return { sealed: false, violations: [], blocking: 0, notes: [], evidence: [], reseals: [] };
+  const root = projectRoot(d);
+  const found = [];
+  const notes = [];
+
+  if (lock.request_sha && requestSha(d) !== lock.request_sha) {
+    found.push({ id: "request_changed", kind: "request_changed", detail: "REQUEST.md changed above \"## Addendum\" after the gate" });
+  }
+  const crits = parseDone(d);
+  const byId = new Map(crits.map((c) => [c.id, c]));
+  for (const [id, sealed] of Object.entries(lock.criteria || {})) {
+    const c = byId.get(id);
+    if (!c) {
+      if (sealed.provisional) notes.push(`provisional criterion removed: ${id}`);
+      else found.push({ id: `criterion_removed:${id}`, kind: "criterion_removed", detail: "approved criterion no longer in DONE.md" });
+    } else if (c.hash !== sealed.hash) {
+      if (sealed.provisional) notes.push(`provisional criterion corrected: ${id} (the report must say before / after / why)`);
+      else found.push({ id: `criterion_changed:${id}`, kind: "criterion_changed", detail: "text or verify method of an approved criterion changed after the gate" });
+    }
+  }
+  const addedLater = crits.filter((c) => !(c.id in (lock.criteria || {}))).map((c) => c.id);
+  if (addedLater.length) notes.push(`criteria added after the gate: ${addedLater.join(", ")}`);
+
+  found.push(...projectFindings(root, lock, d));
+
+  const evidence = latestEvidence(d);
+  for (const c of crits) {
+    if (c.status !== "passed" || !c.command) continue;
+    const e = evidence.get(c.id);
+    if (!e) found.push({ id: `unverified:${c.id}`, kind: "unverified", detail: `marked [x] but \`verify.mjs ${c.id}\` never ran its command` });
+    else if (e.hash !== c.hash) found.push({ id: `unverified:${c.id}`, kind: "unverified", detail: "marked [x] but its last verify.mjs record is for an earlier wording" });
+    else if (e.exit !== 0) found.push({ id: `unverified:${c.id}`, kind: "unverified", detail: `marked [x] but its last verify.mjs run exited ${e.exit}` });
+  }
+
+  const acks = new Map((lock.acks || []).map((a) => [a.id, a]));
+  const violations = found.map((v) => {
+    const ackable = !UNACKABLE.has(v.kind) && v.kind !== "baseline";
+    const acked = ackable ? acks.get(v.id) || null : null;
+    return { ...v, ackable, acked, blocking: !acked };
+  });
+  return {
+    sealed: true, sealed_at: lock.sealed_at, gate: lock.gate,
+    baseline: lock.baseline?.kind === "git" ? `git ${String(lock.baseline.head).slice(0, 8)}` : "file manifest (no git history)",
+    violations, blocking: violations.filter((v) => v.blocking).length, notes,
+    evidence: [...evidence.values()], reseals: lock.reseals || [],
+  };
+}
+
+export function ack(d, id, reason) {
+  d = resolvePath(d);
+  const lock = readLock(d);
+  if (!lock) return { ok: false, error: "the contract is not sealed" };
+  const v = check(d).violations.find((x) => x.id === id);
+  if (!v) return { ok: false, error: `no current finding '${id}'` };
+  if (!v.ackable) return { ok: false, error: `'${id}' cannot be acknowledged: fix it (contract changes go through the user; unverified criteria through verify.mjs)` };
+  if (!reason || !reason.trim()) return { ok: false, error: "--reason is required" };
+  lock.acks = [...(lock.acks || []).filter((a) => a.id !== id), { id, reason: reason.trim(), at: isoLocal() }];
+  fs.writeFileSync(path.join(d, LOCK_FILE), JSON.stringify(lock, null, 1), "utf8");
+  appendLog(d, `integrity ack: ${id}`, `Reason: ${reason.trim()}`);
+  return { ok: true };
+}
+
+// ---------- output ----------
+
+/** One line for status.mjs / the stop hook. */
+export function summaryLine(r) {
+  if (!r.sealed) return "contract not sealed yet (it is sealed once gate is approved | assumed)";
+  const acked = r.violations.length - r.blocking;
+  if (!r.violations.length) return "clean";
+  return `${r.blocking} blocking` + (acked ? `, ${acked} acknowledged` : "") + ": " +
+    r.violations.filter((v) => v.blocking).slice(0, 8).map((v) => v.id).join(", ");
+}
+
+export function human(r) {
+  if (!r.sealed) return "integrity: " + summaryLine(r);
+  const out = [`integrity: sealed ${String(r.sealed_at).slice(0, 16).replace("T", " ")} (gate: ${r.gate}) · baseline ${r.baseline}`];
+  for (const v of r.violations) {
+    out.push(`  ${v.blocking ? "✖" : "⚠"} ${v.id} — ${v.detail}` + (v.acked ? ` — acknowledged: ${v.acked.reason}` : ""));
+  }
+  if (!r.violations.length) out.push("  no violations");
+  for (const n of r.notes) out.push(`  note: ${n}`);
+  for (const x of r.reseals) out.push(`  re-sealed ${String(x.at).slice(0, 16).replace("T", " ")}: ${x.reason}`);
+  return out.join("\n");
+}
+
+export function markdown(r) {
+  const out = ["## Integrity", ""];
+  if (!r.sealed) return out.concat("- **Contract:** not sealed — no mechanical check ran for this run").join("\n");
+  out.push(`- **Contract sealed:** ${String(r.sealed_at).slice(0, 16).replace("T", " ")} (gate: ${r.gate}) · baseline ${r.baseline}`);
+  for (const x of r.reseals) out.push(`- **Re-sealed** ${String(x.at).slice(0, 16).replace("T", " ")}: ${x.reason}`);
+  if (!r.violations.length) out.push("- **Findings:** none — request and approved criteria unchanged, no pre-existing test changed, no skip marker added");
+  else {
+    out.push("- **Findings:**");
+    for (const v of r.violations) {
+      out.push(`  - ${v.blocking ? "✖" : "⚠"} \`${v.id}\` — ${v.detail}` + (v.acked ? ` — acknowledged: ${v.acked.reason}` : ""));
+    }
+  }
+  for (const n of r.notes) out.push(`- **Note:** ${n}`);
+  if (r.evidence.length) {
+    out.push("", "| Criterion | Command run by verify.mjs | Exit | When |", "|---|---|---|---|");
+    for (const e of r.evidence) {
+      out.push(`| ${e.id} | \`${String(e.cmd).replace(/\|/g, "\\|").slice(0, 80)}\` | ${e.exit} | ${String(e.at).slice(0, 16).replace("T", " ")} |`);
+    }
+  }
+  return out.join("\n");
+}
+
+function main(argv) {
+  const [action, ...rest] = argv;
+  let a;
+  let pos;
+  try {
+    ({ opts: a, positionals: pos } = parseArgs(rest, {
+      "--force": { name: "force", type: "bool" },
+      "--reason": { name: "reason", type: "string", default: "" },
+      "--json": { name: "json", type: "bool" },
+      "--markdown": { name: "markdown", type: "bool" },
+    }));
+  } catch (e) {
+    console.error(`guard.mjs: ${e.message}`);
+    return 2;
+  }
+  if (!["seal", "check", "ack"].includes(action)) {
+    console.log("usage: node guard.mjs seal [dir] [--force --reason \"...\"]\n" +
+      "       node guard.mjs check [dir] [--json | --markdown]\n       node guard.mjs ack [dir] <violation id> --reason \"...\"");
+    return 1;
+  }
+  // ack: the last positional is the finding id; an optional first one is the state dir
+  const id = action === "ack" ? pos.pop() : null;
+  const d = findStateDir(pos[0] || process.cwd());
+  if (!d || !isDir(d)) {
+    console.log("no long-run state (.longrun/…/STATE.md) here or above");
+    return 1;
+  }
+  if (action === "seal") {
+    if (a.force && !a.reason.trim()) {
+      console.error("guard.mjs: --force needs --reason (who changed the contract and why)");
+      return 2;
+    }
+    const r = seal(d, { force: a.force, reason: a.reason });
+    if (r.existing) console.log(`[guard] already sealed ${r.lock.sealed_at} — re-seal only when the user changed the contract: --force --reason "..."`);
+    else console.log(`[guard] contract sealed: ${Object.keys(r.lock.criteria).length} criteria, baseline ${r.lock.baseline.kind}` +
+      (r.lock.baseline.kind === "git" ? ` ${r.lock.baseline.head.slice(0, 8)}` : ` (${Object.keys(r.lock.baseline.files).length} protected file(s))`));
+    return 0;
+  }
+  if (action === "ack") {
+    if (!id) {
+      console.error("guard.mjs: ack needs a violation id (see `guard.mjs check`)");
+      return 2;
+    }
+    const r = ack(d, id, a.reason);
+    if (!r.ok) {
+      console.error(`[guard] ${r.error}`);
+      return 1;
+    }
+    console.log(`[guard] acknowledged ${id} — it stays in the report with its reason`);
+    return 0;
+  }
+  const r = check(d);
+  if (a.json) console.log(JSON.stringify(r, null, 2));
+  else console.log(a.markdown ? markdown(r) : human(r));
+  return r.blocking ? 3 : 0;
+}
+
+if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));

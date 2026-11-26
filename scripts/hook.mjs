@@ -18,8 +18,8 @@
  *
  * A value with a space, path separator or shell metacharacter (or ending in .sh/.py/.js/.mjs)
  * is run as a shell command from the project root; anything else is a skill name the agent
- * must invoke. Every trigger is recorded in telemetry.jsonl (decisions are always recorded
- * by telemetry.mjs — there is no separate "telemetry" hook).
+ * must invoke. Every trigger is recorded in LOG.md. Optional — see references/optional.md.
+ * (This is not the stop hook that keeps the agent going: that is stop-hook.mjs.)
  *
  * Usage:
  *   node hook.mjs run <hook_name> [state_dir] [--reason "..."] [--evidence "..."] [--json]
@@ -73,7 +73,8 @@ export function runHook(name, stateDir, { reason = "", evidence = "", envExtra =
   const value = getHookConfig(name, root);
   if (!value) return { status: "noop", hook: name, message: `No hook configured for '${name}'.` };
 
-  const env = { ...process.env, LONGRUN_DIR: stateDir, LONGRUN_SLUG: path.basename(stateDir), HOOK_NAME: name, ...envExtra };
+  // LONGRUN_DIR is what hook commands written for 1.2 read; LONGRUN_RUN is what the skill's own scripts resolve
+  const env = { ...process.env, LONGRUN_DIR: stateDir, LONGRUN_RUN: stateDir, LONGRUN_SLUG: path.basename(stateDir), HOOK_NAME: name, ...envExtra };
 
   // 1. Executable command / script
   if (isCommand(value)) {

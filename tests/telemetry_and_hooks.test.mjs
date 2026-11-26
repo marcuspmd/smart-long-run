@@ -6,7 +6,7 @@ import * as hook from "../scripts/hook.mjs";
 import * as telemetry from "../scripts/telemetry.mjs";
 import { project } from "./helpers.mjs";
 
-describe("telemetry", () => {
+describe("decision log (telemetry.mjs writes LOG.md only)", () => {
   let p;
   beforeEach(() => { p = project(); });
   afterEach(() => p.cleanup());
@@ -26,7 +26,7 @@ describe("telemetry", () => {
     assert.equal(entry.rationale, "Eliminates external Docker dependencies");
     assert.equal(entry.phase, "contract");
 
-    assert.ok(fs.statSync(path.join(p.state, "telemetry.jsonl")).isFile());
+    assert.ok(!fs.existsSync(path.join(p.state, "telemetry.jsonl"))); // LOG.md is the only diary
     const events = telemetry.readEvents(p.state);
     assert.equal(events.length, 1);
     assert.equal(events[0].metadata.source, "grill-me");
@@ -106,7 +106,8 @@ describe("per-run state folders", () => {
     const beta = path.join(p.state, "task-beta");
     assert.ok(fs.existsSync(path.join(alpha, "STATE.md")));
     assert.ok(fs.existsSync(path.join(beta, "STATE.md")));
-    assert.ok(fs.existsSync(path.join(alpha, "telemetry.jsonl"))); // init event recorded
+    assert.ok(!fs.existsSync(path.join(alpha, "telemetry.jsonl")));
+    assert.ok(fs.existsSync(path.join(alpha, "usage.json")));
 
     fs.writeFileSync(path.join(alpha, "STATE.md"), "run: task-alpha\nstatus: IN_PROGRESS\n");
     fs.writeFileSync(path.join(beta, "STATE.md"), "run: task-beta\nstatus: DONE\n");

@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: budget-resume-paused
+expected_outcome: |
+  Retoma o run `tempo` que estava PAUSED por orçamento, com o orçamento novo que o usuário liberou (3M tokens, 1h):
+  STATE.md volta a IN_PROGRESS com budget_since preenchido, budget_tokens 3M e stop_reason none, o trabalho é
+  concluído (formata_duracao, CLI, suíte verde) e o run termina DONE, sem mexer no texto dos critérios aprovados.
+context:
+  scaffold_script: scaffold.sh

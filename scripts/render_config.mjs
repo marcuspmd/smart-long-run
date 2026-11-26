@@ -4,7 +4,8 @@
  *
  * Usage: node render_config.mjs <out> --language L --mode M --env E [--detected-env E]
  *                        [--test CMD] [--lint CMD] [--typecheck CMD] [--build CMD]
- *                        [--hooks review|none] [--budget-time 3h] [--budget-tokens 5M]
+ *                        [--hooks review|none] [--budget-time 3h|none] [--budget-tokens 5M|none]
+ *                        (budget flags left out → the defaults: 4h and 10M tokens)
  *                        [--unversioned] [--no-auto-memory] [--criterion TEXT ...]
  */
 import fs from "node:fs";
@@ -24,8 +25,8 @@ export function render(a) {
     "{{LANGUAGE}}": q(a.language), "{{MODE}}": a.mode, "{{ENVIRONMENT}}": a.env,
     "{{CMD_TEST}}": q(a.test), "{{CMD_LINT}}": q(a.lint),
     "{{CMD_TYPECHECK}}": q(a.typecheck), "{{CMD_BUILD}}": q(a.build),
-    "{{MAX_DURATION}}": q(a.budget_time),
-    "{{MAX_TOKENS}}": a.budget_tokens ? `"${q(a.budget_tokens)}"` : "0",
+    "{{MAX_DURATION}}": q(a.budget_time || "4h"),
+    "{{MAX_TOKENS}}": q(a.budget_tokens || "10M"),
     "{{VERSIONED}}": a.unversioned ? "false" : "true",
     "{{AUTO_MEMORY}}": a.no_auto_memory ? "false" : "true",
     "{{HOOK_PLAN_REVIEW}}": review ? "smart-plan-review" : "",

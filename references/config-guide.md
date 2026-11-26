@@ -9,7 +9,7 @@ Configuration lets a team set limits, project commands and extra done criteria o
 
 `bash {baseDir}/scripts/load-config.sh` prints both with labeled headers. Merge rules (applied by the agent):
 
-- **Scalars and nested keys** (`language`, `mode`, `environment`, `adapters.*`, `limits.*`, `models.*`, `verification.*`, `commands.*`, `state.*`, `git.*`, `memory.*`): project wins, key by key.
+- **Scalars and nested keys** (`language`, `mode`, `environment`, `adapters.*`, `limits.*`, `models.*`, `verification.*`, `integrity.*`, `commands.*`, `state.*`, `git.*`, `memory.*`): project wins, key by key.
 - **Lists** (`always_criteria`): additive — global first, then project, deduplicated.
 
 No config → defaults below. Create one with `/smart-long-run init` (agent-guided, see `init-workflow.md`) or `bash scripts/init.sh`.
@@ -28,13 +28,13 @@ language: "pt-BR"
 # full  → every file, plan by milestones, commits per milestone (if enabled); new-run.sh defaults to full
 mode: "auto"
 
-# Agent running the skill — decides the default models and the /goal, /grill-me adapters.
-# auto → detected by scripts/env.mjs (Claude Code, Gemini CLI); Antigravity is never guessed, set it.
+# Agent running the skill — decides the default models, the stop hook format and the usage reader.
+# auto → detected by scripts/env.mjs (Claude Code, Antigravity, Gemini CLI).
 # $LONGRUN_ENV overrides this key for one session.
 environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | other
 
-# /goal and /grill-me: auto → native in Antigravity, the skill's own protocol
-# (references/goal.md, grill-me.md) everywhere else · native · skill
+# Goal mode and /grill-me: auto / skill → the skill's own protocol (references/goal.md, grill-me.md)
+# plus the stop hook · native → the agent's own command (references/optional.md)
 adapters:
   goal: "auto"
   grill_me: "auto"
@@ -42,9 +42,10 @@ adapters:
 limits:
   max_verification_rounds: 5      # full verification rounds before status BLOCKED
   max_failures_per_criterion: 3   # same-criterion failures before a forced change of approach
-  max_hook_continues: 30          # Claude Code Stop hook: forced continuations without progress
-  max_duration: "3h"              # default active-time budget per run; "" = no limit (the gate confirms or changes it)
-  max_tokens: "5M"                # default token budget: input + output + cache writes (cache reads not counted); 0 = none
+  max_hook_continues: 30          # stop hook: forced continuations without progress before it gives up
+  max_hook_continues_total: 200   # stop hook: forced continuations per run, progress or not
+  max_duration: "3h"              # default active-time budget per run; "none" = no limit; "" or missing = 4h (the gate confirms or changes it)
+  max_tokens: "5M"                # default token budget: uncached input + output + cache writes; "none" / 0 = no limit; "" or missing = 10M
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
   max_parallel_agents: 2          # subagents at once; scripts/resources.mjs lowers it to 1 under load
 
@@ -61,6 +62,12 @@ models:
 verification:
   independent_verifier: true      # spawn a verifier subagent when available (else adversarial self-check)
   reread_request: true            # final sentence-by-sentence pass over REQUEST.md against the result
+  command_timeout: 900            # seconds per command run by scripts/verify.mjs
+
+# Mechanical checks (scripts/guard.mjs, references/state-files.md "Integrity")
+integrity:
+  protected_paths: []             # globs of files that must not change silently after the gate;
+                                  # empty = common test locations (**/*.test.*, **/tests/**, …)
 
 # Project commands → become "Nothing broken" criteria in every run. Empty = not applicable.
 commands:
@@ -80,8 +87,8 @@ state:
   versioned: true                 # false → add it to .gitignore at the first run
   archive: true                   # finished runs move to <dir>/archive/ when a new run starts
 
-# Lifecycle hooks: a skill name (the agent invokes it) or a shell command (run from the project root).
-# Decisions are always recorded by scripts/telemetry.mjs — there is no "telemetry" hook.
+# Optional lifecycle hooks (references/optional.md): a skill name (the agent invokes it) or a shell
+# command (run from the project root). Not the stop hook — that one is installed by install-hook.sh.
 hooks:
   post_grill_me: "smart-plan-review"   # skill or command executed after /grill-me to validate the plan/contract
   post_contract: ""                   # skill or command after contract gate
@@ -107,16 +114,18 @@ memory:
 | `language` | the user's language |
 | `mode` | `auto` |
 | `environment` | `auto` (detected; init writes the concrete one) |
-| `adapters.goal` / `adapters.grill_me` | `auto` |
+| `adapters.goal` / `adapters.grill_me` | `auto` (the skill's protocol) |
 | `limits.max_verification_rounds` | 5 |
 | `limits.max_failures_per_criterion` | 3 |
-| `limits.max_hook_continues` | 30 |
-| `limits.max_duration` / `max_tokens` | none / none |
+| `limits.max_hook_continues` / `max_hook_continues_total` | 30 / 200 |
+| `limits.max_duration` / `max_tokens` | `4h` / `10M` (`none` = no limit) |
 | `limits.budget_warn_at` | 0.8 |
 | `limits.max_parallel_agents` | 2 |
 | `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Antigravity, Gemini CLI: flash-lite / flash-lite / flash / pro / pro · other: inherit |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |
+| `verification.command_timeout` | 900 (seconds) |
+| `integrity.protected_paths` | `[]` → the default test globs |
 | `commands.*` | detected from the project at the contract phase |
 | `always_criteria` | `[]` |
 | `state.dir` / `per_run_dir` / `versioned` / `archive` | `.longrun` / true / true / true |
@@ -125,6 +134,8 @@ memory:
 | `memory.file` / `auto_update` | `.ai/long-run-memory.md` / true |
 
 Budget formats, what each model class covers and the parallelism rules: `budget-and-models.md`.
+
+**Upgrading from 1.2.** A config written by an older `init` has `max_duration: ""` and `max_tokens: 0`. The empty duration now means "the default" (4h), while `0` still means "no token limit" — `node scripts/env.mjs` prints the budget a new run would get. Set both explicitly to what you want.
 
 ## Sharing with smart-code-review / smart-plan-review
 

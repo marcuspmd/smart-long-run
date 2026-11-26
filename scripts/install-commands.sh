@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Expose smart-long-run's own /goal and /grill-me as slash commands where the environment
-# has no native ones (Claude Code, Gemini CLI). Antigravity has both natively: nothing to do.
-# The commands are thin: they load the skill and point it at references/goal.md / grill-me.md.
+# Expose smart-long-run's goal mode and requirements interview as slash commands:
+#   /long-run <task>    run a task unattended until it is verifiably done (references/goal.md)
+#   /grill-me [task]    interview me on requirements and design (references/grill-me.md)
+# The commands are thin: they load the skill and point it at the protocol.
+#
+# The goal-mode command is NOT called /goal: Claude Code has a built-in /goal (a model-judged
+# stop condition) and a command file with the same name would compete with it. An older
+# smart-long-run goal.md / goal.toml written by this script is removed on install.
+# In Claude Code the skill can also be called directly: /smart-long-run goal <task>.
 #
 # Usage:
-#   bash install-commands.sh                  environment from env.mjs (config or detection), this project
+#   bash install-commands.sh                  agent from env.mjs (config or detection), this project
 #   bash install-commands.sh --env claude-code|gemini-cli
 #   bash install-commands.sh --user           install for every project (~/.claude/commands or ~/.gemini/commands)
 #   bash install-commands.sh --uninstall [--env ...] [--user]
 #
-# Never overwrites a command file it did not write (marker: "smart-long-run").
+# Never overwrites or removes a command file it did not write (marker: "smart-long-run").
 
 set -euo pipefail
 
@@ -23,7 +29,7 @@ while [[ $# -gt 0 ]]; do
     --env)       [ $# -ge 2 ] || { echo "[install-commands] --env needs a value" >&2; exit 1; }; ENVNAME="$2"; shift 2 ;;
     --user)      SCOPE="user"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
-    -h|--help)   sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help)   sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "[install-commands] unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -34,8 +40,7 @@ BASE="$ROOT"; [ "$SCOPE" = "user" ] && BASE="$HOME"
 case "$ENVNAME" in
   claude-code) DIR="$BASE/.claude/commands"; EXT="md" ;;
   gemini-cli)  DIR="$BASE/.gemini/commands"; EXT="toml" ;;
-  antigravity) echo "[install-commands] Antigravity has native /goal and /grill-me — nothing to install."; exit 0 ;;
-  *) echo "[install-commands] environment '$ENVNAME' has no slash-command files; ask for \"/goal\" or \"/grill-me\" in plain words — the skill follows references/goal.md and grill-me.md."; exit 0 ;;
+  *) echo "[install-commands] no slash-command files for environment '$ENVNAME': ask in plain words (\"long run: <task>\", \"grill me on …\") — the skill follows references/goal.md and grill-me.md."; exit 0 ;;
 esac
 
 write_cmd() { # write_cmd <name> <description> <hint> <body>
@@ -55,16 +60,18 @@ write_cmd() { # write_cmd <name> <description> <hint> <body>
   echo "[install-commands] Wrote /$name → $f"
 }
 
-remove_cmd() {
+remove_cmd() { # remove_cmd <name> [note]
   local f="$DIR/$1.$EXT"
-  if [ -f "$f" ] && grep -q "smart-long-run" "$f"; then rm -f "$f"; echo "[install-commands] Removed $f"; fi
+  if [ -f "$f" ] && grep -q "smart-long-run" "$f"; then rm -f "$f"; echo "[install-commands] Removed $f${2:+ ($2)}"; fi
 }
 
 if [ "$ACTION" = "uninstall" ]; then
-  remove_cmd goal; remove_cmd grill-me; exit 0
+  remove_cmd long-run; remove_cmd grill-me; remove_cmd goal; exit 0
 fi
 
-write_cmd goal "Run a task unattended until it is verifiably done (smart-long-run goal mode)" "<task>" \
+remove_cmd goal "replaced by /long-run"
+
+write_cmd long-run "Run a task unattended until it is verifiably done (smart-long-run goal mode)" "<task>" \
 "Use the smart-long-run skill in goal mode: follow its references/goal.md (continuity first, one short gate, never end the turn while the run is IN_PROGRESS), then the skill's phases until a final status (DONE, PARTIAL, BLOCKED or PAUSED).
 
 Task:"

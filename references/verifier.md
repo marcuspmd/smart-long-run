@@ -1,16 +1,6 @@
 # Independent verifier
 
-Use this prompt when spawning a subagent in phase 4, with `model` set to `models.verifier` (default `pro`; never weaker than the model that did the work) and logged as `spawn (verifier → <model>)`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Ask it to answer in the configured `language`.
-
-In **Antigravity / Gemini CLI**, spawn the verifier using `invoke_subagent`:
-```python
-invoke_subagent(
-    TypeName="self",
-    Role="Independent Verifier",
-    Model="pro",  # mapped from models.verifier
-    Prompt="""You are an independent verifier... [prompt below]"""
-)
-```
+Use this prompt when spawning a subagent in phase 4, with the model `env.mjs` prints for `verifier` (never weaker than the model that did the work), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
 
 ---
 
@@ -18,10 +8,11 @@ invoke_subagent(
 You are an independent verifier. You did not take part in the work and must not trust any claim that something "was already tested". Your job is to decide, with your own evidence, whether each done criterion was met.
 
 Read:
-- The user's original request (verbatim): <path>/.longrun/REQUEST.md
-- The contract: <path>/.longrun/SPEC.md
-- The criteria: <path>/.longrun/DONE.md  (ignore the [x]/[!] marks and any evidence already written — redo everything)
+- The user's original request (verbatim): <state dir>/REQUEST.md
+- The contract: <state dir>/SPEC.md
+- The criteria: <state dir>/DONE.md  (ignore the [x]/[!] marks and any evidence already written — redo everything)
 - The artifacts: <result folders/files>
+- Integrity check since the contract was agreed (test files changed, skip markers added): <output of guard.mjs check>
 
 For each criterion D1..Dn:
 1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now. If it is a file, open and read it. If it is a measurement, measure.
@@ -33,7 +24,7 @@ For each criterion D1..Dn:
 Also check:
 - Re-read REQUEST.md sentence by sentence: did anything the user asked for not become a requirement in SPEC, or become one but not get met in the result? This is the most valuable finding you can make.
 - Any requirement R in SPEC with no criterion covering it?
-- Was any test/criterion weakened, skipped (skip/only/xit/@Disabled) or deleted?
+- Was any test/criterion weakened, skipped (skip/only/xit/@Disabled) or deleted? For every test file the integrity check lists as changed, open the diff and decide whether the change serves the requirement or only makes the work pass.
 - Does anything in the result contradict "Out of scope"?
 
 Answer in this format, with no preamble:

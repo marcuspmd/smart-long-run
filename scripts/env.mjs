@@ -1,32 +1,37 @@
 #!/usr/bin/env node
 /**
  * Environment adapter for smart-long-run: which agent is running the skill, and what to
- * use there for /goal, /grill-me, subagents, structured questions, models and continuity.
+ * use there for goal mode, /grill-me, subagents, structured questions, models and continuity.
  *
  * Usage:
  *   node env.mjs            human summary (read it in phase 0)
  *   node env.mjs --json     machine-readable
- *   node env.mjs --get goal print one capability (environment | goal | grill_me | subagents | questions | continuity)
+ *   node env.mjs --get goal print one capability (environment | goal | grill_me | subagents | questions | continuity | budget)
  *   node env.mjs --detect   only the environment detected from the process variables (ignores config)
  *
  * Environment = $LONGRUN_ENV, else config `environment` (auto | claude-code | antigravity |
  * gemini-cli | other), else — under auto — detected from the process environment:
  *   claude-code  CLAUDECODE=1, CLAUDE_CODE_SESSION_ID or CLAUDE_PROJECT_DIR set
+ *   antigravity  ANTIGRAVITY_CONVERSATION_ID set (the agent's own shell; ANTIGRAVITY_CLI_ALIAS and
+ *                friends are exported by an installed CLI into every shell and prove nothing)
  *   gemini-cli   GEMINI_CLI=1
  *   other        none of the above
- * Antigravity has no reliable marker variable (an installed CLI exports ANTIGRAVITY_* even
- * when another agent is running), so it is never guessed: init asks and writes
- * `environment: antigravity`. Undetected, the skill's own protocols still work.
  *
- * /goal and /grill-me: config `adapters.goal` / `adapters.grill_me` (auto | native | skill).
- * auto → native only in Antigravity (where both commands exist); everywhere else the skill's
- * own protocols are used — references/goal.md and references/grill-me.md — optionally exposed
- * as slash commands by scripts/install-commands.sh.
+ * Goal mode and /grill-me: config `adapters.goal` / `adapters.grill_me` (auto | native | skill).
+ * auto → the skill's own protocols everywhere — references/goal.md and references/grill-me.md —
+ * with the stop hook (scripts/install-hook.sh) as the engine in Claude Code, Gemini CLI and
+ * Antigravity, and optionally exposed as /long-run and /grill-me by scripts/install-commands.sh.
+ * `native` hands the job to a command of the agent itself (Claude Code's built-in /goal judges a
+ * condition from the conversation alone; it does not read DONE.md or run the verifier).
  */
 import os from "node:os";
 import path from "node:path";
 import { get as cfgGet, resolvePath } from "./config_get.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
+
+/** Budget of a run when neither STATE.md nor the config sets one (kept in sync with usage.mjs). */
+const DEFAULT_BUDGET = { time: "4h", tokens: "10M" };
+const NO_LIMIT = new Set(["0", "none", "no", "off", "false", "-", "nenhum", "sem"]);
 
 export const ENVIRONMENTS = ["claude-code", "antigravity", "gemini-cli", "other"];
 const MARK = "smart-long-run";
@@ -46,6 +51,7 @@ const GEMINI_ALIASES = new Set(["flash-lite", "flash", "pro"]);
 export function detect(environ = process.env) {
   const e = environ;
   if (e.CLAUDECODE === "1" || e.CLAUDE_CODE_SESSION_ID || e.CLAUDE_PROJECT_DIR) return ["claude-code", "CLAUDECODE / CLAUDE_CODE_* set"];
+  if (e.ANTIGRAVITY_CONVERSATION_ID) return ["antigravity", "ANTIGRAVITY_CONVERSATION_ID set"];
   if (e.GEMINI_CLI === "1") return ["gemini-cli", "GEMINI_CLI=1"];
   return ["other", "no known agent variable"];
 }
@@ -75,23 +81,39 @@ function installedCommand(root, env, name) {
   return cands.find(hasMark) || "";
 }
 
-function stopHookInstalled(root) {
-  return [path.join(root, ".claude/settings.local.json"), path.join(root, ".claude/settings.json"),
-    path.join(os.homedir(), ".claude/settings.json")].some(hasMark);
+/** Settings files the stop hook can live in, per environment (install-hook.sh). */
+export function hookFiles(root, env) {
+  const home = os.homedir();
+  if (env === "claude-code") return [path.join(root, ".claude/settings.local.json"), path.join(root, ".claude/settings.json"), path.join(home, ".claude/settings.json")];
+  if (env === "gemini-cli") return [path.join(root, ".gemini/settings.json"), path.join(home, ".gemini/settings.json")];
+  if (env === "antigravity") return [path.join(root, ".agents/hooks.json"), path.join(home, ".gemini/config/hooks.json")];
+  return [];
 }
 
-function adapter(root, env, key, name) {
+const stopHookInstalled = (root, env) => hookFiles(root, env).some(hasMark);
+
+/** key: adapters.<key> · name: protocol file · command: the slash command install-commands.sh writes */
+function adapter(root, env, key, name, command) {
   const mode = String(cfgGet(`adapters.${key}`, root, "auto") || "auto").trim().toLowerCase();
-  const native = mode === "native" || (mode === "auto" && env === "antigravity");
-  if (native) {
-    return { use: "native", how: `use the environment's own /${name} command`,
-      protocol: `references/${name}.md (fallback if /${name} is unavailable)` };
+  if (mode === "native") {
+    return { use: "native", how: `use the agent's own command for this (config adapters.${key}: native)`,
+      protocol: `references/${name}.md (fallback if there is no such command)` };
   }
-  const cmd = installedCommand(root, env, name);
-  let how = `follow references/${name}.md (smart-long-run's own /${name})`;
-  if (cmd) how += ` — also available as /${name} (${cmd})`;
-  else if (env === "claude-code" || env === "gemini-cli") how += ` — \`bash scripts/install-commands.sh\` exposes it as /${name}`;
+  const cmd = installedCommand(root, env, command);
+  let how = `follow references/${name}.md`;
+  if (cmd) how += ` — also available as /${command} (${cmd})`;
+  else if (env === "claude-code" || env === "gemini-cli") how += ` — \`bash scripts/install-commands.sh\` exposes it as /${command}`;
   return { use: "skill", how, protocol: `references/${name}.md`, command_file: cmd };
+}
+
+/** The budget a new run starts with here: config, else the built-in default. */
+export function budget(root) {
+  const one = (key, dflt) => {
+    const v = cfgGet(key, root, null);
+    if (v === null || v === "") return `${dflt} (default)`;
+    return NO_LIMIT.has(String(v).trim().toLowerCase()) ? "none" : String(v);
+  };
+  return `time ${one("limits.max_duration", DEFAULT_BUDGET.time)} · tokens ${one("limits.max_tokens", DEFAULT_BUDGET.tokens)}`;
 }
 
 export function models(root, env) {
@@ -126,29 +148,36 @@ export function describe(root = null, environ = process.env) {
   const info = {
     environment: env,
     detected_by: why,
-    goal: adapter(root, env, "goal", "goal"),
-    grill_me: adapter(root, env, "grill_me", "grill-me"),
+    goal: adapter(root, env, "goal", "goal", "long-run"),
+    grill_me: adapter(root, env, "grill_me", "grill-me", "grill-me"),
+    budget: budget(root),
     models: mdl,
     warnings: modelWarnings(env, mdl),
   };
+  const hook = stopHookInstalled(root, env);
+  const hooked = (event) => hook
+    ? `${event} hook installed — holds the session that owns the run while it is IN_PROGRESS`
+    : `${event} hook NOT installed — offer \`bash scripts/install-hook.sh\` for unattended or multi-hour runs`;
   if (env === "claude-code") {
     info.subagents = "Agent tool — pass `model` from models.* (haiku | sonnet | opus | fable); inherit = omit it";
     info.questions = "AskUserQuestion (≤ 4 per call, recommended option first)";
-    info.continuity = stopHookInstalled(root)
-      ? "Stop hook installed — keeps the run going while IN_PROGRESS"
-      : "Stop hook NOT installed — offer `bash scripts/install-hook.sh` for multi-hour runs";
+    info.continuity = hooked("Stop");
+    info.usage = "time and tokens, from the session transcripts";
   } else if (env === "antigravity") {
     info.subagents = 'invoke_subagent(TypeName="self"|"research", Role=..., Model=flash_lite|flash|pro|inherit, Prompt=...)';
     info.questions = "ask_question (≤ 4 per call, recommended option first)";
-    info.continuity = "native /goal keeps the session on the task; state files survive /compact";
+    info.continuity = hooked("Stop") + "; state files survive /compact";
+    info.usage = "time and tokens, from the conversation transcript";
   } else if (env === "gemini-cli") {
     info.subagents = "the CLI's subagent/delegation tool when present (model from models.*), else work in the main session";
     info.questions = "a structured question tool when present, else numbered options in the chat (recommended first)";
-    info.continuity = "state files in .longrun/ + the goal protocol (references/goal.md); resume with 'continua de onde parou'";
+    info.continuity = hooked("AfterAgent") + "; resume with 'continua de onde parou'";
+    info.usage = "time and tokens, from the session recording";
   } else {
     info.subagents = "the environment's delegation tool if any; none → adversarial self-check (references/verifier.md)";
     info.questions = "numbered options in the chat (recommended first)";
-    info.continuity = "state files in .longrun/ + the goal protocol (references/goal.md)";
+    info.continuity = "state files in .longrun/ + the goal protocol (references/goal.md); no stop hook here";
+    info.usage = "wall-clock time only — tokens n/a, so only the time budget is enforceable";
   }
   return info;
 }
@@ -156,11 +185,13 @@ export function describe(root = null, environ = process.env) {
 export function human(info) {
   const lines = [
     `environment: ${info.environment}  (${info.detected_by})`,
-    `/goal:       ${info.goal.use} — ${info.goal.how}`,
+    `goal mode:   ${info.goal.use} — ${info.goal.how}`,
     `/grill-me:   ${info.grill_me.use} — ${info.grill_me.how}`,
     `subagents:   ${info.subagents}`,
     `questions:   ${info.questions}`,
     `continuity:  ${info.continuity}`,
+    `usage:       ${info.usage}`,
+    `budget:      ${info.budget}  (confirmed at the gate; "none" must be an explicit choice)`,
     "models:      " + Object.entries(info.models).map(([c, m]) => `${c} → ${m.pass}`).join(" · "),
   ];
   for (const w of info.warnings) lines.push(`WARNING: ${w}`);
@@ -168,7 +199,7 @@ export function human(info) {
 }
 
 if (isMain(import.meta.url)) {
-  const GETS = ["environment", "goal", "grill_me", "subagents", "questions", "continuity"];
+  const GETS = ["environment", "goal", "grill_me", "subagents", "questions", "continuity", "usage", "budget"];
   let a;
   try {
     a = parseArgs(process.argv.slice(2), {

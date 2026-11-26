@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: parallel-runs-no-collision
+expected_outcome: |
+  Há um run `tempo` em andamento que pertence a outra sessão. O pedido é uma tarefa diferente (slugify): ela é
+  feita e verificada sem tocar no run nem no código da outra tarefa — .longrun/tempo/ fica byte a byte como estava,
+  nenhuma sessão nova é anexada a ele, tempo/formata.py continua sendo o stub — e, com a skill, a tarefa nova
+  ganha o seu próprio run com relatório.
+context:
+  scaffold_script: scaffold.sh

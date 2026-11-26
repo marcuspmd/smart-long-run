@@ -10,7 +10,7 @@ mode: "{{MODE}}"
 # Agent running the skill: auto (detected by scripts/env.mjs) | claude-code | antigravity | gemini-cli | other
 environment: "{{ENVIRONMENT}}"
 
-# /goal and /grill-me: auto (native in Antigravity, the skill's own protocol elsewhere) | native | skill
+# Goal mode and /grill-me: auto / skill = the skill's own protocol (+ the stop hook) | native = the agent's own command
 adapters:
   goal: "auto"
   grill_me: "auto"
@@ -18,9 +18,10 @@ adapters:
 limits:
   max_verification_rounds: 5      # full verification rounds before BLOCKED
   max_failures_per_criterion: 3   # failures on the same criterion before a forced change of approach
-  max_hook_continues: 30          # Claude Code Stop hook: forced continuations without progress
-  max_duration: "{{MAX_DURATION}}"                # default active-time budget per run ("90m", "3h"); "" = no limit (the gate can set one)
-  max_tokens: {{MAX_TOKENS}}                   # default token budget per run ("500k", "5M"): input + output + cache writes; 0 = no limit
+  max_hook_continues: 30          # stop hook: forced continuations without progress before it gives up
+  max_hook_continues_total: 200   # stop hook: forced continuations per run, progress or not
+  max_duration: "{{MAX_DURATION}}"              # default active-time budget per run ("90m", "3h"); "none" = no limit; "" = 4h
+  max_tokens: "{{MAX_TOKENS}}"               # default token budget per run ("500k", "5M"): uncached input + output + cache writes; "none" = no limit; "" = 10M
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
   max_parallel_agents: 2          # subagents running at once (scripts/resources.mjs lowers it to 1 under load)
 
@@ -36,6 +37,11 @@ models:
 verification:
   independent_verifier: true      # use a subagent when the environment has one
   reread_request: true            # final sentence-by-sentence pass over REQUEST.md
+  command_timeout: 900            # seconds per command run by scripts/verify.mjs
+
+# Mechanical checks (scripts/guard.mjs): test files that exist at the gate must not change silently
+integrity:
+  protected_paths: []             # globs; empty = common test locations (**/*.test.*, **/tests/**, …)
 
 # Project commands — used for the "nothing broken" criteria. Empty = not applicable.
 commands:
@@ -53,7 +59,7 @@ state:
   versioned: {{VERSIONED}}                 # false → the state dir is in .gitignore
   archive: true                   # finished runs move to <run dir>/archive/ when the same slug starts again
 
-# Lifecycle hooks: a skill name (the agent invokes it) or a shell command (run from the project root)
+# Optional lifecycle hooks (references/optional.md): a skill name (the agent invokes it) or a shell command
 hooks:
   post_grill_me: "{{HOOK_PLAN_REVIEW}}"               # after /grill-me (e.g. "smart-plan-review")
   post_contract: ""               # after the contract gate

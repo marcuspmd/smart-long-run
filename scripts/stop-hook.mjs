@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+/**
+ * Stop hook for smart-long-run: keeps the agent on its run until the run has a final status.
+ * One script, three agents — it reads the hook payload from stdin and answers in the agent's format:
+ *
+ *   agent         event        payload                                       "keep going"
+ *   Claude Code   Stop         session_id, transcript_path, cwd              {"decision":"block","reason":…}
+ *   Gemini CLI    AfterAgent   session_id, transcript_path, cwd              {"decision":"deny","reason":…}
+ *   Antigravity   Stop         conversationId, transcriptPath, workspacePaths,
+ *                              terminationReason, fullyIdle                   {"decision":"continue","reason":…}
+ *
+ * Usage (installed by install-hook.sh):  node stop-hook.mjs --env claude-code | gemini-cli | antigravity
+ * Without --env the agent is recognised from the payload.
+ *
+ * It only acts on the run the stopping session is attached to (session.mjs). Any other session in
+ * the project — unrelated work, another run, a run somebody abandoned — is let go untouched and is
+ * never added to a run's usage.
+ *
+ * For the owning session:
+ *   final status (PARTIAL, BLOCKED, PAUSED, WAITING_USER)      → stop
+ *   DONE with open criteria or blocking integrity findings     → keep going (at most twice), saying what is missing
+ *   budget exceeded                                            → keep going (at most twice) to pause the run cleanly
+ *   open criteria                                              → keep going; gives up after limits.max_hook_continues
+ *                                                                continuations without progress (30) or
+ *                                                                limits.max_hook_continues_total in all (200)
+ *   every criterion [x] but status still IN_PROGRESS            → keep going (at most twice): integrity check,
+ *                                                                verify.mjs, REPORT.md, final status
+ * Env overrides: LONGRUN_MAX_CONTINUES, LONGRUN_MAX_CONTINUES_TOTAL.
+ * Node.js 18+, built-in modules only.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { get as cfgGet } from "./config_get.mjs";
+import * as guard from "./guard.mjs";
+import { SCRIPTS_DIR, isFile, isMain, readText } from "./lib.mjs";
+import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mjs";
+import { findAllStateDirs, runOfSession } from "./statedir.mjs";
+import { summarize } from "./summary.mjs";
+import * as usage from "./usage.mjs";
+
+const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
+const NUDGES = 2; // forced continuations spent on one closing instruction (pause, finish the report, fix DONE)
+const COUNTER = ".hook_count";
+const KEEP_WORD = { "claude-code": "block", "gemini-cli": "deny", antigravity: "continue" };
+// Antigravity: only a normal end of turn is ours to prolong — never an error, a cancel or a platform limit
+const ANTIGRAVITY_NORMAL_END = new Set(["NO_TOOL_CALL", "TERMINAL_STEP_TYPE"]);
+
+/** Hook payload → { env, sessionId, provider, transcript, base, pass } in one shape. */
+export function normalize(payload, envFlag = null, environ = process.env) {
+  const p = payload && typeof payload === "object" ? payload : {};
+  const env = envFlag || (("conversationId" in p || "hookEventName" in p) ? "antigravity"
+    : p.hook_event_name === "AfterAgent" ? "gemini-cli" : "claude-code");
+  if (env === "antigravity") {
+    const reason = String(p.terminationReason || "NO_TOOL_CALL");
+    return { env, provider: "antigravity", sessionId: p.conversationId || null, transcript: p.transcriptPath || null,
+      base: (Array.isArray(p.workspacePaths) && p.workspacePaths[0]) || p.cwd || process.cwd(),
+      // background work still running: the agent is woken when it ends, nothing to force now
+      pass: !ANTIGRAVITY_NORMAL_END.has(reason) || p.fullyIdle === false };
+  }
+  if (env === "gemini-cli") {
+    return { env, provider: "gemini", sessionId: p.session_id || environ.GEMINI_SESSION_ID || null,
+      transcript: p.transcript_path || null, base: environ.GEMINI_PROJECT_DIR || p.cwd || process.cwd(), pass: false };
+  }
+  return { env: "claude-code", provider: "claude", sessionId: p.session_id || null, transcript: p.transcript_path || null,
+    base: environ.CLAUDE_PROJECT_DIR || p.cwd || process.cwd(), pass: false };
+}
+
+/** What to print: nothing / {} lets the agent stop; a decision keeps it going. */
+export function answer(env, reason = null) {
+  if (reason) return JSON.stringify({ decision: KEEP_WORD[env] || "block", reason });
+  return env === "claude-code" ? "" : "{}"; // Gemini CLI and Antigravity expect a JSON object on stdout
+}
+
+/** The run this session owns, binding it first when its transcript shows a pending attach token. */
+export function ownedRun(base, session) {
+  const dirs = findAllStateDirs(base);
+  if (!session.id || !dirs.length) return null;
+  const mine = runOfSession(dirs, session.id);
+  if (mine) return mine;
+  for (const d of dirs) {
+    const meta = loadMeta(d);
+    if (bindFromTranscript(meta, session)) {
+      saveMeta(d, meta);
+      return d;
+    }
+  }
+  return null;
+}
+
+function readCounter(f) {
+  if (!isFile(f)) return {};
+  try {
+    const o = JSON.parse(readText(f));
+    return o && typeof o === "object" ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+const intOr = (v, dflt) => {
+  const n = parseInt(v, 10);
+  return Number.isNaN(n) ? dflt : n;
+};
+
+/** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
+export function decide(d, session, base) {
+  const meta = loadMeta(d);
+  if (addSession(meta, session)) saveMeta(d, meta); // remember where this session's transcript is
+  try {
+    guard.autoSeal(d);
+  } catch {
+    /* integrity checks are additive */
+  }
+  let u = null;
+  try {
+    u = usage.checkpoint(d, null, null, { turnEnd: true });
+  } catch {
+    u = null; // usage accounting never breaks the hook
+  }
+  const s = summarize(d, u);
+  const counter = path.join(d, COUNTER);
+  if (STOP_OK.has(s.status) || s.total === 0) {
+    fs.rmSync(counter, { force: true });
+    return null;
+  }
+  const name = path.basename(d);
+  const openN = s.criteria.pending + s.criteria.failed;
+  const findings = s.integrity?.sealed ? s.integrity.violations.filter((v) => v.blocking) : [];
+  const data = readCounter(counter);
+  const save = () => fs.writeFileSync(counter, JSON.stringify(data));
+  const nudge = (key) => {
+    data[key] = intOr(data[key], 0) + 1;
+    save();
+    return data[key] <= NUDGES;
+  };
+
+  if (s.status === "DONE") {
+    if (!openN && !findings.length) {
+      fs.rmSync(counter, { force: true });
+      return null;
+    }
+    if (!nudge("done_blocks")) return null; // said twice: the report will show the same findings
+    const why = [];
+    if (openN) why.push(`${openN} criteria are not passed (${s.open.slice(0, 10).map((x) => x.id).join(", ")})`);
+    if (findings.length) why.push(`integrity findings: ${findings.slice(0, 8).map((v) => `${v.id} (${v.detail})`).join("; ")}`);
+    return `smart-long-run: ${name}/STATE.md says DONE but ${why.join(" and ")}. DONE needs every criterion [x] and a clean ` +
+      `\`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`. Either fix it (run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` for ` +
+      `unverified criteria; undo or \`guard.mjs ack\` test changes with a reason) or set the honest status — PARTIAL or BLOCKED — ` +
+      `and say why in REPORT.md.`;
+  }
+
+  // IN_PROGRESS (or anything that is not a final status)
+  const maxNoProgress = intOr(process.env.LONGRUN_MAX_CONTINUES ?? cfgGet("limits.max_hook_continues", base, null), 30);
+  const maxTotal = intOr(process.env.LONGRUN_MAX_CONTINUES_TOTAL ?? cfgGet("limits.max_hook_continues_total", base, null), 200);
+  const sig = `${s.status}|${s.phase}|${s.criteria.passed}|${s.plan_tasks_done}`;
+  if (data.sig !== sig) { // progress since the last forced continuation
+    data.sig = sig;
+    data.count = 0;
+  }
+  data.count = intOr(data.count, 0) + 1;
+  data.total = intOr(data.total, 0) + 1;
+  save();
+  if (data.count > maxNoProgress || data.total > maxTotal) return null; // stop forcing: the user will find the run unfinished
+
+  const budget = u?.budget?.status;
+  if (budget === "EXCEEDED") {
+    if (!nudge("budget_blocks")) return null; // already told to pause: let it stop
+    return `smart-long-run budget exceeded (${usage.budgetLine(u)}). Do not start new work. Pause the run now: ` +
+      `in ${name}/STATE.md set status: PAUSED and stop_reason: ${u.budget.reason}, write a precise ` +
+      `'Next step'; write REPORT.md with status PAUSED, what is done/open and the block from ` +
+      `\`node ${path.join(SCRIPTS_DIR, "usage.mjs")} --markdown\`; then stop.`;
+  }
+
+  if (openN === 0) {
+    if (!nudge("close_blocks")) return null;
+    return `smart-long-run: every criterion in ${name}/DONE.md is marked passed but the run is still ${s.status}. Close it: ` +
+      `run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` and \`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`` +
+      (findings.length ? ` (now: ${findings.slice(0, 6).map((v) => v.id).join(", ")})` : "") +
+      `, do the independent verification if it has not run, write REPORT.md and set the final status in STATE.md.`;
+  }
+
+  let reason =
+    `smart-long-run is not finished: status ${s.status}, phase ${s.phase}, ` +
+    `${openN} open criteria (${s.open.slice(0, 10).map((x) => x.id).join(", ")}). Re-read ${name}/STATE.md and continue from 'Next step'. ` +
+    `If you are truly blocked or need the user, set status to BLOCKED or WAITING_USER in ` +
+    `STATE.md and write the report. (forced continuation ${data.count}/${maxNoProgress})`;
+  if (budget === "WARN") reason += ` Budget almost used (${usage.budgetLine(u)}): ${usage.advice("WARN")}`;
+  return reason;
+}
+
+function readStdin() {
+  try {
+    return fs.readFileSync(0, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+export function main(argv = process.argv.slice(2)) {
+  const i = argv.indexOf("--env");
+  const envFlag = i >= 0 && KEEP_WORD[argv[i + 1]] ? argv[i + 1] : null;
+  let payload = {};
+  try {
+    payload = JSON.parse(readStdin()) || {};
+  } catch {
+    payload = {};
+  }
+  const n = normalize(payload, envFlag);
+  let reason = null;
+  try {
+    if (!n.pass) {
+      const session = { id: n.sessionId, provider: n.provider, transcript: n.transcript };
+      const d = ownedRun(n.base, session);
+      if (d) reason = decide(d, session, n.base);
+    }
+  } catch {
+    reason = null; // a broken hook must never trap the agent
+  }
+  const out = answer(n.env, reason);
+  if (out) console.log(out);
+  return 0;
+}
+
+if (isMain(import.meta.url)) process.exitCode = main();

@@ -1,55 +1,87 @@
 #!/usr/bin/env bash
-# Install (or remove) the smart-long-run Stop hook in Claude Code settings.
-# While a long run is IN_PROGRESS with open criteria, the hook stops Claude from ending its
-# turn and tells it to continue from .longrun/STATE.md. It never blocks when there is no
-# run, when the run is DONE/PARTIAL/BLOCKED/PAUSED/WAITING_USER, or after N forced continuations
-# without progress (limits.max_hook_continues, default 30). Over the run's time/token budget it
-# blocks at most twice more, telling Claude to pause the run (status PAUSED), then lets it stop.
+# Install (or remove) the smart-long-run stop hook for the agent in use.
+# While a long run is IN_PROGRESS with open criteria, the hook keeps the session that owns the
+# run from ending its turn and tells it to continue from STATE.md. It never touches a session
+# that is not attached to the run, never blocks on PARTIAL/BLOCKED/PAUSED/WAITING_USER, and gives
+# up after N forced continuations without progress (limits.max_hook_continues, default 30) or
+# limits.max_hook_continues_total in all (default 200). Details: scripts/stop-hook.mjs.
+#
+#   agent         event        project file                    --user file
+#   claude-code   Stop         .claude/settings.local.json     ~/.claude/settings.json
+#                              (--shared: .claude/settings.json)
+#   gemini-cli    AfterAgent   .gemini/settings.json           ~/.gemini/settings.json
+#   antigravity   Stop         .agents/hooks.json              ~/.gemini/config/hooks.json
 #
 # Usage:
-#   bash install-hook.sh              project, personal: .claude/settings.local.json (default)
-#   bash install-hook.sh --shared     project, versioned: .claude/settings.json
-#   bash install-hook.sh --user       every project: ~/.claude/settings.json
-#   bash install-hook.sh --uninstall [--shared|--user]
-#   bash install-hook.sh --print      only print the hook JSON
+#   bash install-hook.sh                    agent from env.mjs (config or detection), this project
+#   bash install-hook.sh --env claude-code|gemini-cli|antigravity
+#   bash install-hook.sh --shared           Claude Code only: the versioned .claude/settings.json
+#   bash install-hook.sh --user             every project
+#   bash install-hook.sh --uninstall [--env …] [--shared|--user]
+#   bash install-hook.sh --print            only print the hook JSON
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/_node.sh"; require_node install-hook
-STATUS="$SCRIPT_DIR/status.mjs"
+HOOK="$SCRIPT_DIR/stop-hook.mjs"
 ROOT="${PWD}"
-TARGET="$ROOT/.claude/settings.local.json"
-ACTION="install"
+ENVNAME=""; SCOPE="project"; ACTION="install"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --shared)    TARGET="$ROOT/.claude/settings.json"; shift ;;
-    --user)      TARGET="$HOME/.claude/settings.json"; shift ;;
+    --env)       [ $# -ge 2 ] || { echo "[install-hook] --env needs a value" >&2; exit 1; }; ENVNAME="$2"; shift 2 ;;
+    --shared)    SCOPE="shared"; shift ;;
+    --user)      SCOPE="user"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
     --print)     ACTION="print"; shift ;;
+    -h|--help)   sed -n '2,21p' "$0"; exit 0 ;;
     *) shift ;;
   esac
 done
 
-# Prefer a path relative to the project when the skill lives inside it (portable for teammates)
-case "$STATUS" in
-  "$ROOT"/*) SCRIPT_REF="\$CLAUDE_PROJECT_DIR/${STATUS#"$ROOT"/}" ;;
-  *)         SCRIPT_REF="$STATUS" ;;
+[ -z "$ENVNAME" ] && ENVNAME="$(node "$SCRIPT_DIR/env.mjs" --get environment --root "$ROOT")"
+[ "$ENVNAME" = "other" ] && ENVNAME="claude-code"   # unknown agent: the Claude Code format is the historical default
+
+case "$ENVNAME:$SCOPE" in
+  claude-code:project) TARGET="$ROOT/.claude/settings.local.json" ;;
+  claude-code:shared)  TARGET="$ROOT/.claude/settings.json" ;;
+  claude-code:user)    TARGET="$HOME/.claude/settings.json" ;;
+  gemini-cli:user)     TARGET="$HOME/.gemini/settings.json" ;;
+  gemini-cli:*)        TARGET="$ROOT/.gemini/settings.json" ;;
+  antigravity:user)    TARGET="$HOME/.gemini/config/hooks.json" ;;
+  antigravity:*)       TARGET="$ROOT/.agents/hooks.json" ;;
+  *) echo "[install-hook] no stop hook for environment '$ENVNAME' (claude-code | gemini-cli | antigravity)" >&2; exit 1 ;;
+esac
+
+# Prefer a path relative to the project when the skill lives inside it (portable for teammates).
+# Antigravity runs hooks from the folder of hooks.json and has no project variable: absolute path.
+SCRIPT_REF="$HOOK"
+case "$HOOK" in
+  "$ROOT"/*)
+    [ "$ENVNAME" = "claude-code" ] && SCRIPT_REF="\$CLAUDE_PROJECT_DIR/${HOOK#"$ROOT"/}"
+    [ "$ENVNAME" = "gemini-cli" ] && SCRIPT_REF="\$GEMINI_PROJECT_DIR/${HOOK#"$ROOT"/}"
+    ;;
 esac
 # Absolute node path: hooks may run with a PATH that lacks nvm/fnm (desktop app, IDE). Falls back
 # to `node` on PATH when that path does not exist (e.g. a teammate's machine with --shared).
 NODE_BIN="$(command -v node)"
-CMD="f=\"$SCRIPT_REF\"; n=\"$NODE_BIN\"; [ -x \"\$n\" ] || n=node; [ -f \"\$f\" ] && \"\$n\" \"\$f\" --hook || true # smart-long-run"
+CMD="f=\"$SCRIPT_REF\"; n=\"$NODE_BIN\"; [ -x \"\$n\" ] || n=node; [ -f \"\$f\" ] && \"\$n\" \"\$f\" --env $ENVNAME || true # smart-long-run"
 
-node - "$TARGET" "$ACTION" "$CMD" <<'JS'
+node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [target, action, cmd] = process.argv.slice(2);
+const [target, action, cmd, env] = process.argv.slice(2);
 const MARK = "smart-long-run";
-const entry = { hooks: [{ type: "command", command: cmd }] };
+// the three agents register hooks differently; `ours` recognises what this script wrote
+const shape = {
+  "claude-code": { event: "Stop", entry: { hooks: [{ type: "command", command: cmd }] } },
+  "gemini-cli": { event: "AfterAgent", entry: { hooks: [{ name: MARK, type: "command", command: cmd, timeout: 60000 }] } }, // ms
+}[env];
+const antigravity = { Stop: [{ type: "command", command: cmd, timeout: 60 }] }; // seconds; one named hook per key
+
 if (action === "print") {
-  console.log(JSON.stringify({ hooks: { Stop: [entry] } }, null, 2));
+  console.log(JSON.stringify(shape ? { hooks: { [shape.event]: [shape.entry] } } : { [MARK]: antigravity }, null, 2));
   process.exit(0);
 }
 let data = {};
@@ -61,22 +93,32 @@ if (fs.existsSync(target)) {
     process.exit(1);
   }
 }
-data.hooks ??= {};
-data.hooks.Stop ??= [];
-const ours = (g) => (g.hooks || []).some((h) => String(h.command || "").includes(MARK));
-const before = data.hooks.Stop.length;
-data.hooks.Stop = data.hooks.Stop.filter((g) => !ours(g));
-const removed = before - data.hooks.Stop.length;
-if (action === "uninstall") {
-  if (!data.hooks.Stop.length) delete data.hooks.Stop;
+let removed = 0;
+if (shape) {
+  data.hooks ??= {};
+  const list = data.hooks[shape.event] ?? [];
+  const ours = (g) => (g.hooks || []).some((h) => String(h.command || "").includes(MARK));
+  const kept = list.filter((g) => !ours(g));
+  removed = list.length - kept.length;
+  if (action === "install") kept.push(shape.entry);
+  if (kept.length) data.hooks[shape.event] = kept;
+  else delete data.hooks[shape.event];
   if (!Object.keys(data.hooks).length) delete data.hooks;
-  console.log(`[install-hook] Removed ${removed} smart-long-run hook(s) from ${target}`);
 } else {
-  data.hooks.Stop.push(entry);
-  console.log(`[install-hook] ${removed ? "Updated" : "Installed"} Stop hook in ${target}`);
+  removed = MARK in data ? 1 : 0;
+  if (action === "install") data[MARK] = antigravity;
+  else delete data[MARK];
 }
+if (action === "uninstall") console.log(`[install-hook] Removed ${removed} smart-long-run hook(s) from ${target}`);
+else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? shape.event : "Stop"} hook (${env}) in ${target}`);
+if (action === "uninstall" && !fs.existsSync(target)) process.exit(0);
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, JSON.stringify(data, null, 2) + "\n", "utf8");
 JS
-[ "$ACTION" = "install" ] && echo "[install-hook] Restart Claude Code (or run /hooks) for it to take effect."
+if [ "$ACTION" = "install" ]; then
+  case "$ENVNAME" in
+    claude-code) echo "[install-hook] Restart Claude Code (or run /hooks) for it to take effect." ;;
+    *)           echo "[install-hook] Start a new $ENVNAME session for it to take effect." ;;
+  esac
+fi
 exit 0

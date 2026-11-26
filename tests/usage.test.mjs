@@ -96,10 +96,12 @@ describe("measure", () => {
     assert.ok(usage.markdown(r).includes("| map module | Explore | flash-lite | 50 | 3m |"));
   });
 
-  it("unregistered sessions fall back to the project folder", () => {
-    p.writeState();
-    p.writeTranscript("s9", [user(at(minutes(1))), assistant(at(minutes(2)), "x")]);
-    assert.equal(usage.measure(p.state).tokens, 1110);
+  it("a session that is not attached to the run is never counted", () => {
+    p.writeState({ started: new Date(Date.now() - minutes(10)) });
+    p.writeTranscript("s9", [user(new Date(Date.now() - minutes(5))), assistant(new Date(Date.now() - minutes(4)), "x")]);
+    const r = usage.measure(p.state);
+    assert.equal(r.source, "clock"); // another session of the same project: not ours
+    assert.equal(r.tokens, null);
   });
 
   it("no transcripts uses the wall clock", () => {

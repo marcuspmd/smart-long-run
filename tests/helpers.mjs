@@ -1,4 +1,4 @@
-/** Fixtures for the script tests: a temporary project with a state dir and fake Claude Code transcripts. */
+/** Fixtures for the script tests: a temporary project with a state dir and fake agent transcripts (Claude Code, Gemini CLI, Antigravity). */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,7 +21,7 @@ export function assistant(d, mid, { model = "flash", i = 10, o = 100, cw = 1000,
       usage: { input_tokens: i, output_tokens: o, cache_creation_input_tokens: cw, cache_read_input_tokens: cr } } };
 }
 
-const STATE = ({ phase, status, started, budget_time, budget_tokens, budget_since }) => `# State
+const STATE = ({ phase, status, started, budget_time, budget_tokens, budget_since, gate = "pending" }) => `# State
 
 run: fixture
 phase: ${phase}
@@ -29,7 +29,7 @@ status: ${status}
 mode: lean
 verification_round: 0
 max_rounds: 5
-gate: approved
+gate: ${gate}
 started: ${started}
 budget_time: ${budget_time}
 budget_tokens: ${budget_tokens}
@@ -44,8 +44,26 @@ T1
 T2
 `;
 
-const ENV_KEYS = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "LONGRUN_DIR"];
-const AGENT_KEYS = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "GEMINI_CLI", "LONGRUN_ENV"];
+// variables an agent (or an outer test run) may have set: cleared so every test starts from "no agent"
+const AGENT_KEYS = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "GEMINI_CLI", "GEMINI_SESSION_ID",
+  "GEMINI_PROJECT_DIR", "GEMINI_CLI_HOME", "ANTIGRAVITY_CONVERSATION_ID", "LONGRUN_ENV", "LONGRUN_SESSION", "LONGRUN_RUN",
+  "LONGRUN_DIR", "LONGRUN_MAX_CONTINUES", "LONGRUN_MAX_CONTINUES_TOTAL"];
+const ENV_KEYS = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", ...AGENT_KEYS];
+
+/** Gemini CLI records: header, user and model messages (tokens as the CLI stores them: input includes cached). */
+export const gHeader = (sessionId, extra = {}) => ({ sessionId, projectHash: "h", startTime: iso(T0), lastUpdated: iso(T0), kind: "main", ...extra });
+export const gUser = (d, id) => ({ id, timestamp: iso(d), type: "user", content: "x" });
+export const gModel = (d, id, { model = "gemini-3.8-flash", input = 1000, output = 50, cached = 400, thoughts = 30, tool = 20 } = {}) =>
+  ({ id, timestamp: iso(d), type: "gemini", content: "y", model,
+    tokens: { input, output, cached, thoughts, tool, total: input + output + thoughts + tool } });
+
+/** Antigravity transcript steps. */
+const secs = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+export const aUser = (d, step) => ({ step_index: step, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: secs(d), content: "x" });
+export const aModel = (d, step, { model = "gemini-3.8-flash-medium", input = 2000, cache_read = 25000, output = 60, extra = {} } = {}) =>
+  ({ step_index: step, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: secs(d), model,
+    input_tokens: input, cache_read_tokens: cache_read, output_tokens: output, ...extra });
+export const aTool = (d, step, content = "ok") => ({ step_index: step, source: "MODEL", type: "GENERIC", status: "DONE", created_at: secs(d), content });
 
 /** Temporary HOME / CLAUDE_CONFIG_DIR / project; no real config or transcript is touched. Call cleanup() after. */
 export function project() {
@@ -62,7 +80,7 @@ export function project() {
   process.env.HOME = p.home;
   process.env.USERPROFILE = p.home;
   process.env.CLAUDE_CONFIG_DIR = p.claude;
-  for (const k of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "LONGRUN_DIR"]) delete process.env[k];
+  for (const k of AGENT_KEYS) delete process.env[k];
   fs.writeFileSync(path.join(p.state, "LOG.md"), "# Log\n");
   fs.writeFileSync(path.join(p.state, "DONE.md"), "# Done criteria\n\n- [ ] D1 (R1) — x | verify: true | attempts: 0\n");
 
@@ -74,10 +92,11 @@ export function project() {
     fs.rmSync(tmp, { recursive: true, force: true });
   };
 
+  // gate defaults to "pending": the contract is not sealed, so integrity checks stay out of unrelated tests
   p.writeState = ({ phase = "execution", status = "IN_PROGRESS", started = T0, budget_time = "none",
-    budget_tokens = "none", budget_since = "" } = {}) =>
+    budget_tokens = "none", budget_since = "", gate = "pending" } = {}) =>
     fs.writeFileSync(path.join(p.state, "STATE.md"),
-      STATE({ phase, status, started: local(started), budget_time, budget_tokens, budget_since }));
+      STATE({ phase, status, started: local(started), budget_time, budget_tokens, budget_since, gate }));
 
   p.projectDir = () => {
     const pd = path.join(p.claude, "projects", p.root.replace(/[^A-Za-z0-9]/g, "-"));
@@ -99,8 +118,43 @@ export function project() {
     return f;
   };
 
-  p.register = (...sids) =>
-    fs.writeFileSync(path.join(p.state, "usage.json"), JSON.stringify({ sessions: sids.map((id) => ({ id })), phases: [] }));
+  /** Attach sessions to the run: ids (Claude Code) or {id, provider, transcript} objects. `dir` defaults to the flat state dir. */
+  p.registerIn = (dir, ...sessions) =>
+    fs.writeFileSync(path.join(dir, "usage.json"), JSON.stringify({ sessions: sessions.map((x) => (typeof x === "string" ? { id: x } : x)), phases: [] }));
+  p.register = (...sessions) => p.registerIn(p.state, ...sessions);
+  p.meta = (dir = p.state) => JSON.parse(fs.readFileSync(path.join(dir, "usage.json"), "utf8"));
+
+  /** ~/.gemini/tmp/<project>/chats/session-<ts>-<id8>.jsonl (or .json legacy; or chats/<parent>/<id>.jsonl for a subagent). */
+  p.writeGemini = (sid, records, { legacy = false, parent = null, stamp = "2026-11-15T12-00", proj = "proj-1" } = {}) => {
+    const chats = path.join(p.home, ".gemini", "tmp", proj, "chats");
+    const f = parent ? path.join(chats, parent, `${sid}.jsonl`)
+      : path.join(chats, `session-${stamp}-${sid.slice(0, 8)}.${legacy ? "json" : "jsonl"}`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (legacy) {
+      const [header, ...messages] = records;
+      fs.writeFileSync(f, JSON.stringify({ ...header, messages }, null, 2));
+    } else fs.appendFileSync(f, records.map((e) => JSON.stringify(e) + "\n").join(""));
+    return f;
+  };
+
+  /** ~/.gemini/<product>/brain/<conversation>/.system_generated/logs/transcript.jsonl */
+  p.writeAntigravity = (id, steps, { product = "antigravity-cli" } = {}) => {
+    const f = path.join(p.home, ".gemini", product, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.appendFileSync(f, steps.map((e) => JSON.stringify(e) + "\n").join(""));
+    return f;
+  };
+
+  /** A second run folder (.longrun/<slug>) with its own state, for parallel-run tests. */
+  p.addRun = (slug, { status = "IN_PROGRESS", started = T0, done = "- [ ] D1 (R1) — x | verify: true | attempts: 0\n" } = {}) => {
+    const d = path.join(p.state, slug);
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, "STATE.md"), STATE({ phase: "execution", status, started: local(started),
+      budget_time: "none", budget_tokens: "none", budget_since: "" }).replace("run: fixture", `run: ${slug}`));
+    fs.writeFileSync(path.join(d, "LOG.md"), "# Log\n");
+    fs.writeFileSync(path.join(d, "DONE.md"), `# Done criteria\n\n${done}`);
+    return d;
+  };
 
   p.read = (rel) => fs.readFileSync(path.join(p.root, rel), "utf8");
   p.write = (rel, text) => {

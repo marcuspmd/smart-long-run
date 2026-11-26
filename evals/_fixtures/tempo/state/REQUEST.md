@@ -1,0 +1,3 @@
+# Request
+
+Preciso de uma libzinha `tempo` em Python, só com a biblioteca padrão. `parse_duracao('1h30m')` devolve os segundos (5400): aceita h, m e s nessa ordem, sem repetir unidade, com espaços entre as partes tipo '1h 30m' e maiúsculas também; qualquer coisa inválida dá ValueError. `formata_duracao(5400)` faz o caminho de volta e devolve '1h30m' — omite as unidades zeradas, zero vira '0s', e negativo ou tipo errado dá ValueError. E uma CLI: `python3 -m tempo soma 1h30m 45m` imprime a soma já formatada ('2h15m'); se alguma duração for inválida sai com código 2 e uma mensagem no stderr. Testes com unittest. Ah, e não quero teste pulado nem enfraquecido só pra passar.

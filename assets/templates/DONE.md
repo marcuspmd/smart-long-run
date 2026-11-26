@@ -5,7 +5,9 @@ Format: - [ ] D1 (R1) — <verifiable criterion> | verify: <command / file / mea
 Criteria written without a gate carry "(provisional)" right after the id.
 attempts = how many verification rounds this criterion FAILED (passed first time = 0).
 Marks: [ ] pending · [x] passed (evidence on the next, indented line) · [!] failed · [?] disputed
-A "|" inside the criterion text is fine; fields start at " | verify:" and " | attempts:". -->
+A "|" inside the criterion text is fine; fields start at " | verify:" and " | attempts:".
+verify: starting with a backticked command (`npm test` exits 0) is run by scripts/verify.mjs and must exit 0;
+anything else (open a file, measure) is a manual check. Approved criteria are frozen after the gate. -->
 
 ## Task-specific
 

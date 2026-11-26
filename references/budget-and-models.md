@@ -2,25 +2,31 @@
 
 Three controls for long unattended runs: **how much** they may spend (time / tokens, with an honest log of what was spent), **which model** does each delegated piece, and **how much runs at once** so the machine stays usable.
 
+Every run has a budget: **4h of active time and 10M tokens** unless the config or the gate says otherwise. "No limit" exists, as an explicit choice (`none`).
+
 ---
 
 ## 1. Usage log and budget
 
 ### What is measured — `scripts/usage.mjs`
 
-| Measure                        | Definition                                                                                                                                                                                            |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tokens** (the budget metric) | input + output + cache writes, summed over the main session **and every subagent**. Cache reads are shown apart and not counted: in a long session they dominate and mostly re-read the same context. |
-| **Active time**                | sum of the gaps between transcript events, dropping gaps over 15 min — waiting at the gate or the night between two sessions does not count.                                                          |
-| **Wall clock**                 | from `started` (STATE.md) to now, or to the end of a finished run. Used as active time when there are no transcripts.                                                                                 |
+| Measure | Definition |
+|---|---|
+| **Tokens** (the budget metric) | uncached input + output (thinking included) + cache writes, summed over the main session **and every subagent**. Cache reads are shown apart and not counted: in a long session they dominate and mostly re-read the same context. The same metric in every agent. |
+| **Active time** | sum of the gaps between transcript events, dropping gaps over 15 min — waiting at the gate or the night between two sessions does not count. |
+| **Wall clock** | from `started` (STATE.md) to now, or to the end of a finished run. Used as active time when there is no transcript. |
 
-Source, in Claude Code: the transcripts under `~/.claude/projects/<slug>/` (or `$CLAUDE_CONFIG_DIR/projects/`) — `<session>.jsonl` plus `<session>/subagents/agent-*.jsonl`, deduplicated by message id, only entries since `started`. Sessions are registered in `.longrun/usage.json` by every checkpoint (`CLAUDE_CODE_SESSION_ID`) and by the Stop hook (its payload), so a run that spans several sessions is summed across them. The numbers stay within a few percent of Claude Code's own cost counter — they leave out its side calls (session titles, suggestions), which never reach the transcript.
+Source: the transcripts of the **sessions attached to the run** (`usage.json`; see "Whose run is it" in `environments.md`) — Claude Code, Gemini CLI and Antigravity each have a reader in `scripts/providers/`; the field mapping per agent is in `environments.md`. A session that is not attached is never counted, even in the same project. A run that spans several sessions, or several agents, is summed across them. Only entries since `started` count.
 
-Elsewhere (Claude app, other agents): time only (wall clock); tokens are `n/a` and a token limit cannot be enforced — say so at the gate.
+In Claude Code the total equals the `usage` of `claude -p --output-format json` for the session (its side calls — session titles, suggestions — never reach the transcript). In Antigravity the totals for a conversation equal the `usage` block of `agy -p --output-format json`, plus the subagent conversations that block leaves out.
+
+A finished run stops counting: the end is the first checkpoint that sees a final status. With the stop hook installed the end moves to the end of that turn, so the report written to the user after the status was set is included; without the hook that last message (a few percent of a short run, noise in a long one) is not. Later turns of the same session are never added.
+
+Elsewhere, or when no transcript of an attached session is found, or when the transcript has no token counts: time only; tokens are `n/a` and a token limit cannot be enforced — say so at the gate.
 
 ### Checkpoints — what writes the log
 
-Every `usage.mjs` call except `--json` is a checkpoint: it registers the session, takes a snapshot when `phase` changed (→ per-phase table), marks the end of a finished run, and appends to `LOG.md`:
+Every `usage.mjs` call except `--json` and `--doctor` is a checkpoint: it takes a snapshot when `phase` changed (→ per-phase table), marks the end of a finished run, and appends to `LOG.md`:
 
 ```markdown
 ## 2026-11-15 15:05 — usage: execution → verification
@@ -35,20 +41,22 @@ active 2h31/3h (84%) · tokens 1.9M/5M (38%). Wrap up: finish the current task, 
 So: **change `phase` in STATE.md first, then run the check** — the work that follows is booked to the new phase.
 
 | Command               | When                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------ | ---- | -------- | --------- |
-| `usage.mjs --check`    | after every step (Golden rule) — one line: `budget: OK                                     | WARN | EXCEEDED | NONE — …` |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `usage.mjs --check`    | after every step (Golden rule) — one line: `budget: OK \| WARN \| EXCEEDED \| NONE — …`; also attaches the session that runs it |
 | `usage.mjs`            | when the user asks "how much did it spend?"                                                |
 | `usage.mjs --markdown` | phase 6 → the `## Usage` section of REPORT.md (totals, per phase, per model, per subagent) |
 | `usage.mjs --oneline`  | phase 6 → the memory Run History line (`2h10 · 1.9M tok`)                                  |
+| `usage.mjs --doctor`   | a number looks wrong → sessions, files read, lines parsed / skipped, calls without token counts |
 
 ### Limits
 
 | Where          | Keys                                                                | Formats                                                                           |
 | -------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Config default | `limits.max_duration`, `limits.max_tokens`, `limits.budget_warn_at` | `"90m"`, `"3h"`, `"1h30m"`, `45` (= minutes) · `"500k"`, `"5M"` · `""`/`0` = none |
+| Built-in default | — | `4h` · `10M` |
+| Config default | `limits.max_duration`, `limits.max_tokens`, `limits.budget_warn_at` | `"90m"`, `"3h"`, `"1h30m"`, `45` (= minutes) · `"500k"`, `"5M"` · `"none"` / `0` = no limit · `""` or missing = the built-in default |
 | The run (wins) | STATE.md `budget_time`, `budget_tokens` (`none` = no limit)         | same                                                                              |
 
-`new-run.sh` copies the config default into STATE.md; the **gate** confirms or changes it. Suggest a value from the memory Run History (similar runs and what they cost) instead of a round number; with no history, offer "no limit" first unless the user mentioned one.
+`new-run.sh` writes the config default into STATE.md — or the built-in 4h / 10M when the config has none; the **gate** confirms or changes it. Suggest a value from the memory Run History (similar runs and what they cost) instead of a round number; with no history, offer the default first. "No limit" is always available but never the silent default: without a ceiling the only brake left is the stop hook's continuation limit.
 
 ### What happens at each level
 
@@ -58,13 +66,15 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 | `WARN`        | ≥ 80% of a limit                        | **wrap-up mode**: finish the current task, start no new milestone, run the verification of what exists, prepare the report. Prefer finishing fewer criteria fully over many half-done.                                                                              |
 | `EXCEEDED`    | ≥ 100%                                  | **pause at the next clean point**: STATE.md `status: PAUSED`, `stop_reason: time_limit` or `token_limit`, a precise "Next step"; REPORT.md with status PAUSED, what is done / open, the Usage block and a suggested budget for the rest. Do not start anything new. |
 
-`PAUSED` is not a final verdict: the Stop hook lets Claude stop, `new-run.sh` treats it as unfinished (resume or `--force`), and the report says how to resume.
+`PAUSED` is not a final verdict: the stop hook lets the agent stop, `new-run.sh` treats it as unfinished (resume or `--force`), and the report says how to resume.
 
 **Resuming a PAUSED run** (phase 0): confirm the new budget with the user — the default is another window of the same size — then set `status: IN_PROGRESS`, `stop_reason: none`, `budget_since: <now>` and the new `budget_time` / `budget_tokens`. The budget counts from `budget_since`; the Usage block still reports the whole run since `started`.
 
 ### Enforcement and its limit
 
-- The agent checks after every step; the Claude Code **Stop hook** checks at every turn end: over budget and still `IN_PROGRESS`, it blocks (at most twice) with the instruction to pause, then lets Claude stop. At `WARN` it adds the wrap-up instruction to its usual "continue" message.
+- The agent checks after every step; the **stop hook** (Claude Code, Gemini CLI, Antigravity) checks at every turn end: over budget and still `IN_PROGRESS`, it keeps the agent going (at most twice) with the instruction to pause, then lets it stop. At `WARN` it adds the wrap-up instruction to its usual "continue" message.
+- Independently of the budget, the hook stops forcing after `limits.max_hook_continues` continuations without progress (30) and `limits.max_hook_continues_total` in all (200).
+- Where tokens cannot be measured (no transcript, or a transcript without token counts) the token limit is reported as not enforceable and only the time limit applies.
 - Checks happen **between steps**, so a run can overshoot by up to one step (a long subagent, a slow test suite). For a tight limit, keep steps short and leave margin.
 
 ---

@@ -11,7 +11,9 @@
 | `LOG.md` | append-only diary: attempts, failures, root-cause hypotheses, decisions, approach changes | always (append at the end) |
 | `STATE.md` | resume pointer: run, phase, status, round, gate, budget, in progress, next step | before and after every significant step |
 | `REPORT.md` | final report | phase 6 |
-| `usage.json` | sessions of the run, phase snapshots, end mark — machine-written by `scripts/usage.mjs` and the Stop hook | every checkpoint; never edit by hand |
+| `usage.json` | the sessions that own the run, phase snapshots, end mark — machine-written by `session.mjs`, `usage.mjs` and the stop hook | every checkpoint; never edit by hand |
+| `contract.lock.json` | the sealed contract: hashes of `REQUEST.md` and of each criterion, the baseline of the project's test files, acknowledged findings — written by `guard.mjs` | at the gate; never edit by hand |
+| `evidence.jsonl` | one record per command `verify.mjs` ran: criterion, command, exit code, time, output tail | every `verify.mjs` run; never edit by hand |
 
 A finished run is archived when `new-run.sh` starts the **same slug** again (when `state.archive: true`): to `.longrun/<slug>/archive/<timestamp>-<slug>/` with `state.per_run_dir: true` (default), to `.longrun/archive/<timestamp>-<slug>/` in flat mode. Runs with other slugs live side by side in `.longrun/`.
 
@@ -31,7 +33,7 @@ max_rounds: 5
 gate: approved            # pending | approved | assumed (user absent)
 started: 2026-11-15 13:05
 budget_time: 3h           # "90m", "3h", "1h30m" | none
-budget_tokens: 5M         # "500k", "5M" | none — input + output + cache writes
+budget_tokens: 5M         # "500k", "5M" | none — uncached input + output + cache writes
 budget_since:             # set when a PAUSED run resumes with a new budget (empty = started)
 stop_reason: none         # none | time_limit | token_limit
 updated: 2026-11-15 14:32
@@ -43,7 +45,8 @@ T2.1 — margin validation (tests first)
 T2.2 — error message with the maximum allowed installment, then M3 (README)
 ```
 
-`WAITING_USER` only during the gate or an irreversible decision; the Stop hook lets Claude stop in that status.
+`WAITING_USER` only during the gate or an irreversible decision; the stop hook lets the agent stop in that status.
+`gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook).
 `PAUSED` only when the budget ran out (`stop_reason` says which); it is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
 
 ## DONE.md — criterion line format
@@ -56,6 +59,8 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 - A criterion written without a gate carries `(provisional)` right after the id: `- [ ] D3 (provisional) (R2) — ...`.
 - `attempts` = number of verification rounds in which the criterion **failed** (passed first time = 0). `status.mjs` flags it as stuck at `limits.max_failures_per_criterion`.
 - A `|` inside the criterion text is fine (e.g. a shell pipe); the fields start at ` | verify:` and ` | attempts:`.
+- **`verify:` that starts with a backticked command is machine-checkable**: `` verify: `npm test` exits 0 `` — `scripts/verify.mjs` runs exactly that command from the project root and it passes on exit code 0 (write the command so that success is exit 0: `! grep -rq TODO src`, not "prints nothing"). A `[x]` on such a criterion is only accepted by `guard.mjs check` when its latest record passed. A `verify:` that starts with words ("open README.md and run the example", "measure …") is a manual check — yours and the independent verifier's.
+- After the gate the text and the verify method of an **approved** criterion are frozen (`guard.mjs` reports `criterion_changed` / `criterion_removed`); marks, evidence lines and `attempts` are free to change. Provisional criteria may be corrected — it is noted in the report.
 
 Example:
 
@@ -106,4 +111,18 @@ Usage entries (`usage: <phase> → <phase>` and `BUDGET WARN / EXCEEDED`) are ap
 
 ## REPORT.md
 
-See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, and the `## Usage` block from `usage.mjs --markdown`.
+See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, the `## Integrity` block from `guard.mjs check --markdown` and the `## Usage` block from `usage.mjs --markdown`.
+
+## Integrity — `guard.mjs`
+
+| Finding | Meaning | Way out |
+|---|---|---|
+| `request_changed` | `REQUEST.md` was edited above `## Addendum` | restore it; later messages go in an Addendum |
+| `criterion_changed:D3` / `criterion_removed:D3` | an approved criterion's text or verify method changed after the gate | restore it; if the criterion is wrong, mark it `[?]` and bring it to the user. When the user changes the contract: `guard.mjs seal --force --reason "…"` (logged, shown in the report) |
+| `protected:<path>` | a test file that existed at the gate was modified or deleted | undo it, or — when the requirement really changed the test — `guard.mjs ack <id> --reason "…"` |
+| `skip:<path>` | a skip / only marker was added (`.skip(`, `xit(`, `@Disabled`, `pytest.mark.skip`, `t.Skip(`, `#[ignore]`…) | remove it, or `ack` with the reason |
+| `unverified:D2` | `[x]` on a command criterion without a passing `verify.mjs` record for its current wording | `node {baseDir}/scripts/verify.mjs <state_dir> D2` |
+
+Protected files: `integrity.protected_paths` (globs) in the config, default = common test locations (`**/*.test.*`, `**/*.spec.*`, `**/*_test.*`, `**/test_*.*`, `**/tests/**`, `**/__tests__/**`, …). The baseline is the git commit at the gate (files already modified then are remembered as they were), or a hash manifest when the project has no git history. The state folder itself is never scanned.
+
+Blocking findings hold the stop hook on `DONE` and appear in `status.mjs`. This makes shortcuts visible, not impossible — the files are on the agent's own machine; what it removes is the silent version.

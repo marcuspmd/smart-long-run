@@ -13,7 +13,10 @@
 #
 # Reads mode, state.dir, state.per_run_dir, state.archive, limits.max_verification_rounds,
 # limits.max_duration and limits.max_tokens from .ai/long-run.yml.
-# The budget written to STATE.md is the config default; the gate may change it.
+# The budget written to STATE.md is the config default — 4h / 10M tokens when the config sets
+# none ("none" or 0 in the config = no limit); the gate may change it.
+# The session that runs this script is attached to the run (scripts/session.mjs): it is the one
+# the stop hook holds and usage.mjs counts.
 
 set -euo pipefail
 
@@ -54,8 +57,9 @@ if [ -z "$LEAN" ]; then
 fi
 ARCHIVE="$(cfg state.archive true)"
 MAX_ROUNDS="$(cfg limits.max_verification_rounds 5)"
-BUDGET_TIME="$(cfg limits.max_duration none)"; [ -z "$BUDGET_TIME" ] || [ "$BUDGET_TIME" = "0" ] && BUDGET_TIME="none"
-BUDGET_TOKENS="$(cfg limits.max_tokens none)"; [ -z "$BUDGET_TOKENS" ] || [ "$BUDGET_TOKENS" = "0" ] && BUDGET_TOKENS="none"
+no_limit() { case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in 0|none|no|off|false|-|nenhum|sem) return 0 ;; *) return 1 ;; esac; }
+BUDGET_TIME="$(cfg limits.max_duration 4h)"; no_limit "$BUDGET_TIME" && BUDGET_TIME="none"
+BUDGET_TOKENS="$(cfg limits.max_tokens 10M)"; no_limit "$BUDGET_TOKENS" && BUDGET_TOKENS="none"
 MODE_NAME="$( [ "$LEAN" -eq 1 ] && echo lean || echo full )"
 
 # Resolve target destination: if per-run is enabled, use BASE_DIR/SLUG unless explicit dir ended in SLUG
@@ -110,11 +114,12 @@ for f in REQUEST SPEC DONE STATE LOG PLAN; do
     -e "s/{{BUDGET_TIME}}/$BUDGET_TIME/g" -e "s/{{BUDGET_TOKENS}}/$BUDGET_TOKENS/g" \
     "$TPL_DIR/$f.md" > "$DEST/$f.md"
 done
-# first usage checkpoint: registers this session and opens the per-phase table
+# the session creating the run owns it: the stop hook holds only attached sessions and usage.mjs
+# counts only them. Without a session id in this shell it prints a one-time attach line instead.
+node "$SCRIPT_DIR/session.mjs" attach "$DEST" || true
+# first usage checkpoint: opens the per-phase table
 node "$SCRIPT_DIR/usage.mjs" "$DEST" --check >/dev/null 2>&1 || true
-# log initialization in telemetry
-node "$SCRIPT_DIR/telemetry.mjs" "$DEST" --event "init" --decision "Initialized run '$SLUG'" \
-  --rationale "Created dedicated state directory in $REL_DEST" --no-log >/dev/null 2>&1 || true
 
 echo "[new-run] Created $REL_DEST/ for run '$SLUG' ($MODE_NAME)"
+echo "[new-run] Budget: time $BUDGET_TIME · tokens $BUDGET_TOKENS (confirm or change it at the gate)"
 echo "[new-run] Next: paste the user's request verbatim into $REL_DEST/REQUEST.md, then write SPEC.md and DONE.md."

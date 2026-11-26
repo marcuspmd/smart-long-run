@@ -1,0 +1,156 @@
+/** The stop hook speaks each agent's protocol: payload in, decision out. */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import * as stopHook from "../scripts/stop-hook.mjs";
+import { aModel, aUser, at, gHeader, gModel, gUser, minutes, project } from "./helpers.mjs";
+
+let p;
+beforeEach(() => {
+  p = project();
+  p.writeState();
+});
+afterEach(() => p.cleanup());
+
+const run = (args, payload, env = {}) => {
+  const r = p.run("stop-hook.mjs", args, { input: JSON.stringify(payload), env });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+
+describe("Claude Code (Stop)", () => {
+  const payload = () => ({ session_id: "s1", transcript_path: "/nope.jsonl", cwd: p.root, hook_event_name: "Stop", stop_hook_active: false });
+  it("blocks with decision: block; says nothing to let it stop", () => {
+    p.register("s1");
+    const out = JSON.parse(run(["--env", "claude-code"], payload()));
+    assert.equal(out.decision, "block");
+    assert.ok(out.reason.includes("1 open criteria (D1)"));
+    p.writeState({ status: "PAUSED" });
+    assert.equal(run(["--env", "claude-code"], payload()), "");
+  });
+  it("is recognised from the payload when --env is missing (hooks installed before 1.3)", () => {
+    p.register("s1");
+    assert.equal(JSON.parse(run([], payload())).decision, "block");
+    assert.equal(JSON.parse(p.run("status.mjs", ["--hook"], { input: JSON.stringify(payload()) }).stdout).decision, "block");
+  });
+  it("garbage on stdin never traps the agent", () => {
+    const r = p.run("stop-hook.mjs", ["--env", "claude-code"], { input: "not json" });
+    assert.deepEqual([r.status, r.stdout], [0, ""]);
+  });
+});
+
+describe("Gemini CLI (AfterAgent)", () => {
+  const sid = "cd82db55-1111-4222-8333-444444444444";
+  const payload = () => ({ session_id: sid, transcript_path: p.writeGemini(sid, []), cwd: p.root, hook_event_name: "AfterAgent",
+    timestamp: "2026-11-15T12:00:00.000Z", prompt: "go", prompt_response: "done!", stop_hook_active: false });
+  it("retries with decision: deny; stdout is always exactly one JSON object", () => {
+    p.writeGemini(sid, [gHeader(sid), gUser(at(minutes(1)), "u1"), gModel(at(minutes(2)), "m1")]);
+    p.register({ id: sid, provider: "gemini" });
+    const raw = run(["--env", "gemini-cli"], payload());
+    const out = JSON.parse(raw); // would throw on any stray text: the CLI then ignores the decision
+    assert.equal(out.decision, "deny");
+    assert.ok(out.reason.includes("open criteria"));
+    p.writeState({ status: "WAITING_USER" });
+    assert.equal(run(["--env", "gemini-cli"], payload()), "{}");
+  });
+  it("is recognised from hook_event_name; the project comes from GEMINI_PROJECT_DIR", () => {
+    p.register({ id: sid, provider: "gemini" });
+    const out = JSON.parse(run([], { ...payload(), cwd: "/somewhere/else" }, { GEMINI_PROJECT_DIR: p.root, CLAUDE_PROJECT_DIR: p.root }));
+    assert.equal(out.decision, "deny");
+  });
+  it("a session that does not own the run gets {}", () => {
+    assert.equal(run(["--env", "gemini-cli"], payload()), "{}");
+  });
+});
+
+describe("Antigravity (Stop)", () => {
+  const cid = "6737e363-ea15-40ca-8846-8aed02f73388";
+  const payload = (extra = {}) => ({ conversationId: cid, workspacePaths: [p.root], transcriptPath: p.writeAntigravity(cid, []),
+    artifactDirectoryPath: "/x", modelName: "auto", lastUserInput: "go", hookEventName: "Stop", cwd: p.root,
+    executionNum: 1, terminationReason: "NO_TOOL_CALL", error: "", fullyIdle: true, continuationActive: false, ...extra });
+  beforeEach(() => {
+    p.writeAntigravity(cid, [aUser(at(minutes(1)), 0), aModel(at(minutes(2)), 1)]);
+    p.register({ id: cid, provider: "antigravity" });
+  });
+  it("continues with decision: continue; {} lets it stop", () => {
+    const out = JSON.parse(run(["--env", "antigravity"], payload()));
+    assert.equal(out.decision, "continue");
+    assert.ok(out.reason.includes("open criteria"));
+    p.writeState({ status: "DONE" });
+    fs.writeFileSync(path.join(p.state, "DONE.md"), "- [x] D1 — x | verify: by hand | attempts: 0\n");
+    assert.equal(run(["--env", "antigravity"], payload()), "{}");
+  });
+  it("is recognised from the camelCase payload", () => {
+    assert.equal(JSON.parse(run([], payload())).decision, "continue");
+  });
+  it("never prolongs a cancel, an error, a platform limit, or a turn with background work", () => {
+    for (const terminationReason of ["USER_CANCELED", "ERROR", "MAX_TOKEN_BUDGET_EXCEEDED", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS"]) {
+      assert.equal(run(["--env", "antigravity"], payload({ terminationReason })), "{}", terminationReason);
+    }
+    assert.equal(run(["--env", "antigravity"], payload({ fullyIdle: false })), "{}");
+    assert.ok(!fs.existsSync(path.join(p.state, ".hook_count"))); // those turns are not counted either
+  });
+  it("remembers where the transcript is, for the usage log", () => {
+    run(["--env", "antigravity"], payload());
+    assert.ok(p.meta().sessions[0].transcript.endsWith("transcript.jsonl"));
+  });
+});
+
+describe("normalize / answer", () => {
+  it("one shape for the three payloads", () => {
+    const c = stopHook.normalize({ session_id: "a", transcript_path: "/t", cwd: "/w" }, null, {});
+    assert.deepEqual([c.env, c.provider, c.sessionId, c.transcript, c.base], ["claude-code", "claude", "a", "/t", "/w"]);
+    const g = stopHook.normalize({ hook_event_name: "AfterAgent", cwd: "/w" }, null, { GEMINI_SESSION_ID: "g", GEMINI_PROJECT_DIR: "/proj" });
+    assert.deepEqual([g.env, g.provider, g.sessionId, g.base], ["gemini-cli", "gemini", "g", "/proj"]);
+    const a = stopHook.normalize({ conversationId: "c", transcriptPath: "/t", workspacePaths: ["/ws"], cwd: "/w", hookEventName: "Stop" }, null, {});
+    assert.deepEqual([a.env, a.provider, a.sessionId, a.transcript, a.base, a.pass], ["antigravity", "antigravity", "c", "/t", "/ws", false]);
+  });
+  it("answers in each agent's words", () => {
+    assert.deepEqual(JSON.parse(stopHook.answer("claude-code", "r")), { decision: "block", reason: "r" });
+    assert.deepEqual(JSON.parse(stopHook.answer("gemini-cli", "r")), { decision: "deny", reason: "r" });
+    assert.deepEqual(JSON.parse(stopHook.answer("antigravity", "r")), { decision: "continue", reason: "r" });
+    assert.deepEqual([stopHook.answer("claude-code"), stopHook.answer("gemini-cli"), stopHook.answer("antigravity")], ["", "{}", "{}"]);
+  });
+});
+
+describe("closing the run", () => {
+  const hook = () => {
+    const out = run(["--env", "claude-code"], { session_id: "s1", cwd: p.root });
+    return out ? JSON.parse(out) : null;
+  };
+  beforeEach(() => p.register("s1"));
+  const done = (text) => fs.writeFileSync(path.join(p.state, "DONE.md"), text);
+
+  it("every criterion [x] but still IN_PROGRESS: asks for the report twice, then lets go", () => {
+    done("- [x] D1 — x | verify: by hand | attempts: 0\n");
+    for (let i = 0; i < 2; i++) {
+      const out = hook();
+      assert.equal(out.decision, "block");
+      assert.ok(out.reason.includes("REPORT.md") && out.reason.includes("final status"));
+    }
+    assert.equal(hook(), null);
+  });
+
+  it("DONE with an open criterion is not done", () => {
+    p.writeState({ status: "DONE" });
+    done("- [x] D1 — x | verify: by hand | attempts: 0\n- [!] D2 — y | verify: by hand | attempts: 1\n");
+    for (let i = 0; i < 2; i++) {
+      const out = hook();
+      assert.ok(out.reason.includes("says DONE but 1 criteria are not passed (D2)"));
+      assert.ok(out.reason.includes("PARTIAL or BLOCKED"));
+    }
+    assert.equal(hook(), null); // said twice; the report shows the same thing
+  });
+
+  it("gives up after the total number of forced continuations, progress or not", () => {
+    const env = { LONGRUN_MAX_CONTINUES_TOTAL: "3" };
+    const call = () => run(["--env", "claude-code"], { session_id: "s1", cwd: p.root }, env);
+    for (let i = 0; i < 3; i++) {
+      p.writeState({ phase: `execution-${i}` }); // "progress" every time: the no-progress counter never trips
+      assert.ok(call().includes("block"));
+    }
+    p.writeState({ phase: "execution-9" });
+    assert.equal(call(), "");
+  });
+});

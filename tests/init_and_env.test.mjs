@@ -48,6 +48,8 @@ describe("init.sh", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(cfg("models.explore"), "flash-lite");
     assert.equal(cfg("models.verifier"), "pro");
+    assert.equal(cfg("limits.max_duration"), "4h"); // a budget by default; "none" must be asked for
+    assert.equal(cfg("limits.max_tokens"), "10M");
     assert.equal(cfg("hooks.post_plan"), null); // empty → not configured
     assert.equal(cfg("state.versioned"), "true");
     assert.ok(!p.exists(".gitignore"));
@@ -94,8 +96,9 @@ describe("env.mjs", () => {
   it("detect", () => {
     assert.equal(env.detect({ CLAUDECODE: "1" })[0], "claude-code");
     assert.equal(env.detect({ GEMINI_CLI: "1" })[0], "gemini-cli");
-    // an installed Antigravity CLI exports ANTIGRAVITY_* everywhere: not a signal
+    // an installed Antigravity CLI exports ANTIGRAVITY_CLI_ALIAS into every shell: not a signal
     assert.equal(env.detect({ ANTIGRAVITY_CLI_ALIAS: "agy" })[0], "other");
+    assert.equal(env.detect({ ANTIGRAVITY_CLI_ALIAS: "agy", ANTIGRAVITY_CONVERSATION_ID: "c-1" })[0], "antigravity");
     assert.equal(env.detect({})[0], "other");
   });
 
@@ -105,16 +108,29 @@ describe("env.mjs", () => {
     assert.equal(env.resolveEnvironment(p.root, { CLAUDECODE: "1" })[0], "antigravity");
   });
 
-  it("adapters are native only in Antigravity", () => {
-    let info = env.describe(p.root, { LONGRUN_ENV: "antigravity" });
-    assert.equal(info.goal.use, "native");
-    assert.equal(info.grill_me.use, "native");
-    assert.equal(info.models.explore.pass, "flash_lite");
-    for (const e of ["claude-code", "gemini-cli", "other"]) {
-      info = env.describe(p.root, { LONGRUN_ENV: e });
+  it("goal mode and grill-me are the skill's own protocol in every agent", () => {
+    for (const e of ["claude-code", "gemini-cli", "antigravity", "other"]) {
+      const info = env.describe(p.root, { LONGRUN_ENV: e });
       assert.equal(info.goal.use, "skill", e);
+      assert.ok(info.goal.how.includes("references/goal.md"), e);
       assert.ok(info.grill_me.how.includes("references/grill-me.md"), e);
     }
+    assert.equal(env.describe(p.root, { LONGRUN_ENV: "antigravity" }).models.explore.pass, "flash_lite");
+  });
+
+  it("continuity names the stop hook of each agent, and says when it is installed", () => {
+    for (const [e, event] of [["claude-code", "Stop"], ["gemini-cli", "AfterAgent"], ["antigravity", "Stop"]]) {
+      assert.ok(env.describe(p.root, { LONGRUN_ENV: e }).continuity.includes(`${event} hook NOT installed`), e);
+      assert.equal(p.run("install-hook.sh", ["--env", e]).status, 0);
+      assert.ok(env.describe(p.root, { LONGRUN_ENV: e }).continuity.includes(`${event} hook installed`), e);
+    }
+    assert.ok(env.describe(p.root, { LONGRUN_ENV: "other" }).usage.includes("tokens n/a"));
+  });
+
+  it("budget shows the default and an explicit none", () => {
+    assert.equal(env.budget(p.root), "time 4h (default) · tokens 10M (default)");
+    p.write(".ai/long-run.yml", 'limits:\n  max_duration: "90m"\n  max_tokens: 0\n');
+    assert.equal(env.budget(p.root), "time 90m · tokens none");
   });
 
   it("adapter override", () => {
@@ -134,7 +150,8 @@ describe("env.mjs", () => {
   it("CLI --get and --json", () => {
     assert.equal(p.run("env.mjs", ["--get", "environment"], { env: { LONGRUN_ENV: "gemini-cli" } }).stdout.trim(), "gemini-cli");
     const info = JSON.parse(p.run("env.mjs", ["--json"], { env: { LONGRUN_ENV: "antigravity" } }).stdout);
-    assert.equal(info.goal.use, "native");
+    assert.equal(info.environment, "antigravity");
+    assert.equal(info.goal.use, "skill");
   });
 });
 
@@ -145,15 +162,28 @@ describe("install-commands.sh", () => {
     p.write(".claude/commands/grill-me.md", "mine\n");
     const r = p.run("install-commands.sh", ["--env", "claude-code"]);
     assert.equal(r.status, 0, r.stderr);
-    const goal = p.read(".claude/commands/goal.md");
-    assert.ok(goal.includes("references/goal.md"));
-    assert.ok(goal.includes("$ARGUMENTS"));
+    const cmd = p.read(".claude/commands/long-run.md");
+    assert.ok(cmd.includes("references/goal.md"));
+    assert.ok(cmd.includes("$ARGUMENTS"));
     assert.equal(p.read(".claude/commands/grill-me.md"), "mine\n");
     assert.ok(r.stdout.includes("not ours"));
-    assert.ok(env.describe(p.root, { LONGRUN_ENV: "claude-code" }).goal.how.includes(path.join(".claude", "commands", "goal.md")));
+    assert.ok(env.describe(p.root, { LONGRUN_ENV: "claude-code" }).goal.how.includes(path.join(".claude", "commands", "long-run.md")));
     p.run("install-commands.sh", ["--env", "claude-code", "--uninstall"]);
-    assert.ok(!p.exists(".claude/commands/goal.md"));
+    assert.ok(!p.exists(".claude/commands/long-run.md"));
     assert.ok(p.exists(".claude/commands/grill-me.md"));
+  });
+
+  it("never installs /goal (Claude Code has its own) and removes the one it wrote before", () => {
+    p.write(".claude/commands/goal.md", "---\ndescription: x\n---\n<!-- smart-long-run: goal adapter -->\nold\n");
+    let r = p.run("install-commands.sh", ["--env", "claude-code"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!p.exists(".claude/commands/goal.md"));
+    assert.ok(r.stdout.includes("replaced by /long-run"));
+    p.write(".claude/commands/goal.md", "the user's own /goal\n"); // not ours: never touched
+    r = p.run("install-commands.sh", ["--env", "claude-code"]);
+    assert.equal(p.read(".claude/commands/goal.md"), "the user's own /goal\n");
+    p.run("install-commands.sh", ["--env", "claude-code", "--uninstall"]);
+    assert.equal(p.read(".claude/commands/goal.md"), "the user's own /goal\n");
   });
 
   it("gemini-cli writes TOML", () => {
@@ -163,13 +193,16 @@ describe("install-commands.sh", () => {
     assert.ok(t.includes('prompt = """'));
     assert.ok(t.includes("{{args}}"));
     assert.ok(t.includes("references/grill-me.md"));
+    assert.ok(p.exists(".gemini/commands/long-run.toml"));
+    assert.ok(!p.exists(".gemini/commands/goal.toml"));
   });
 
-  it("antigravity is native", () => {
+  it("antigravity has no command files", () => {
     const r = p.run("install-commands.sh", ["--env", "antigravity"]);
     assert.equal(r.status, 0);
-    assert.ok(r.stdout.includes("native"));
+    assert.ok(r.stdout.includes("plain words"));
     assert.ok(!p.exists(".claude"));
+    assert.ok(!p.exists(".gemini"));
   });
 });
 
@@ -179,23 +212,74 @@ describe("install-hook.sh", () => {
   it("merges into existing settings, replaces itself and uninstalls cleanly", () => {
     const other = { type: "command", command: "echo other" };
     p.write(".claude/settings.local.json", JSON.stringify({ permissions: { allow: ["Bash(ls)"] }, hooks: { Stop: [{ hooks: [other] }] } }));
-    for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh").status, 0);
+    for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh", ["--env", "claude-code"]).status, 0);
     let s = JSON.parse(p.read(".claude/settings.local.json"));
     assert.deepEqual(s.permissions, { allow: ["Bash(ls)"] });
     assert.equal(s.hooks.Stop.length, 2); // the foreign hook + ours, once
     assert.ok(s.hooks.Stop[1].hooks[0].command.includes("node"));
-    assert.ok(s.hooks.Stop[1].hooks[0].command.includes("status.mjs"));
-    p.run("install-hook.sh", ["--uninstall"]);
+    assert.ok(s.hooks.Stop[1].hooks[0].command.includes("stop-hook.mjs"));
+    assert.ok(s.hooks.Stop[1].hooks[0].command.includes("--env claude-code"));
+    p.run("install-hook.sh", ["--env", "claude-code", "--uninstall"]);
     s = JSON.parse(p.read(".claude/settings.local.json"));
     assert.deepEqual(s.hooks.Stop, [{ hooks: [other] }]);
   });
 
+  it("replaces a hook installed before 1.3 (status.mjs --hook)", () => {
+    const old = { hooks: [{ type: "command", command: 'f="/x/status.mjs"; [ -f "$f" ] && node "$f" --hook || true # smart-long-run' }] };
+    p.write(".claude/settings.local.json", JSON.stringify({ hooks: { Stop: [old] } }));
+    assert.equal(p.run("install-hook.sh", ["--env", "claude-code"]).status, 0);
+    const stop = JSON.parse(p.read(".claude/settings.local.json")).hooks.Stop;
+    assert.equal(stop.length, 1);
+    assert.ok(stop[0].hooks[0].command.includes("stop-hook.mjs"));
+  });
+
+  it("gemini-cli: AfterAgent in .gemini/settings.json, timeout in ms, foreign hooks kept", () => {
+    const other = { hooks: [{ name: "gsd", type: "command", command: "node x.js" }] };
+    p.write(".gemini/settings.json", JSON.stringify({ ui: { theme: "dark" }, hooks: { AfterAgent: [other], BeforeTool: [other] } }));
+    for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh", ["--env", "gemini-cli"]).status, 0);
+    let s = JSON.parse(p.read(".gemini/settings.json"));
+    assert.deepEqual(s.ui, { theme: "dark" });
+    assert.deepEqual(s.hooks.BeforeTool, [other]);
+    assert.equal(s.hooks.AfterAgent.length, 2);
+    const ours = s.hooks.AfterAgent[1].hooks[0];
+    assert.deepEqual([ours.name, ours.type, ours.timeout], ["smart-long-run", "command", 60000]);
+    assert.ok(ours.command.includes("--env gemini-cli"));
+    assert.ok(!p.exists(".claude"));
+    p.run("install-hook.sh", ["--env", "gemini-cli", "--uninstall"]);
+    s = JSON.parse(p.read(".gemini/settings.json"));
+    assert.deepEqual(s.hooks, { AfterAgent: [other], BeforeTool: [other] });
+  });
+
+  it("antigravity: a named Stop hook in .agents/hooks.json, timeout in seconds, others kept", () => {
+    const lint = { PostToolUse: [{ matcher: "run_command", hooks: [{ command: "./lint.sh" }] }] };
+    p.write(".agents/hooks.json", JSON.stringify({ "lint-checker": lint }));
+    for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh", ["--env", "antigravity"]).status, 0);
+    let s = JSON.parse(p.read(".agents/hooks.json"));
+    assert.deepEqual(s["lint-checker"], lint);
+    assert.equal(s["smart-long-run"].Stop.length, 1); // flat list of handlers, no matcher
+    const h = s["smart-long-run"].Stop[0];
+    assert.deepEqual([h.type, h.timeout], ["command", 60]);
+    assert.ok(h.command.includes("--env antigravity"));
+    p.run("install-hook.sh", ["--env", "antigravity", "--uninstall"]);
+    s = JSON.parse(p.read(".agents/hooks.json"));
+    assert.deepEqual(s, { "lint-checker": lint });
+  });
+
+  it("--user writes to the agent's home config", () => {
+    assert.equal(p.run("install-hook.sh", ["--env", "antigravity", "--user"]).status, 0);
+    assert.ok(fs.existsSync(path.join(p.home, ".gemini/config/hooks.json")));
+    assert.equal(p.run("install-hook.sh", ["--env", "gemini-cli", "--user"]).status, 0);
+    assert.ok(fs.existsSync(path.join(p.home, ".gemini/settings.json")));
+    assert.ok(!p.exists(".agents") && !p.exists(".gemini"));
+  });
+
   it("the installed command runs without node on PATH (nvm/fnm, desktop app)", () => {
-    assert.equal(p.run("install-hook.sh").status, 0);
+    assert.equal(p.run("install-hook.sh", ["--env", "claude-code"]).status, 0);
     const cmd = JSON.parse(p.read(".claude/settings.local.json")).hooks.Stop[0].hooks[0].command;
     p.write(".longrun/STATE.md", "run: x\nphase: execution\nstatus: IN_PROGRESS\n");
+    p.register("s1");
     const r = spawnSync("/bin/sh", ["-c", cmd], {
-      cwd: p.root, encoding: "utf8", input: JSON.stringify({ cwd: p.root }),
+      cwd: p.root, encoding: "utf8", input: JSON.stringify({ session_id: "s1", cwd: p.root }),
       env: { PATH: "/usr/bin:/bin", HOME: p.home, CLAUDE_CONFIG_DIR: p.claude, CLAUDE_PROJECT_DIR: p.root },
     });
     assert.equal(r.status, 0, r.stderr);
@@ -204,7 +288,7 @@ describe("install-hook.sh", () => {
 
   it("refuses to touch invalid JSON", () => {
     p.write(".claude/settings.local.json", "{ nope");
-    const r = p.run("install-hook.sh");
+    const r = p.run("install-hook.sh", ["--env", "claude-code"]);
     assert.notEqual(r.status, 0);
     assert.equal(p.read(".claude/settings.local.json"), "{ nope");
   });
@@ -230,6 +314,23 @@ describe("new-run.sh mode", () => {
     assert.ok(fs.existsSync(st("c/PLAN.md")));
     p.run("new-run.sh", ["d", "--lean"]);
     assert.ok(!fs.existsSync(st("d/PLAN.md")));
+  });
+
+  it("a run starts with a budget unless the config says none", () => {
+    assert.equal(p.run("new-run.sh", ["a"]).status, 0);
+    let state = fs.readFileSync(st("a/STATE.md"), "utf8");
+    assert.match(state, /^budget_time: 4h\b/m);
+    assert.match(state, /^budget_tokens: 10M\b/m);
+    p.write(".ai/long-run.yml", 'limits:\n  max_duration: "none"\n  max_tokens: 0\n');
+    p.run("new-run.sh", ["b"]);
+    state = fs.readFileSync(st("b/STATE.md"), "utf8");
+    assert.match(state, /^budget_time: none\b/m);
+    assert.match(state, /^budget_tokens: none\b/m);
+    p.write(".ai/long-run.yml", 'limits:\n  max_duration: ""\n  max_tokens: "2M"\n'); // "" from an older init = unset
+    p.run("new-run.sh", ["c"]);
+    state = fs.readFileSync(st("c/STATE.md"), "utf8");
+    assert.match(state, /^budget_time: 4h\b/m);
+    assert.match(state, /^budget_tokens: 2M\b/m);
   });
 });
 

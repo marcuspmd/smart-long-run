@@ -27,5 +27,8 @@
 - Where it is: <files / branch / artifact>
 - How to verify: <command or step>
 
+<!-- paste the output of: node {baseDir}/scripts/guard.mjs check --markdown -->
+## Integrity
+
 <!-- paste the output of: node {baseDir}/scripts/usage.mjs --markdown -->
 ## Usage

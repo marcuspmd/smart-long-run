@@ -14,8 +14,8 @@
 #                                     (default: detected by env.mjs) — sets models.* for that agent
 #   bash init.sh --hooks review       review: smart-plan-review after grill-me/plan and
 #                                     smart-code-review after verification · none (default)
-#   bash init.sh --budget-time 3h     default active-time budget per run (default: none)
-#   bash init.sh --budget-tokens 5M   default token budget per run (default: none)
+#   bash init.sh --budget-time 3h     default active-time budget per run (default: 4h; "none" = no limit)
+#   bash init.sh --budget-tokens 5M   default token budget per run (default: 10M; "none" = no limit)
 #   bash init.sh --unversioned        state.versioned: false and the state dir goes to .gitignore
 #   bash init.sh --criterion "..."    add an always_criteria entry (repeatable)
 #   bash init.sh --no-auto-memory     memory.auto_update: false (only suggest learnings)
@@ -138,8 +138,8 @@ if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
     [ "$COMPANIONS" != "skip" ] && [ -z "$HOOKS" ] && HOOKS="review"
   fi
   read -r -p "Review hooks: smart-plan-review after grill-me/plan, smart-code-review after verification (review/none) [${HOOKS:-none}]: " a; HOOKS="${a:-${HOOKS:-none}}"
-  read -r -p "Default time budget per run (e.g. 3h; empty = none) [${BUDGET_TIME}]: " a; BUDGET_TIME="${a:-$BUDGET_TIME}"
-  read -r -p "Default token budget per run (e.g. 5M; empty = none) [${BUDGET_TOKENS}]: " a; BUDGET_TOKENS="${a:-$BUDGET_TOKENS}"
+  read -r -p "Default time budget per run (e.g. 3h; 'none' = no limit) [${BUDGET_TIME:-4h}]: " a; BUDGET_TIME="${a:-$BUDGET_TIME}"
+  read -r -p "Default token budget per run (e.g. 5M; 'none' = no limit) [${BUDGET_TOKENS:-10M}]: " a; BUDGET_TOKENS="${a:-$BUDGET_TOKENS}"
   if [ -z "$VERSIONED" ] && [ "$GLOBAL" -ne 1 ]; then
     read -r -p "Commit the run state folder (.longrun/) to git? (Y/n): " a; no "$a" && VERSIONED="false"
   fi
@@ -206,9 +206,11 @@ if [ "$GLOBAL" -ne 1 ]; then
   fi
 
   case "$ENVNAME" in
-    claude-code) echo "[init] Optional: bash $SCRIPT_DIR/install-hook.sh       # Stop hook that keeps the run going until done"
-                 echo "[init] Optional: bash $SCRIPT_DIR/install-commands.sh   # /goal and /grill-me slash commands" ;;
-    gemini-cli)  echo "[init] Optional: bash $SCRIPT_DIR/install-commands.sh   # /goal and /grill-me slash commands" ;;
-    antigravity) echo "[init] Antigravity: native /goal and /grill-me are used (adapters: auto)" ;;
+    claude-code|gemini-cli|antigravity)
+      echo "[init] Optional: bash $SCRIPT_DIR/install-hook.sh --env $ENVNAME       # stop hook that keeps the run going until done" ;;
+  esac
+  case "$ENVNAME" in
+    claude-code|gemini-cli)
+      echo "[init] Optional: bash $SCRIPT_DIR/install-commands.sh --env $ENVNAME   # /long-run and /grill-me slash commands" ;;
   esac
 fi
