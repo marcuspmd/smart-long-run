@@ -1,6 +1,6 @@
 ---
 name: smart-long-run
-description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, test-first execution, independent verification with evidence, rework until every criterion passes, resumable state in .longrun/, a time/token budget and mechanical integrity checks. Works in Claude Code, Gemini CLI, Antigravity, Codex and other agents. Use when the user wants the agent to work alone until it is finished — "/long-run", "toca sozinho", "roda até ficar pronto", "keep going until the tests pass", "run this to completion", "com limite de 3 horas" — or hands over a big task (feature, migration, research, document) expecting the checked result; when the user says "continua de onde parou" and a .longrun/ folder exists; for "/grill-me" requirement interviews; and for "/smart-long-run init | status | upgrade". Not for quick questions or one-step edits.
+description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, test-first execution, independent verification with evidence, rework until every criterion passes, resumable state in .longrun/, a time/token budget and mechanical integrity checks. Works in Claude Code, Gemini CLI, Antigravity, Codex and other agents. Use when the user wants the agent to work alone until it is finished — "/long-run", "toca sozinho", "roda até ficar pronto", "keep going until the tests pass", "run this to completion", "com limite de 3 horas" — or hands over a big task (feature, migration, research, document) expecting the checked result; when the user says "continua de onde parou" and a .longrun/ folder exists; for "/grill-me" requirement interviews; and for "/smart-long-run init | status | upgrade | compare". Not for quick questions or one-step edits.
 license: MIT
 metadata:
   version: "1.3.0"
@@ -25,7 +25,7 @@ Works for any task — code, research, documents, spreadsheets, 3D parts. Where 
 | "/long-run <task>", "toca sozinho até ficar pronto", a big task with "vou sair" | New run in **goal mode** — `references/goal.md`, then phases 1–6 |
 | "/grill-me [task]", "me questione sobre os requisitos" | Phase 1 as an interview — `references/grill-me.md` |
 | "continua de onde parou" | Resume: phase 0 |
-| "/smart-long-run init" · "status" · "upgrade" | `references/init-workflow.md` · `scripts/status.mjs` · `references/optional.md` |
+| "/smart-long-run init" · "status" · "upgrade" · "compare <request>" | `references/init-workflow.md` · `scripts/status.mjs` · `references/optional.md` · `references/compare.md` |
 | "how much did it spend?" · "remember that…" | `scripts/usage.mjs` · `references/memory-guide.md` |
 | "install the long-run hook / commands" | `references/environments.md` |
 
@@ -130,6 +130,6 @@ An approved criterion that proves wrong or impossible is a legitimate discovery:
 
 ## Scripts
 
-`new-run.sh` (create + attach) · `session.mjs attach|show` (who owns the run) · `status.mjs [--all]` · `usage.mjs --check|--markdown|--oneline|--doctor` (time, tokens, budget; `--doctor` shows where the numbers come from) · `verify.mjs [D…]` (run the command criteria, record evidence) · `guard.mjs check|seal|ack` (integrity) · `env.mjs` (the agent in use) · `resources.mjs` (parallelism) · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
+`new-run.sh` (create + attach) · `session.mjs attach|show` (who owns the run) · `status.mjs [--all]` · `usage.mjs --check|--markdown|--oneline|--doctor` (time, tokens, budget) · `verify.mjs [D…]` (run the command criteria, record evidence) · `guard.mjs check|seal|ack` (integrity) · `env.mjs` (the agent in use) · `resources.mjs` (parallelism) · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
 
-Optional extras — lifecycle hooks that call review skills, the companion-skills manager, the decision-log helper: `references/optional.md`.
+Optional extras (lifecycle hooks, companion skills, decision log): `references/optional.md`.

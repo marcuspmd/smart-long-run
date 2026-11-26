@@ -63,7 +63,10 @@ continua de onde parou
 /long-run <task>           # run unattended until fully achieved (goal mode)
 /grill-me [task]           # interactive interview to align on design decisions and edge cases
 /smart-long-run <task>     # Claude Code: call the skill directly (also: init | status | upgrade)
+/smart-long-run compare "<request>"   # Claude Code: run the request with and without the skill, compare
 ```
+
+**Compare on your own repository.** `/smart-long-run compare "<request>"` (or `node scripts/compare.mjs "<request>" --test "npm test"`) runs the request twice from the same commit, in two git worktrees: once with the skill, once without, with the same model and budget. It commits each result on a local branch (`slr-compare/<id>/with`, `…/without`), runs your tests in both, and has a judge model compare the two diffs blind. The report is in `.longrun-compare/<id>/COMPARE.md`. Your checkout is never touched. Options and caveats: [`references/compare.md`](references/compare.md).
 
 `bash scripts/install-commands.sh` installs `/long-run` and `/grill-me` in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`); in **Codex** mention the skill (`$smart-long-run long run: …`); elsewhere, ask in plain words ("long run: …", "grill me on …").
 
