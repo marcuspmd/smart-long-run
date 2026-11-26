@@ -180,7 +180,8 @@ function hookMode() {
   const openN = s.criteria.pending + s.criteria.failed;
   if (openN === 0) return 0; // everything verified; only the report/status is left — let it stop
 
-  const maxCont = parseInt(process.env.LONGRUN_MAX_CONTINUES || cfgGet("limits.max_hook_continues", base, null) || 30, 10) || 30;
+  let maxCont = parseInt(process.env.LONGRUN_MAX_CONTINUES || cfgGet("limits.max_hook_continues", base, null) || 30, 10);
+  if (Number.isNaN(maxCont)) maxCont = 30; // 0 is valid: never force a continuation
   const sig = `${s.status}|${s.phase}|${s.criteria.passed}|${s.plan_tasks_done}`;
   let data = { sig, count: 0 };
   if (isFile(counter)) {

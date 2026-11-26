@@ -50,6 +50,20 @@ describe("measure", () => {
     assert.equal(r.by_model.flash.tokens, 1110);
   });
 
+  it("handles transcripts with more events than a spread can take", () => {
+    p.writeState();
+    const n = 200_000; // push(...events) / Math.max(...events) throw RangeError above ~120k
+    const events = Array.from({ length: n }, (_, k) => user(at(minutes(1) + k * 1000)));
+    p.writeTranscript("s1", [...events, assistant(at(minutes(2)), "m1")]);
+    p.writeTranscript("s1", events, { subagent: "big" });
+    p.writeTranscript("s1", [assistant(at(minutes(3)), "m2")], { subagent: "big" });
+    p.register("s1");
+    const r = usage.measure(p.state);
+    assert.equal(r.source, "transcripts");
+    assert.equal(r.subagents.length, 1);
+    near(r.subagents[0].duration_s, n - 1, 0.01); // events 1 s apart (fixtures keep whole seconds)
+  });
+
   it("only counts since started", () => {
     p.writeState({ started: T0 });
     p.writeTranscript("s1", [assistant(at(-minutes(30)), "old", { o: 9999 }),

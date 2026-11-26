@@ -43,6 +43,14 @@ describe("Stop hook and budget", () => {
     assert.ok(out.reason.includes("Wrap up"));
   });
 
+  it("LONGRUN_MAX_CONTINUES=0 never forces a continuation", () => {
+    p.writeState();
+    const r = p.run("status.mjs", ["--hook"], {
+      input: JSON.stringify({ session_id: "s1", cwd: p.root }), env: { LONGRUN_MAX_CONTINUES: "0" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), "");
+  });
+
   it("no budget keeps the old behavior", () => {
     p.writeState();
     const out = hook();

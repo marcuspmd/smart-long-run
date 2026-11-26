@@ -37,7 +37,10 @@ case "$STATUS" in
   "$ROOT"/*) SCRIPT_REF="\$CLAUDE_PROJECT_DIR/${STATUS#"$ROOT"/}" ;;
   *)         SCRIPT_REF="$STATUS" ;;
 esac
-CMD="f=\"$SCRIPT_REF\"; [ -f \"\$f\" ] && node \"\$f\" --hook || true # smart-long-run"
+# Absolute node path: hooks may run with a PATH that lacks nvm/fnm (desktop app, IDE). Falls back
+# to `node` on PATH when that path does not exist (e.g. a teammate's machine with --shared).
+NODE_BIN="$(command -v node)"
+CMD="f=\"$SCRIPT_REF\"; n=\"$NODE_BIN\"; [ -x \"\$n\" ] || n=node; [ -f \"\$f\" ] && \"\$n\" \"\$f\" --hook || true # smart-long-run"
 
 node - "$TARGET" "$ACTION" "$CMD" <<'JS'
 const fs = require("fs");

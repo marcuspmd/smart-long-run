@@ -1,5 +1,6 @@
 /** init.sh, env.mjs (environment adapter), install-commands.sh, install-hook.sh, new-run.sh mode, memory and hook root resolution. */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -187,6 +188,18 @@ describe("install-hook.sh", () => {
     p.run("install-hook.sh", ["--uninstall"]);
     s = JSON.parse(p.read(".claude/settings.local.json"));
     assert.deepEqual(s.hooks.Stop, [{ hooks: [other] }]);
+  });
+
+  it("the installed command runs without node on PATH (nvm/fnm, desktop app)", () => {
+    assert.equal(p.run("install-hook.sh").status, 0);
+    const cmd = JSON.parse(p.read(".claude/settings.local.json")).hooks.Stop[0].hooks[0].command;
+    p.write(".longrun/STATE.md", "run: x\nphase: execution\nstatus: IN_PROGRESS\n");
+    const r = spawnSync("/bin/sh", ["-c", cmd], {
+      cwd: p.root, encoding: "utf8", input: JSON.stringify({ cwd: p.root }),
+      env: { PATH: "/usr/bin:/bin", HOME: p.home, CLAUDE_CONFIG_DIR: p.claude, CLAUDE_PROJECT_DIR: p.root },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).decision, "block"); // the hook really ran
   });
 
   it("refuses to touch invalid JSON", () => {

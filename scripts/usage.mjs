@@ -318,8 +318,15 @@ export function measure(d, meta = null, now = null) {
   const subagents = [];
   for (const { file, kind, info } of files) {
     const { events, msgs } = scan(file, started, until);
-    allEvents.push(...events);
-    winEvents.push(...events.filter((e) => e >= since.getTime()));
+    // loops, not push(...events): spreading >~120k items throws RangeError on long transcripts
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const e of events) {
+      allEvents.push(e);
+      if (e >= since.getTime()) winEvents.push(e);
+      if (e < lo) lo = e;
+      if (e > hi) hi = e;
+    }
     const acc = {};
     const perModel = {};
     for (const { model, usage, ts } of msgs.values()) {
@@ -337,7 +344,7 @@ export function measure(d, meta = null, now = null) {
         id: info.id || "", description: info.description || "", type: info.type || "",
         model: top ? top[0] : "?",
         tokens: acc.tokens || 0, cache_read: acc.cache_read || 0,
-        duration_s: events.length > 1 ? (Math.max(...events) - Math.min(...events)) / 1000 : 0,
+        duration_s: events.length > 1 ? (hi - lo) / 1000 : 0,
       });
     }
   }
