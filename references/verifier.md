@@ -47,10 +47,21 @@ APPROVED | REJECTED (<failed criteria>)
 
 ## Using the answer
 
-- Copy the verifier's evidence into `DONE.md` under "Independent verification" for that round.
+- **Record it, whole, before anything else:** save the answer to a file and run
+  `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer.md> --model <model>`
+  (or pipe it on stdin; `--by self-check` for the adversarial self-check). It keeps the answer in
+  `verification/round-<n>.md`, marks every FAILED criterion `[!]` with `attempts + 1` (NOT VERIFIABLE → `[!]`),
+  writes the round line and the failures under "Independent verification" in `DONE.md`, sets
+  `verification_round` and `phase: rework | verification` in `STATE.md`, and logs the round in `LOG.md`.
+  Never summarize the answer from memory instead: the chat is lost at the next compaction.
+- `guard.mjs` reads the rounds: a criterion you mark `[x]` again after a FAILED verdict stays a blocking
+  `rejected:D<n>` finding, and every criterion `[x]` with no round recorded is `unreviewed` — only a new
+  recorded round clears them. Neither can be acknowledged.
+- An answer without "- D<n>: PASSED | FAILED — …" lines is saved as `verification/unparsed-*.md` and
+  changes nothing (exit 1): ask the verifier for the format above and record again.
 - Disagreement (you marked `[x]`, it says FAILED): the criterion becomes `[!]` until you reproduce and understand the difference. If after investigating you have clear evidence it was wrong (e.g. ran the command in the wrong folder), log it with the evidence and mark `[x]`.
 - NOT VERIFIABLE: the problem is the criterion, not the work. Rewrite the *method* (not the criterion) and log it; if the criterion itself cannot be verified, it becomes `[?]` for the user.
 
 ## Without subagents
 
-Do an adversarial self-check with the same checklist: re-run every command from scratch (never trust earlier output), open the final files instead of remembering them, and read the summary/conclusion of documents looking for superlatives first.
+Write the answer in the same format and record it with `verification.mjs record --by self-check`. Do an adversarial self-check with the same checklist: re-run every command from scratch (never trust earlier output), open the final files instead of remembering them, and read the summary/conclusion of documents looking for superlatives first.

@@ -1,0 +1,172 @@
+/** The verifier's answer is kept in full and its verdict is applied — not left in the chat. */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { collect, describeTool } from "../scripts/activity.mjs";
+import * as guard from "../scripts/guard.mjs";
+import { parseDone, parseState } from "../scripts/state.mjs";
+import { parseVerdict, readRounds, record } from "../scripts/verification.mjs";
+import { aModel, aUser, assistant, at, minutes, project } from "./helpers.mjs";
+
+let p;
+const DONE = `# Done criteria
+
+## Task-specific
+- [x] D1 (R1) — parser | verify: open parser.js | attempts: 0
+- [x] D2 (R2) — dashboard reads the API | verify: open Dashboard.tsx | attempts: 1
+- [x] D3 (R3) — README | verify: open README.md | attempts: 0
+
+## Independent verification
+`;
+const REJECTED = `## Verdict per criterion
+
+D1: PASSED — parser.js:10 handles quotes.
+
+
+D2: FAILED — Dashboard.tsx:8-37 has every KPI hardcoded — no API call.
+
+- **D3**: NOT VERIFIABLE — README.md does not exist yet.
+
+## Request × result
+- "quero que use a API" — not met
+
+## Final verdict
+
+REJECTED (D2, D3)
+`;
+
+beforeEach(() => {
+  p = project();
+  p.writeState({ phase: "verification", gate: "approved" });
+  fs.writeFileSync(path.join(p.state, "DONE.md"), DONE);
+});
+afterEach(() => p.cleanup());
+
+describe("parseVerdict", () => {
+  it("reads the per-criterion lines in the formats verifiers actually write", () => {
+    const v = parseVerdict(REJECTED);
+    assert.deepEqual(v.criteria.map((c) => [c.id, c.verdict]), [["D1", "PASSED"], ["D2", "FAILED"], ["D3", "NOT_VERIFIABLE"]]);
+    assert.equal(v.final, "REJECTED");
+    assert.deepEqual(v.failed, ["D2", "D3"]);
+    assert.ok(v.criteria[1].evidence.startsWith("Dashboard.tsx:8-37"));
+  });
+  it("accepts Portuguese and lets a failed criterion override an APPROVED final verdict", () => {
+    const v = parseVerdict("- D1: PASSOU — ok\n- D2: FALHOU — não\n\n## Veredito final\nAPROVADO\n");
+    assert.equal(v.final, "REJECTED");
+    assert.deepEqual(v.failed, ["D2"]);
+    assert.equal(parseVerdict("- D1: PASSED — ok\n").final, "APPROVED");
+  });
+});
+
+describe("verification.mjs record", () => {
+  it("keeps the whole answer and applies it to DONE, STATE and LOG", () => {
+    const r = p.run("verification.mjs", ["record", "--model", "opus"], { input: REJECTED });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const saved = fs.readFileSync(path.join(p.state, "verification", "round-1.md"), "utf8");
+    assert.ok(saved.includes("Dashboard.tsx:8-37 has every KPI hardcoded") && saved.includes("## Request × result"));
+
+    const crits = Object.fromEntries(parseDone(p.state).map((c) => [c.id, c]));
+    assert.equal(crits.D1.status, "passed");
+    assert.equal(crits.D2.status, "failed");
+    assert.equal(crits.D2.attempts, 2); // a failed round counts
+    assert.equal(crits.D3.status, "failed");
+    assert.equal(crits.D3.attempts, 0); // not verifiable is not a failed attempt
+    const done = fs.readFileSync(path.join(p.state, "DONE.md"), "utf8");
+    assert.match(done, /- round 1: .* — verifier \(opus\): REJECTED \(D2, D3\) — verification\/round-1\.md/);
+    assert.match(done, /  - D2: FAILED — Dashboard\.tsx/);
+
+    const st = parseState(p.state);
+    assert.equal(st.verification_round, "1");
+    assert.equal(st.phase, "rework");
+    assert.match(fs.readFileSync(path.join(p.state, "LOG.md"), "utf8"), /verification round 1 — REJECTED \(D2, D3\)/);
+    assert.deepEqual(readRounds(p.state).map((x) => [x.round, x.final]), [[1, "REJECTED"]]);
+  });
+
+  it("an answer without verdict lines is saved, but changes nothing and exits 1", () => {
+    const r = p.run("verification.mjs", ["record"], { input: "looks good to me" });
+    assert.equal(r.status, 1);
+    const files = fs.readdirSync(path.join(p.state, "verification"));
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^unparsed-/);
+    assert.equal(fs.readFileSync(path.join(p.state, "DONE.md"), "utf8"), DONE);
+    assert.equal(readRounds(p.state).length, 0);
+  });
+
+  it("guard: [x] against the latest round is blocking until a new round approves", () => {
+    guard.seal(p.state);
+    record(p.state, REJECTED);
+    // the agent "fixes" by ticking the boxes again, without a new round
+    fs.writeFileSync(path.join(p.state, "DONE.md"), fs.readFileSync(path.join(p.state, "DONE.md"), "utf8").replace(/- \[!\]/g, "- [x]"));
+    const ids = guard.check(p.state).violations.filter((v) => v.blocking).map((v) => v.id);
+    assert.deepEqual(ids.filter((x) => x.startsWith("rejected")).sort(), ["rejected:D2", "rejected:D3"]);
+    assert.equal(guard.ack(p.state, "rejected:D2", "trust me").ok, false);
+
+    record(p.state, "- D1: PASSED — a\n- D2: PASSED — b\n- D3: PASSED — c\n\n## Final verdict\nAPPROVED\n", { by: "verifier" });
+    assert.ok(!guard.check(p.state).violations.some((v) => v.kind === "rejected"));
+    assert.equal(parseState(p.state).verification_round, "2");
+  });
+});
+
+describe("activity.mjs", () => {
+  it("lists tool calls, text and spawns of the attached sessions, main and subagents", () => {
+    const tool = (d, mid, name, input) => ({ ...assistant(d, mid), message: { ...assistant(d, mid).message,
+      content: [{ type: "tool_use", id: `t-${mid}`, name, input }] } });
+    p.writeTranscript("s1", [
+      tool(at(minutes(1)), "m1", "Bash", { command: "npm test", description: "Run the tests" }),
+      tool(at(minutes(2)), "m2", "Agent", { description: "independent verifier", prompt: "You are…", model: "opus" }),
+    ]);
+    p.writeTranscript("s1", [tool(at(minutes(3)), "m3", "Read", { file_path: "/x/DONE.md" })],
+      { subagent: "v1", meta: { description: "independent verifier", agentType: "general-purpose" } });
+    p.register("s1");
+    const r = collect(p.state);
+    const main = r.agents.find((a) => a.kind === "main");
+    assert.deepEqual(main.events.map((e) => [e.kind, e.name]), [["tool", "Bash"], ["spawn", "Agent"]]);
+    assert.equal(main.events[0].detail, "Run the tests — npm test");
+    assert.equal(main.events[1].model, "opus");
+    const sub = r.agents.find((a) => a.kind === "subagent");
+    assert.equal(sub.label, "independent verifier");
+    assert.equal(sub.events[0].detail, "/x/DONE.md");
+  });
+
+  it("reads Antigravity steps, whose tool args are JSON strings", () => {
+    const f = p.writeAntigravity("conv1", [aUser(at(minutes(1)), 0),
+      aModel(at(minutes(2)), 1, { extra: { content: "Disparei o verificador", tool_calls: [{ name: "invoke_subagent", args: { Model: '"pro"', Prompt: '"You are an independent verifier"' } }] } })]);
+    p.register({ id: "conv1", provider: "antigravity", transcript: f });
+    const ev = collect(p.state).agents[0].events;
+    assert.deepEqual(ev.map((e) => e.kind), ["user", "say", "spawn"]);
+    assert.equal(ev[2].model, "pro");
+    assert.equal(ev[2].detail, "You are an independent verifier");
+    assert.equal(describeTool("run_command", { CommandLine: '"pnpm test"', toolSummary: '"Run tests"' }), "Run tests — pnpm test");
+  });
+});
+
+describe("dashboard.mjs", () => {
+  it("serves a snapshot of the run (criteria with verdicts, log, rounds) to localhost only", async () => {
+    const { serve, snapshot, parseLog } = await import("../scripts/dashboard.mjs");
+    record(p.state, REJECTED);
+    const s = snapshot(p.state);
+    const d2 = s.criteria.find((c) => c.id === "D2");
+    assert.deepEqual([d2.status, d2.verifier.verdict, d2.history], ["failed", "FAILED", ["FAILED"]]);
+    assert.equal(s.rounds[0].text.includes("Dashboard.tsx:8-37"), true);
+    assert.ok(s.log.some((e) => e.title.startsWith("verification round 1")));
+    assert.deepEqual(parseLog("# Log\n\n## 2026-11-26 18:35 — run started\nbody\n2026-11-26 18:54 — gate: approved\n").map((e) => e.title), ["run started", "gate: approved"]);
+
+    const server = await new Promise((res) => { const sv = serve(p.root, { port: 0, onListen: () => res(sv) }); });
+    const port = server.address().port;
+    try {
+      const runs = await (await fetch(`http://127.0.0.1:${port}/api/runs`)).json();
+      assert.equal(runs.length, 1);
+      const run = await (await fetch(`http://127.0.0.1:${port}/api/run?id=${runs[0].id}`)).json();
+      assert.equal(run.criteria.length, 3);
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/run?id=..%2F..`)).status, 404);
+      const http = await import("node:http");
+      const code = await new Promise((res) => http.get({ host: "127.0.0.1", port, path: "/", headers: { host: "evil.example" } }, (r) => { r.resume(); res(r.statusCode); }));
+      assert.equal(code, 403);
+      assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /smart-long-run/);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((r) => server.close(r));
+    }
+  });
+});

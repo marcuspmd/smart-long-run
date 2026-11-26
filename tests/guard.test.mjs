@@ -302,6 +302,9 @@ describe("stop hook and integrity", () => {
 
     spawnSync("git", ["checkout", "--", "tests/parser.test.js"], { cwd: p.root }); // undo the shortcut
     assert.equal(p.run("verify.mjs").status, 0); // and really run the commands
+    assert.ok(hook().reason.includes("unreviewed")); // nobody independent checked yet
+    const answer = "## Verdict per criterion\n- D1: PASSED — ok\n- D2: PASSED — ok\n- D3: PASSED — ok\n\n## Final verdict\nAPPROVED\n";
+    assert.equal(p.run("verification.mjs", ["record"], { input: answer }).status, 0);
     assert.equal(hook(), null);
   });
 });

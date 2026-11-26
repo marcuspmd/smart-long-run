@@ -14,6 +14,8 @@
 | `usage.json` | the sessions that own the run, phase snapshots, end mark — machine-written by `session.mjs`, `usage.mjs` and the stop hook | every checkpoint; never edit by hand |
 | `contract.lock.json` | the sealed contract: hashes of `REQUEST.md` and of each criterion, the baseline of the project's test files, acknowledged findings — written by `guard.mjs` | at the gate; never edit by hand |
 | `evidence.jsonl` | one record per command `verify.mjs` ran: criterion, command, exit code, time, output tail | every `verify.mjs` run; never edit by hand |
+| `verification/round-<n>.md` | the independent verifier's answer for round n, verbatim — written by `verification.mjs record` | every verification round; never edit by hand |
+| `verification/rounds.jsonl` | one record per round: who, model, when, final verdict, verdict per criterion | every verification round; never edit by hand |
 
 A finished run is archived when `new-run.sh` starts the **same slug** again (when `state.archive: true`): to `.longrun/<slug>/archive/<timestamp>-<slug>/` with `state.per_run_dir: true` (default), to `.longrun/archive/<timestamp>-<slug>/` in flat mode. Runs with other slugs live side by side in `.longrun/`.
 
@@ -107,7 +109,7 @@ Flash's patch ignored the `descontos` parameter twice.
 ## 2026-11-15 15:30 — dev server started (PID 48122) for D6 — stopped 15:42
 ```
 
-Usage entries (`usage: <phase> → <phase>` and `BUDGET WARN / EXCEEDED`) are appended by `usage.mjs` itself — do not write them by hand.
+Some entries are appended by the scripts themselves — do not write them by hand: `usage: <phase> → <phase>` and `BUDGET WARN / EXCEEDED` (`usage.mjs`), `verify.mjs: 15/17 passed — failed: …` with one line per criterion run (`verify.mjs`), `verification round <n> — REJECTED (…)` with each failure (`verification.mjs record`), `integrity ack` / `contract RE-SEALED` (`guard.mjs`). What the agents did between them (every command, file, spawn) is read from the transcripts by `activity.mjs` and shown live by `dashboard.mjs`.
 
 ## REPORT.md
 
@@ -121,6 +123,8 @@ See `assets/templates/REPORT.md`: status line first, then assumptions without ga
 | `criterion_changed:D3` / `criterion_removed:D3` | an approved criterion's text or verify method changed after the gate | restore it; if the criterion is wrong, mark it `[?]` and bring it to the user. When the user changes the contract: `guard.mjs seal --force --reason "…"` (logged, shown in the report) |
 | `protected:<path>` | a test file that existed at the gate was modified or deleted | undo it, or — when the requirement really changed the test — `guard.mjs ack <id> --reason "…"` |
 | `skip:<path>` | a skip / only marker was added (`.skip(`, `xit(`, `@Disabled`, `pytest.mark.skip`, `t.Skip(`, `#[ignore]`…) | remove it, or `ack` with the reason |
+| `rejected:D2` | `[x]` on a criterion the latest recorded verification round judged FAILED / NOT VERIFIABLE | fix it, then a new verifier round, recorded with `verification.mjs record` |
+| `unreviewed` | every criterion `[x]`, but no verification round recorded | run the independent verifier and record its answer |
 | `unverified:D2` | `[x]` on a command criterion without a passing `verify.mjs` record for its current wording | `node {baseDir}/scripts/verify.mjs <state_dir> D2` |
 
 Protected files: `integrity.protected_paths` (globs) in the config, default = common test locations (`**/*.test.*`, `**/*.spec.*`, `**/*_test.*`, `**/test_*.*`, `**/tests/**`, `**/__tests__/**`, …). The baseline is the git commit at the gate (files already modified then are remembered as they were), or a hash manifest when the project has no git history. The state folder itself is never scanned.

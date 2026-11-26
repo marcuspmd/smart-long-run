@@ -12,7 +12,7 @@ metadata:
 
 Turns a request into a **verifiable contract** and works on it — for as long as it takes — until every done criterion has evidence that it passed, or until the work is blocked, in which case it stops and says exactly why.
 
-It targets four failures of long tasks: declaring "done" too early, losing the thread when the context fills or the session drops, "making it pass" by relaxing the criterion, and retrying an approach that already failed. Nobody is watching, so a run also has a budget and must not drown the machine.
+It targets four failures of long tasks: declaring "done" too early, losing the thread, "making it pass" by relaxing the criterion, and retrying a failed approach. Nobody is watching, so a run has a budget and must not drown the machine.
 
 Works for any task — code, research, documents, spreadsheets, 3D parts. Where the text says "test", read "objective check". Write the state files and answer in the configured `language` (default: the user's).
 
@@ -40,7 +40,7 @@ Works for any task — code, research, documents, spreadsheets, 3D parts. Where 
    (after every step: usage.mjs --check — over budget → PAUSED)
 ```
 
-The **only mandatory gate with the user is at the end of phase 1.** After it, work alone: no permission to continue, no progress stops, no questions you can decide. Exception: an irreversible decision that could go either way (deleting data, publishing, spending money, production) — prepare everything, describe it, set `WAITING_USER`, stop.
+The **only mandatory gate with the user is at the end of phase 1.** After it, work alone: no permission to continue, no progress stops, no questions you can decide. Exception: an irreversible decision (deleting data, publishing, spending money, production) — prepare it, describe it, set `WAITING_USER`, stop.
 
 **Right-sizing.** The rigor is fixed: requirements from the request, verifiable criteria, evidence before "done", an honest status. The paperwork scales (config `mode`): **lean** (default) has no `PLAN.md`; **full** adds milestones, for work that will not fit one session. Tests are proportional — enough to convince a skeptical reviewer.
 
@@ -94,18 +94,18 @@ Full mode: `PLAN.md` with milestones small enough to verify in isolation, each t
 
 For each task: mark it in `STATE.md` → do it (failing test → implementation → passing test → refactor) → run its local checks → tick it and log any non-obvious decision → commit per milestone if enabled and permitted.
 
-**Scope:** needed but not in SPEC — indispensable for the criteria → do it and log the deviation; nice to have → "Out-of-scope ideas" in `SPEC.md`. **Context:** delegate broad exploration to subagents, keep the conclusions. **Budget:** at `WARN` open no new work, at `EXCEEDED` pause — never skip verification to squeeze in one more task. **Progress:** update the task list; do not narrate each step.
+**Scope:** not in SPEC but indispensable → do it, log the deviation; nice to have → "Out-of-scope ideas" in `SPEC.md`. **Context:** delegate broad exploration to subagents, keep the conclusions. **Budget:** at `WARN` open no new work, at `EXCEEDED` pause — never skip verification to squeeze in one more task. **Progress:** update the task list.
 
 ## Phase 4 — Verification
 
 When every task is done, verify **all** criteria, not only the ones you touched last.
 
 1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion; do the manual ones yourself. Evidence goes next to each criterion in `DONE.md`.
-2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work, with `models.verifier`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts and the output of `guard.mjs check` — never `LOG.md`. No subagents: the adversarial self-check in that file.
+2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work, with `models.verifier`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts and the output of `guard.mjs check` — never `LOG.md`. No subagents: the adversarial self-check in that file. **Record every answer, in full:** `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer>` — saved as `verification/round-<n>.md`, applied to `DONE.md`, `STATE.md`, `LOG.md`; no approved round → the guard holds `DONE`.
 3. Re-read `REQUEST.md` sentence by sentence against the delivered result (not against SPEC).
 4. `node {baseDir}/scripts/guard.mjs check <state_dir>` must be clean. A test that legitimately had to change gets `guard.mjs ack <id> --reason "…"` and stays in the report; everything else gets fixed.
 
-Mark `[x]` with evidence or `[!]`; add one line per round under "Independent verification". When the verifier disagrees, the stricter view wins until you have investigated. All `[x]` and a clean guard → phase 6 with DONE.
+Mark `[x]` with evidence or `[!]`. When the verifier disagrees, the stricter view wins until you have investigated. All `[x]` and a clean guard → phase 6 with DONE.
 
 ## Phase 5 — Rework
 
@@ -130,6 +130,6 @@ An approved criterion that proves wrong or impossible is a legitimate discovery:
 
 ## Scripts
 
-`new-run.sh` (create + attach) · `session.mjs attach|show` (who owns the run) · `status.mjs [--all]` · `usage.mjs --check|--markdown|--oneline|--doctor` (time, tokens, budget) · `verify.mjs [D…]` (run the command criteria, record evidence) · `guard.mjs check|seal|ack` (integrity) · `env.mjs` (the agent in use) · `resources.mjs` (parallelism) · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
+`new-run.sh` · `session.mjs attach|show` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…]` (command criteria) · `verification.mjs record|list|show` (verifier rounds) · `guard.mjs check|seal|ack` · `dashboard.mjs` (live page: criteria, agents, timeline — offer it at the gate, run it in background) · `env.mjs` · `resources.mjs` · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
 
 Optional extras (lifecycle hooks, companion skills, decision log): `references/optional.md`.

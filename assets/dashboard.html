@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>smart-long-run · live</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --panel-2: #f1f3f6; --line: #e3e6eb; --text: #1b1f24; --muted: #667085; --faint: #98a2b3;
+  --accent: #3b5bdb; --accent-soft: #e7ecff;
+  --ok: #1f9d55; --ok-soft: #e3f5ea; --bad: #d92d20; --bad-soft: #fde8e6; --warn: #c27803; --warn-soft: #fdf2d8;
+  --idle: #8a94a6; --idle-soft: #eef0f3; --info: #0b7bc1; --info-soft: #e1f1fb;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1d212a; --line: #2a2f3a; --text: #e6e8ec; --muted: #9aa3b2; --faint: #6b7385;
+    --accent: #8ea2ff; --accent-soft: #232b4a;
+    --ok: #4cc38a; --ok-soft: #15301f; --bad: #ff6b5e; --bad-soft: #3a1714; --warn: #f0b429; --warn-soft: #3a2c0b;
+    --idle: #7d8696; --idle-soft: #232730; --info: #5bb8f5; --info-soft: #11283a;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
+a { color: var(--accent); }
+
+/* top bar */
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 10px 22px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 650; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; }
+.brand svg { width: 20px; height: 20px; }
+.top select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; max-width: 320px; }
+.spacer { flex: 1; }
+.live { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); display: inline-block; flex: none; }
+.dot.on { background: var(--ok); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); animation: pulse 2s infinite; }
+.dot.bad { background: var(--bad); }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .dot.on { animation: none; } }
+
+main { max-width: 1440px; margin: 0 auto; padding: 18px 22px 60px; }
+
+/* pills */
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--idle-soft); color: var(--idle); white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.info { background: var(--info-soft); color: var(--info); }
+.pill.accent { background: var(--accent-soft); color: var(--accent); }
+
+/* stepper */
+.stepper { display: flex; gap: 6px; margin-bottom: 14px; overflow-x: auto; }
+.step { flex: 1; min-width: 110px; padding: 8px 10px 9px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--faint); font-size: 12.5px; position: relative; }
+.step b { display: block; font-size: 13px; color: inherit; font-weight: 600; }
+.step.done { color: var(--muted); } .step.done b::before { content: "✓ "; color: var(--ok); }
+.step.cur { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.step.cur::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 4px; height: 2px; border-radius: 2px; background: var(--accent); }
+
+/* now banner */
+.now { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+.now .card div:last-child { font-size: 14px; }
+
+/* KPIs */
+.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
+.kpi .big { font-size: 24px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kpi .big small { font-size: 14px; color: var(--muted); font-weight: 500; }
+.kpi .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; min-height: 19px; }
+.bar { height: 6px; border-radius: 4px; background: var(--panel-2); overflow: hidden; display: flex; margin-top: 8px; }
+.bar i { display: block; height: 100%; }
+.bar .ok { background: var(--ok); } .bar .bad { background: var(--bad); } .bar .warn { background: var(--warn); } .bar .idle { background: var(--idle); opacity: .35; } .bar .accent { background: var(--accent); }
+
+/* tabs */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 16px; overflow-x: auto; }
+.tabs button { background: none; border: 0; padding: 9px 14px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.tabs .n { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.tabs .n.bad { background: var(--bad-soft); color: var(--bad); }
+
+.grid2 { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+h2 .pill { text-transform: none; letter-spacing: 0; }
+.stack > * + * { margin-top: 16px; }
+
+/* criteria */
+.crit { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.crow { display: grid; grid-template-columns: 26px 46px minmax(0, 1fr) auto; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); cursor: pointer; align-items: start; }
+.crow:first-child { border-top: 0; }
+.crow:hover { background: var(--panel-2); }
+.crow.conflict { box-shadow: inset 3px 0 0 var(--bad); }
+.cid { font-weight: 650; font-variant-numeric: tabular-nums; }
+.ctext { min-width: 0; }
+.ctext .t { overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; font-size: 12px; color: var(--muted); align-items: center; }
+.chips code { background: var(--panel-2); padding: 0 6px; border-radius: 5px; color: var(--text); max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+.mark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.mark.passed { background: var(--ok-soft); color: var(--ok); } .mark.failed { background: var(--bad-soft); color: var(--bad); }
+.mark.pending { background: var(--idle-soft); color: var(--idle); } .mark.disputed { background: var(--warn-soft); color: var(--warn); }
+.cside { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.hist { display: flex; gap: 3px; }
+.hist i { width: 9px; height: 9px; border-radius: 2px; background: var(--idle-soft); display: block; }
+.hist i.PASSED { background: var(--ok); } .hist i.FAILED { background: var(--bad); } .hist i.NOT_VERIFIABLE { background: var(--warn); }
+.cmore { grid-column: 3 / -1; padding-top: 6px; }
+.warnline { color: var(--bad); font-size: 12.5px; font-weight: 600; margin-top: 5px; }
+.group { padding: 7px 14px; background: var(--panel-2); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 650; border-top: 1px solid var(--line); }
+.group:first-child { border-top: 0; }
+
+pre.tail { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+
+/* agents */
+.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.agent { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+.agent.active { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+.ahead { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
+.ahead .nm { font-weight: 650; overflow-wrap: anywhere; }
+.ahead .meta { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+.feed { list-style: none; margin: 0; padding: 4px 0; overflow: auto; max-height: 460px; }
+.feed.compact { max-height: 250px; }
+.feed li { display: grid; grid-template-columns: 62px 20px minmax(0, 1fr); gap: 8px; padding: 5px 14px; font-size: 12.5px; align-items: baseline; }
+.feed li:hover { background: var(--panel-2); }
+.feed .tm { color: var(--faint); font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 11.5px; }
+.feed .ic { text-align: center; }
+.feed .tx { overflow-wrap: anywhere; color: var(--text); }
+.feed .tx .tool { font-family: var(--mono); font-size: 11.5px; color: var(--accent); margin-right: 6px; }
+.feed li.say .tx { color: var(--muted); font-style: italic; }
+.feed li.user .tx { color: var(--info); }
+.feed li.spawn { background: var(--accent-soft); }
+.feed li.new { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } to { background: transparent; } }
+
+/* timeline */
+.filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+.filters button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 11px; cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.filters button.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+.filters input { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 4px 10px; min-width: 220px; margin-left: auto; }
+.tl { position: relative; }
+.tli { display: grid; grid-template-columns: 112px 110px minmax(0, 1fr); gap: 12px; padding: 9px 14px; border-top: 1px solid var(--line); cursor: pointer; }
+.tli:first-child { border-top: 0; }
+.tli:hover { background: var(--panel-2); }
+.tli .tm { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.tli .tt { font-weight: 550; overflow-wrap: anywhere; }
+.tli .bd { grid-column: 3; color: var(--muted); font-size: 13px; }
+
+/* verification */
+.matrix { border-collapse: separate; border-spacing: 3px; font-size: 12px; }
+.matrix th { color: var(--muted); font-weight: 600; padding: 2px 6px; text-align: left; }
+.matrix td.c { width: 34px; height: 22px; border-radius: 4px; text-align: center; font-weight: 700; font-size: 11px; }
+.matrix td.PASSED { background: var(--ok-soft); color: var(--ok); } .matrix td.FAILED { background: var(--bad-soft); color: var(--bad); }
+.matrix td.NOT_VERIFIABLE { background: var(--warn-soft); color: var(--warn); } .matrix td.none { background: var(--panel-2); }
+.rounds { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 10px; }
+.rounds button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+.rounds button.on { border-color: var(--accent); background: var(--accent-soft); }
+
+/* evidence table */
+table.ev { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.ev th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+table.ev td { padding: 8px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+table.ev tr.r { cursor: pointer; } table.ev tr.r:hover td { background: var(--panel-2); }
+table.ev td code { overflow-wrap: anywhere; }
+
+/* markdown */
+.md { overflow-wrap: anywhere; }
+.md h1 { font-size: 20px; margin: 4px 0 12px; } .md h2 { font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 18px 0 8px; }
+.md h3 { font-size: 14px; margin: 14px 0 6px; }
+.md p { margin: 6px 0; } .md ul, .md ol { margin: 6px 0; padding-left: 22px; } .md li { margin: 2px 0; }
+.md code { background: var(--panel-2); padding: 0 5px; border-radius: 4px; }
+.md pre { background: var(--panel-2); padding: 10px 12px; border-radius: 8px; overflow: auto; }
+.md pre code { background: none; padding: 0; }
+.md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; } .md td, .md th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.md blockquote { margin: 6px 0; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.md .ok { color: var(--ok); font-weight: 700; } .md .bad { color: var(--bad); font-weight: 700; } .md .warn { color: var(--warn); font-weight: 700; }
+
+.empty { padding: 26px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius); background: var(--panel); }
+.empty code { background: var(--panel-2); padding: 1px 6px; border-radius: 5px; }
+.muted { color: var(--muted); } .small { font-size: 12.5px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.subtabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.subtabs button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+.subtabs button.on { border-color: var(--accent); background: var(--accent-soft); }
+.findings { list-style: none; padding: 0; margin: 6px 0 0; font-size: 12.5px; }
+.findings li { padding: 3px 0; overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, 1fr); } .now { grid-template-columns: 1fr; } .agents { grid-template-columns: 1fr; }
+  .tli { grid-template-columns: 1fr; } .tli .bd { grid-column: 1; } main { padding: 14px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>smart-long-run</div>
+  <select id="run" aria-label="run"></select>
+  <span id="status"></span>
+  <span class="spacer"></span>
+  <span class="live" aria-live="polite"><i class="dot" id="dot"></i><span id="live">…</span></span>
+</header>
+<main id="app"><div class="empty">…</div></main>
+
+<script>
+"use strict";
+const I18N = {
+  en: { live: "live", updated: "updated", ago: "ago", reconnecting: "reconnecting…", noRuns: "No runs found.",
+    inProgress: "In progress", nextStep: "Next step", criteria: "Criteria", verification: "Verification", activeTime: "Active time",
+    tokens: "Tokens", integrity: "Integrity", clean: "clean", blocking: "blocking", round: "round", noRound: "no round recorded",
+    of: "of", noLimit: "no limit", overview: "Overview", agents: "Agents", timeline: "Timeline", evidence: "Evidence", contract: "Contract",
+    agentsNow: "Agents now", recent: "Recent", passed: "passed", failed: "failed", pending: "pending", disputed: "disputed",
+    attempts: "attempts", verifier: "verifier", manual: "manual check", never: "not run yet", conflict: "marked [x] but the latest verification round said",
+    stale: "record is for an earlier wording", active: "active", idle: "idle", events: "events", all: "All", log: "Diary", verify: "verify.mjs",
+    rounds: "Verification", spawns: "Spawns & user", spawnsShort: "agents", search: "Search…", noRounds: "No verification round recorded yet. After the independent verifier answers, record it:",
+    noEvidence: "No command criterion has been run yet:", noAgents: "No transcript of an attached session was found (session.mjs show).",
+    noLog: "Nothing logged yet.", byPhase: "By phase", byModel: "By model", phase: "Phase", model: "Model", time: "Time", sessions: "sessions",
+    cache: "cache read", subagent: "subagent", main: "main session", verdict: "Verdict per criterion", showAll: "full answer",
+    exit: "exit", when: "When", cmd: "Command", dur: "Duration", id: "Criterion", requirement: "req.", findings: "Findings", acked: "acknowledged",
+    phases: { contract: "Contract", gate: "Gate", plan: "Plan", execution: "Execution", verification: "Verification", rework: "Rework", report: "Report" },
+    status: { IN_PROGRESS: "in progress", WAITING_USER: "waiting for you", DONE: "done", PARTIAL: "partial", BLOCKED: "blocked", PAUSED: "paused" },
+    tail: "output tail", taskSpecific: "Criteria", budget: "budget", none: "none" },
+  pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
+    inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
+    tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
+    of: "de", noLimit: "sem limite", overview: "Visão geral", agents: "Agentes", timeline: "Linha do tempo", evidence: "Evidências", contract: "Contrato",
+    agentsNow: "Agentes agora", recent: "Recente", passed: "passaram", failed: "falharam", pending: "pendentes", disputed: "em disputa",
+    attempts: "tentativas", verifier: "verificador", manual: "checagem manual", never: "ainda não rodou", conflict: "marcado [x], mas a última rodada de verificação disse",
+    stale: "registro é de uma redação anterior", active: "ativo", idle: "parado", events: "eventos", all: "Tudo", log: "Diário", verify: "verify.mjs",
+    rounds: "Verificação", spawns: "Subagentes e usuário", spawnsShort: "agentes", search: "Buscar…", noRounds: "Nenhuma rodada de verificação registrada ainda. Quando o verificador independente responder, registre:",
+    noEvidence: "Nenhum critério de comando rodou ainda:", noAgents: "Nenhum transcript de sessão vinculada encontrado (session.mjs show).",
+    noLog: "Nada registrado ainda.", byPhase: "Por fase", byModel: "Por modelo", phase: "Fase", model: "Modelo", time: "Tempo", sessions: "sessões",
+    cache: "cache lido", subagent: "subagente", main: "sessão principal", verdict: "Veredito por critério", showAll: "resposta completa",
+    exit: "saída", when: "Quando", cmd: "Comando", dur: "Duração", id: "Critério", requirement: "req.", findings: "Achados", acked: "reconhecido",
+    phases: { contract: "Contrato", gate: "Gate", plan: "Plano", execution: "Execução", verification: "Verificação", rework: "Retrabalho", report: "Relatório" },
+    status: { IN_PROGRESS: "em andamento", WAITING_USER: "aguardando você", DONE: "concluído", PARTIAL: "parcial", BLOCKED: "bloqueado", PAUSED: "pausado" },
+    tail: "fim da saída", taskSpecific: "Critérios", budget: "orçamento", none: "nenhum" },
+};
+let T = I18N.en;
+const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
+const PHASE_ALIAS = { contrato: "contract", plano: "plan", execucao: "execution", "execução": "execution", verificacao: "verification", "verificação": "verification", retrabalho: "rework", relatorio: "report", "relatório": "report" };
+
+const ui = { runs: [], id: null, data: null, tab: location.hash.slice(1) || "overview", open: new Set(), filter: "all", q: "",
+  round: null, doc: "REQUEST.md", lastFetch: 0, connected: false, seen: new Set(), firstPaint: true };
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDur = (s) => { if (s == null) return "n/a"; s = Math.round(s); if (s < 60) return s + "s"; const m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? `${h}h${String(m % 60).padStart(2, "0")}` : `${m}m`; };
+const fmtTok = (n) => n == null ? "n/a" : n < 1000 ? String(n) : n < 1e6 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+const toDate = (s) => { if (s == null) return null; if (typeof s === "number") return new Date(s); const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/); if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)); const d = new Date(s); return isNaN(d) ? null : d; };
+const hhmm = (d, sec = false) => d ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(sec ? { second: "2-digit" } : {}) }) : "";
+const dayTime = (d) => { if (!d) return ""; const today = new Date().toDateString() === d.toDateString(); return today ? hhmm(d, true) : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + hhmm(d); };
+const ago = (ms) => { const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}min` : `${Math.floor(s / 3600)}h`; };
+const statusCls = (st) => ({ DONE: "ok", IN_PROGRESS: "info", WAITING_USER: "warn", PARTIAL: "warn", BLOCKED: "bad", PAUSED: "warn" }[st] || "");
+const verdictCls = (v) => ({ PASSED: "ok", FAILED: "bad", NOT_VERIFIABLE: "warn", APPROVED: "ok", REJECTED: "bad" }[v] || "");
+const verdictTxt = (v) => String(v || "").replace("_", " ");
+const MARK = { passed: "✓", failed: "!", pending: "·", disputed: "?" };
+const ICON = { tool: "⚙︎", say: "💬", user: "👤", spawn: "◆" };
+const TOOL_ICON = [[/bash|run_command|shell|exec/i, "›_"], [/read|view|cat/i, "📄"], [/write|edit|patch|apply/i, "✎"], [/grep|glob|search|find|ls/i, "🔍"], [/web|fetch|url|browser/i, "🌐"], [/todo|task|step|focus/i, "☑︎"], [/send_message|message/i, "✉︎"], [/question|ask/i, "❓"]];
+const toolIcon = (n) => (TOOL_ICON.find(([re]) => re.test(n)) || [0, "⚙︎"])[1];
+
+/* ---------- minimal markdown ---------- */
+function inline(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\b(PASSED|APPROVED|PASSOU|APROVADO)\b/g, '<span class="ok">$1</span>')
+    .replace(/\b(FAILED|REJECTED|FALHOU|REPROVADO)\b/g, '<span class="bad">$1</span>')
+    .replace(/\b(NOT VERIFIABLE)\b/g, '<span class="warn">$1</span>');
+}
+function md(src) {
+  const lines = String(src || "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
+  const out = []; let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue; }
+    const h = l.match(/^(#{1,4})\s+(.*)$/); if (h) { const n = Math.min(3, h[1].length); out.push(`<h${n}>${inline(h[2])}</h${n}>`); i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const row = (x) => x.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = row(l); i += 2; const body = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) body.push(row(lines[i++]));
+      out.push(`<table><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</table>`); continue;
+    }
+    if (/^\s*([-*+]|\d+\.)\s+/.test(l)) {
+      const ordered = /^\s*\d+\./.test(l); const items = [];
+      while (i < lines.length && (/^\s*([-*+]|\d+\.)\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        const t = lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, ""); const indent = /^\s{2,}/.test(lines[i]);
+        const cb = t.match(/^\[([ xX!?])\]\s+(.*)$/);
+        const body = cb ? `<span class="${{ x: "ok", X: "ok", "!": "bad", "?": "warn", " ": "" }[cb[1]]}">[${esc(cb[1])}]</span> ${inline(cb[2])}` : inline(t);
+        items.push(indent ? `<li style="margin-left:18px">${body}</li>` : `<li>${body}</li>`); i++;
+      }
+      out.push(ordered ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`); continue;
+    }
+    if (/^>\s?/.test(l)) { const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, "")); out.push(`<blockquote>${inline(buf.join(" "))}</blockquote>`); continue; }
+    if (!l.trim()) { i++; continue; }
+    const buf = []; while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*([-*+]|\d+\.)\s|>|\s*\|)/.test(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) buf.push(lines[i++]);
+    out.push(`<p>${inline(buf.join(" "))}</p>`);
+  }
+  return `<div class="md">${out.join("\n")}</div>`;
+}
+
+/* ---------- data ---------- */
+async function loadRuns() {
+  const r = await fetch("/api/runs"); ui.runs = await r.json();
+  const want = new URLSearchParams(location.search).get("run");
+  if (!ui.id || !ui.runs.some((x) => x.id === ui.id)) {
+    ui.id = (ui.runs.find((x) => x.id === want) || ui.runs.find((x) => x.status === "IN_PROGRESS") || ui.runs[0] || {}).id || null;
+  }
+  renderRunSelect();
+}
+async function loadRun() {
+  if (!ui.id) { $("#app").innerHTML = `<div class="empty">${esc(T.noRuns)}</div>`; return; }
+  const r = await fetch(`/api/run?id=${encodeURIComponent(ui.id)}`);
+  if (!r.ok) return;
+  const data = await r.json();
+  if (!ui.data || ui.data.language !== data.language) T = /^pt/i.test(data.language || navigator.language) ? I18N.pt : I18N.en;
+  document.documentElement.lang = T === I18N.pt ? "pt" : "en";
+  ui.data = data; ui.lastFetch = Date.now();
+  render();
+}
+function renderRunSelect() {
+  $("#run").innerHTML = ui.runs.map((r) => `<option value="${esc(r.id)}"${r.id === ui.id ? " selected" : ""}>${esc(r.run)} — ${esc(r.status)}</option>`).join("");
+}
+$("#run").addEventListener("change", (e) => { ui.id = e.target.value; ui.open.clear(); ui.round = null; ui.seen.clear(); ui.firstPaint = true;
+  history.replaceState(null, "", `?run=${encodeURIComponent(ui.id)}${location.hash}`); loadRun(); });
+
+function connect() {
+  const es = new EventSource("/events");
+  es.addEventListener("open", () => { ui.connected = true; tick(); });
+  es.addEventListener("error", () => { ui.connected = false; tick(); });
+  es.addEventListener("change", (e) => { try { if (JSON.parse(e.data).id === ui.id) loadRun(); } catch {} });
+  es.addEventListener("runs", (e) => { try { ui.runs = JSON.parse(e.data); renderRunSelect(); } catch {} });
+}
+function tick() {
+  const dot = $("#dot"); dot.className = "dot " + (ui.connected ? "on" : "bad");
+  $("#live").textContent = ui.connected ? `${T.live}${ui.lastFetch ? ` · ${T.updated} ${ago(ui.lastFetch)}${T.ago ? " " + T.ago : ""}` : ""}` : T.reconnecting;
+  document.querySelectorAll("[data-ago]").forEach((el) => { el.textContent = ago(+el.dataset.ago); });
+}
+setInterval(tick, 1000);
+setInterval(() => { if (!ui.connected) loadRun().catch(() => {}); }, 8000);
+
+/* ---------- render ---------- */
+function render() {
+  const d = ui.data; const s = d.summary;
+  $("#status").innerHTML = `<span class="pill ${statusCls(s.status)}">${esc(T.status[s.status] || s.status)}</span>`;
+  document.title = `${s.run || d.id} · ${s.criteria.passed}/${s.total} · smart-long-run`;
+  const scroll = window.scrollY;
+  const feeds = [...document.querySelectorAll(".feed")].map((f) => f.scrollTop);
+  $("#app").innerHTML = stepper(d) + nowCards(d) + kpis(d) + tabs(d) + `<div id="view">${view(d)}</div>`;
+  document.querySelectorAll(".feed").forEach((f, i) => { if (feeds[i] != null) f.scrollTop = feeds[i]; });
+  window.scrollTo(0, scroll);
+  bind();
+  ui.firstPaint = false;
+  tick();
+}
+function stepper(d) {
+  const raw = String(d.summary.phase || "").toLowerCase(); const cur = PHASE_ALIAS[raw] || raw;
+  const done = ["DONE", "PARTIAL", "BLOCKED"].includes(d.summary.status);
+  const idx = done ? PHASES.length : PHASES.indexOf(cur);
+  const times = {}; for (const p of d.usage?.phases || []) times[p.phase] = p;
+  return `<section class="stepper">${PHASES.map((p, i) => {
+    const cls = i < idx ? "done" : i === idx ? "cur" : "";
+    const t = times[p]; return `<div class="step ${cls}"><b>${esc(T.phases[p])}</b>${t ? `${fmtDur(t.active_s)} · ${fmtTok(t.tokens)}` : "&nbsp;"}</div>`;
+  }).join("")}</section>`;
+}
+function nowCards(d) {
+  return `<section class="now"><div class="card"><div class="label">${T.inProgress}</div><div>${inline(d.summary.in_progress || "—")}</div></div>
+    <div class="card"><div class="label">${T.nextStep}</div><div>${inline(d.summary.next_step || "—")}</div></div></section>`;
+}
+function budgetBar(frac) {
+  if (frac == null) return `<div class="bar"><i class="idle" style="width:100%"></i></div>`;
+  const cls = frac >= 1 ? "bad" : frac >= 0.8 ? "warn" : "accent";
+  return `<div class="bar"><i class="${cls}" style="width:${Math.min(100, frac * 100).toFixed(1)}%"></i></div>`;
+}
+function kpis(d) {
+  const s = d.summary, c = s.criteria, u = d.usage, tot = s.total || 1;
+  const last = d.rounds.at(-1);
+  const integ = s.integrity; const blocking = integ?.sealed ? integ.blocking : 0;
+  const limT = u?.limits?.time_s, limK = u?.limits?.tokens;
+  const wT = u?.window?.active_s, wK = u?.window?.tokens;
+  return `<section class="kpis">
+  <div class="card kpi"><div class="label">${T.criteria}</div><div class="big">${c.passed}<small> / ${s.total}</small></div>
+    <div class="sub">${c.failed ? `<span class="pill bad">${c.failed} ${T.failed}</span> ` : ""}${c.pending ? `${c.pending} ${T.pending}` : ""}${c.disputed ? ` · ${c.disputed} ${T.disputed}` : ""}</div>
+    <div class="bar"><i class="ok" style="width:${c.passed / tot * 100}%"></i><i class="bad" style="width:${c.failed / tot * 100}%"></i><i class="warn" style="width:${c.disputed / tot * 100}%"></i><i class="idle" style="width:${c.pending / tot * 100}%"></i></div></div>
+  <div class="card kpi"><div class="label">${T.verification}</div><div class="big">${last ? last.round : 0}<small> / ${esc(s.max_rounds)}</small></div>
+    <div class="sub">${last ? `<span class="pill ${verdictCls(last.final)}">${esc(last.final)}</span> ${last.failed.length ? esc(last.failed.join(", ")) : ""}` : esc(T.noRound)}</div></div>
+  <div class="card kpi"><div class="label">${T.activeTime}</div><div class="big">${fmtDur(u?.active_s)}${limT ? `<small> / ${fmtDur(limT)}</small>` : ""}</div>
+    <div class="sub">${limT ? `${Math.round(wT / limT * 100)}% ${T.budget}` : T.noLimit}</div>${budgetBar(limT ? wT / limT : null)}</div>
+  <div class="card kpi"><div class="label">${T.tokens}</div><div class="big">${fmtTok(u?.tokens)}${limK ? `<small> / ${fmtTok(limK)}</small>` : ""}</div>
+    <div class="sub">${u?.cache_read != null ? `${fmtTok(u.cache_read)} ${T.cache}` : ""}</div>${budgetBar(limK && wK != null ? wK / limK : null)}</div>
+  <div class="card kpi"><div class="label">${T.integrity}</div><div class="big">${integ?.sealed ? (blocking ? `<span style="color:var(--bad)">${blocking}</span>` : "✓") : "—"}</div>
+    <div class="sub">${integ?.sealed ? (blocking ? `${T.blocking}: ${esc(integ.violations.filter((v) => v.blocking).map((v) => v.id).slice(0, 3).join(", "))}` : T.clean) : esc("contract not sealed")}</div></div>
+  </section>`;
+}
+function tabs(d) {
+  const failed = d.summary.criteria.failed; const agents = d.activity.agents.length;
+  const items = [["overview", T.overview, ""], ["agents", T.agents, agents], ["timeline", T.timeline, ""], ["verification", T.verification, d.rounds.length],
+    ["evidence", T.evidence, d.evidence.length], ["contract", T.contract, ""]];
+  return `<nav class="tabs" role="tablist">${items.map(([k, l, n]) => `<button data-tab="${k}" class="${ui.tab === k ? "on" : ""}" role="tab">${esc(l)}${n !== "" ? `<span class="n${k === "overview" && failed ? " bad" : ""}">${n}</span>` : ""}</button>`).join("")}</nav>`;
+}
+function view(d) {
+  switch (ui.tab) {
+    case "agents": return agentsView(d);
+    case "timeline": return timelineView(d);
+    case "verification": return verificationView(d);
+    case "evidence": return evidenceView(d);
+    case "contract": return contractView(d);
+    default: return overview(d);
+  }
+}
+
+/* criteria */
+function verifierLine(d, id, round) {
+  const r = d.rounds.find((x) => x.round === round); if (!r?.text) return "";
+  const re = new RegExp(`^\\s*(?:[-*+]\\s*)?(?:\\*\\*)?${id}(?:\\*\\*)?\\b.*$`, "m");
+  const m = r.text.match(re); return m ? m[0].replace(/^\s*[-*+]\s*/, "") : "";
+}
+function criterionRow(d, c) {
+  const e = c.evidence; const v = c.verifier;
+  const conflict = c.status === "passed" && v && v.verdict !== "PASSED";
+  const open = ui.open.has("c:" + c.id);
+  const req = (c.text.match(/^\(([^)]*R\d[^)]*)\)/) || [])[1];
+  const text = c.text.replace(/^\((provisional|provisório|provisorio)\)\s*/i, "").replace(/^\([^)]*R\d[^)]*\)\s*[—-]?\s*/, "");
+  let ev = `<span class="muted">${T.manual}</span>`;
+  if (c.command) ev = e ? `<span class="pill ${e.exit === 0 ? "ok" : "bad"}">verify.mjs ${e.exit === 0 ? "✓" : "✗ " + T.exit + " " + e.exit}</span> <span>${e.duration_s}s · ${esc(dayTime(toDate(e.at)))}</span>${e.current ? "" : ` <span class="pill warn">${T.stale}</span>`}`
+    : `<span class="pill">${T.never}</span>`;
+  const hist = c.history.length ? `<span class="hist" title="${esc(c.history.map((h, i) => `r${i + 1}: ${h || "—"}`).join(" · "))}">${c.history.map((h) => `<i class="${h || ""}"></i>`).join("")}</span>` : "";
+  let more = "";
+  if (open) {
+    const tail = [...d.evidence].reverse().find((x) => x.id === c.id);
+    const vl = v ? verifierLine(d, c.id, v.round) : "";
+    more = `<div class="cmore">${vl ? `<div class="label" style="margin-top:4px">${T.verifier} · ${T.round} ${v.round}</div>${md(vl)}` : ""}
+      ${tail ? `<div class="label" style="margin-top:8px">${T.tail} · <code>${esc(tail.cmd)}</code></div><pre class="tail">${esc(tail.tail || "")}</pre>` : ""}
+      ${!vl && !tail ? `<div class="muted small">verify: ${inline(c.verify)}</div>` : ""}</div>`;
+  }
+  return `<div class="crow${conflict ? " conflict" : ""}" data-open="c:${esc(c.id)}">
+    <div class="mark ${c.status}">${MARK[c.status]}</div><div class="cid">${esc(c.id)}</div>
+    <div class="ctext"><div class="t">${inline(text)}${c.provisional ? ' <span class="pill warn">provisional</span>' : ""}</div>
+      <div class="chips">${c.command ? `<code title="${esc(c.command)}">${esc(c.command)}</code>` : ""}${ev}</div>
+      ${conflict ? `<div class="warnline">⚠ ${T.conflict} ${esc(verdictTxt(v.verdict))}</div>` : ""}</div>
+    <div class="cside">${req ? `<span class="pill accent">${esc(req)}</span>` : ""}${v ? `<span class="pill ${verdictCls(v.verdict)}" title="${T.verifier} r${v.round}">${T.verifier} ${v.verdict === "PASSED" ? "✓" : "✗"}</span>` : ""}${hist}${c.attempts ? `<span class="pill ${c.attempts >= 3 ? "bad" : "warn"}">${c.attempts} ${T.attempts}</span>` : ""}</div>
+    ${more}</div>`;
+}
+function criteriaBoard(d) {
+  if (!d.criteria.length) return `<div class="empty">DONE.md —</div>`;
+  return `<div class="crit">${d.criteria.map((c) => criterionRow(d, c)).join("")}</div>`;
+}
+
+/* agents */
+function agentMeta(d, a) {
+  const sub = (d.usage?.subagents || []).find((x) => x.id && x.id === a.id);
+  const active = a.last && Date.now() - a.last < 90_000;
+  const tokens = a.kind === "main" ? d.usage?.main_tokens : sub?.tokens;
+  return { sub, active, tokens, model: sub?.model };
+}
+function feedItem(e, key) {
+  const isNew = !ui.firstPaint && !ui.seen.has(key); ui.seen.add(key);
+  const name = e.kind === "tool" || e.kind === "spawn" ? `<span class="tool">${esc(e.name)}${e.model ? " → " + esc(e.model) : ""}</span>` : "";
+  const ic = e.kind === "tool" ? toolIcon(e.name) : ICON[e.kind] || "·";
+  return `<li class="${e.kind}${isNew ? " new" : ""}"><span class="tm">${esc(hhmm(new Date(e.ts), true))}</span><span class="ic">${ic}</span><span class="tx">${name}${esc(e.detail)}</span></li>`;
+}
+function agentCard(d, a, { compact = false, limit = 200 } = {}) {
+  const m = agentMeta(d, a);
+  const evs = a.events.filter((e) => !ui.q || (e.detail + " " + e.name).toLowerCase().includes(ui.q.toLowerCase())).slice(-limit).reverse();
+  return `<div class="agent${m.active ? " active" : ""}"><div class="ahead"><i class="dot${m.active ? " on" : ""}" style="margin-top:7px"></i>
+    <div style="min-width:0;flex:1"><div class="nm">${esc(a.kind === "main" ? T.main : a.label)}</div>
+    <div class="meta"><span>${esc(a.kind === "main" ? a.provider : (a.type || T.subagent))}</span>${m.model ? `<span>${esc(m.model)}</span>` : ""}${m.tokens != null ? `<span>${fmtTok(m.tokens)} tok</span>` : ""}
+      <span>${a.count} ${T.events}</span>${a.last ? `<span>${m.active ? T.active : T.idle} · <span data-ago="${a.last}">${ago(a.last)}</span></span>` : ""}</div></div></div>
+    <ul class="feed${compact ? " compact" : ""}">${evs.map((e, i) => feedItem(e, `${a.key}:${e.ts}:${e.name}:${e.detail.slice(0, 40)}`)).join("") || `<li><span></span><span></span><span class="tx muted">—</span></li>`}</ul></div>`;
+}
+function usageTables(d) {
+  const u = d.usage; if (!u) return "";
+  const ph = (u.phases || []).map((p) => `<tr><td>${esc(T.phases[PHASE_ALIAS[p.phase] || p.phase] || p.phase)}</td><td>${fmtDur(p.active_s)}</td><td>${fmtTok(p.tokens)}</td></tr>`).join("");
+  const bm = Object.entries(u.by_model || {}).sort((a, b) => (b[1].tokens || 0) - (a[1].tokens || 0)).map(([m, r]) => `<tr><td><code>${esc(m)}</code></td><td>${fmtTok(r.tokens)}</td><td>${fmtTok(r.cache_read)}</td></tr>`).join("");
+  return `<div class="grid2" style="grid-template-columns:1fr 1fr;margin-top:16px">
+    <div class="card"><h2>${T.byPhase}</h2><table class="ev"><tr><th>${T.phase}</th><th>${T.time}</th><th>${T.tokens}</th></tr>${ph || `<tr><td colspan=3 class="muted">—</td></tr>`}</table></div>
+    <div class="card"><h2>${T.byModel}</h2><table class="ev"><tr><th>${T.model}</th><th>${T.tokens}</th><th>${T.cache}</th></tr>${bm || `<tr><td colspan=3 class="muted">—</td></tr>`}</table></div></div>`;
+}
+function agentsView(d) {
+  const ag = d.activity.agents;
+  if (!ag.length) return `<div class="empty">${esc(T.noAgents)}</div>`;
+  const sorted = [...ag].sort((a, b) => (a.kind === "main" ? -1 : b.kind === "main" ? 1 : (b.last || 0) - (a.last || 0)));
+  return `<div class="filters"><input id="q" placeholder="${esc(T.search)}" value="${esc(ui.q)}"></div><div class="agents">${sorted.map((a) => agentCard(d, a)).join("")}</div>${usageTables(d)}`;
+}
+
+/* timeline */
+function timelineItems(d) {
+  const items = [];
+  for (const e of d.log) items.push({ kind: "log", at: toDate(e.at), title: e.title, body: e.body });
+  for (const e of d.evidence) items.push({ kind: "verify", at: toDate(e.at), title: `${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} · ${e.duration_s}s — ${e.cmd}`, body: "", tail: e.tail, ok: e.exit === 0 });
+  for (const r of d.rounds) items.push({ kind: "rounds", at: toDate(r.at), title: `${T.round} ${r.round} · ${r.by}${r.model ? " (" + r.model + ")" : ""}: ${r.final}${r.failed.length ? " (" + r.failed.join(", ") + ")" : ""}`, round: r.round, ok: r.final === "APPROVED" });
+  for (const a of d.activity.agents) for (const e of a.events) if (e.kind === "spawn" || e.kind === "user")
+    items.push({ kind: "spawns", at: new Date(e.ts), title: `${e.kind === "user" ? "👤" : "◆ " + e.name + (e.model ? " → " + e.model : "")} ${e.detail}`, body: "" });
+  return items.filter((x) => x.at).sort((a, b) => b.at - a.at);
+}
+const KIND_PILL = { log: ["", "log"], verify: ["info", "verify"], rounds: ["accent", "rounds"], spawns: ["", "spawnsShort"] };
+function timelineList(d, items) {
+  return `<div class="crit tl">${items.map((x, i) => {
+    const key = `t:${x.kind}:${+x.at}:${i}`; const open = ui.open.has(key);
+    const [cls, lab] = KIND_PILL[x.kind];
+    const pillCls = x.ok === false ? "bad" : x.ok === true && x.kind !== "log" ? "ok" : cls;
+    let body = "";
+    if (open && x.tail) body = `<pre class="tail">${esc(x.tail)}</pre>`;
+    else if (open && x.round) body = md(d.rounds.find((r) => r.round === x.round)?.text || "");
+    else if (x.body) body = open ? md(x.body) : esc(x.body.split("\n")[0].slice(0, 200));
+    return `<div class="tli" data-open="${key}"><div class="tm">${esc(dayTime(x.at))}</div><div><span class="pill ${pillCls}">${esc(T[lab])}</span></div><div class="tt">${inline(x.title)}</div>${body ? `<div class="bd">${body}</div>` : ""}</div>`;
+  }).join("") || `<div class="empty">${esc(T.noLog)}</div>`}</div>`;
+}
+function timelineView(d) {
+  let items = timelineItems(d);
+  if (ui.filter !== "all") items = items.filter((x) => x.kind === ui.filter);
+  if (ui.q) items = items.filter((x) => (x.title + " " + (x.body || "")).toLowerCase().includes(ui.q.toLowerCase()));
+  const f = [["all", T.all], ["log", T.log], ["verify", T.verify], ["rounds", T.rounds], ["spawns", T.spawns]];
+  return `<div class="filters">${f.map(([k, l]) => `<button data-filter="${k}" class="${ui.filter === k ? "on" : ""}">${esc(l)}</button>`).join("")}<input id="q" placeholder="${esc(T.search)}" value="${esc(ui.q)}"></div>${timelineList(d, items.slice(0, 400))}`;
+}
+
+/* verification */
+function verificationView(d) {
+  if (!d.rounds.length) return `<div class="empty">${esc(T.noRounds)}<br><br><code>node scripts/verification.mjs record ${esc(d.id)} --file answer.md</code></div>`;
+  const sel = d.rounds.find((r) => r.round === ui.round) || d.rounds.at(-1);
+  const head = `<tr><th></th>${d.rounds.map((r) => `<th title="${esc(r.at)}">r${r.round}</th>`).join("")}</tr>`;
+  const rows = d.criteria.map((c) => `<tr><th>${esc(c.id)}</th>${c.history.map((h) => `<td class="c ${h || "none"}" title="${esc(c.id)}: ${esc(h || "—")}">${h === "PASSED" ? "✓" : h === "FAILED" ? "✗" : h ? "?" : ""}</td>`).join("")}</tr>`).join("");
+  return `<div class="grid2" style="grid-template-columns:auto minmax(0,1fr)">
+    <div class="card"><h2>${T.verdict}</h2><table class="matrix">${head}${rows}</table></div>
+    <div class="card"><div class="rounds">${d.rounds.map((r) => `<button data-round="${r.round}" class="${r.round === sel.round ? "on" : ""}">${T.round} ${r.round} · <span class="pill ${verdictCls(r.final)}">${esc(r.final)}</span></button>`).join("")}</div>
+      <div class="muted small">${esc(sel.by)}${sel.model ? " · " + esc(sel.model) : ""} · ${esc(dayTime(toDate(sel.at)))} · <code>${esc(sel.file)}</code></div>${md(sel.text || "")}</div></div>`;
+}
+
+/* evidence */
+function evidenceView(d) {
+  if (!d.evidence.length) return `<div class="empty">${esc(T.noEvidence)} <code>node scripts/verify.mjs ${esc(d.id)}</code></div>`;
+  const rows = [...d.evidence].map((e, i) => ({ e, i })).reverse().map(({ e, i }) => {
+    const key = "e:" + i; const open = ui.open.has(key);
+    return `<tr class="r" data-open="${key}"><td>${esc(dayTime(toDate(e.at)))}</td><td><b>${esc(e.id)}</b></td><td><code>${esc(e.cmd)}</code></td><td><span class="pill ${e.exit === 0 ? "ok" : "bad"}">${e.exit}${e.timed_out ? " ⏱" : ""}</span></td><td>${e.duration_s}s</td></tr>` +
+      (open ? `<tr><td colspan="5"><pre class="tail">${esc(e.tail || "")}</pre></td></tr>` : "");
+  }).join("");
+  return `<div class="crit"><table class="ev"><tr><th>${T.when}</th><th>${T.id}</th><th>${T.cmd}</th><th>${T.exit}</th><th>${T.dur}</th></tr>${rows}</table></div>`;
+}
+
+/* contract */
+function contractView(d) {
+  const names = Object.keys(d.docs); if (!names.includes(ui.doc)) ui.doc = names[0];
+  const integ = d.summary.integrity;
+  const findings = integ?.sealed && integ.violations.length ? `<div class="card" style="margin-bottom:14px"><h2>${T.integrity} · ${T.findings}</h2><ul class="findings">${integ.violations.map((v) =>
+    `<li>${v.blocking ? "✖" : "⚠"} <code>${esc(v.id)}</code> — ${esc(v.detail)}${v.acked ? ` — <i>${T.acked}: ${esc(v.acked.reason)}</i>` : ""}</li>`).join("")}</ul></div>` : "";
+  return `${findings}<div class="subtabs">${names.map((n) => `<button data-doc="${esc(n)}" class="${n === ui.doc ? "on" : ""}">${esc(n)}</button>`).join("")}</div><div class="card">${md(d.docs[ui.doc] || "")}</div>`;
+}
+
+/* overview */
+function overview(d) {
+  const ag = [...d.activity.agents].sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 3);
+  const recent = timelineItems(d).slice(0, 12);
+  return `<div class="grid2"><div><h2>${T.criteria} <span class="pill">${d.summary.criteria.passed}/${d.summary.total}</span></h2>${criteriaBoard(d)}</div>
+    <div class="stack"><div><h2>${T.agentsNow}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
+    <div><h2>${T.recent}</h2>${timelineList(d, recent)}</div></div></div>`;
+}
+
+function bind() {
+  document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { ui.tab = b.dataset.tab; location.hash = ui.tab; render(); });
+  document.querySelectorAll("[data-open]").forEach((el) => el.onclick = (ev) => {
+    if (ev.target.closest("pre, a, .md")) return; const k = el.dataset.open; ui.open.has(k) ? ui.open.delete(k) : ui.open.add(k); render(); });
+  document.querySelectorAll("[data-filter]").forEach((b) => b.onclick = () => { ui.filter = b.dataset.filter; render(); });
+  document.querySelectorAll("[data-round]").forEach((b) => b.onclick = () => { ui.round = +b.dataset.round; render(); });
+  document.querySelectorAll("[data-doc]").forEach((b) => b.onclick = () => { ui.doc = b.dataset.doc; render(); });
+  const q = $("#q"); if (q) { q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); }; }
+}
+
+(async () => { try { await loadRuns(); await loadRun(); } catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; } connect(); })();
+</script>
+</body>
+</html>

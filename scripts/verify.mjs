@@ -14,7 +14,8 @@
  * Other criteria ("open README.md and …", a measurement) are listed as manual: verify them
  * yourself and through the independent verifier.
  *
- * This script never edits DONE.md: mark `[x]` / `[!]` from its output.
+ * This script never edits DONE.md: mark `[x]` / `[!]` from its output. Each run appends one entry to
+ * LOG.md (what ran, pass/fail, time), so the diary shows every verification without the agent writing it.
  * Timeout per command: --timeout, else config verification.command_timeout, else 900 s.
  * Exit code: 0 when every command run passed, 1 otherwise.
  * Node.js 18+, built-in modules only.
@@ -24,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { EVIDENCE_FILE } from "./guard.mjs";
-import { isMain, isoLocal, parseArgs } from "./lib.mjs";
+import { fmtLocal, isFile, isMain, isoLocal, parseArgs } from "./lib.mjs";
 import { parseDone } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
 
@@ -48,6 +49,23 @@ export function runCriterion(d, c, { timeoutS = 900 } = {}) {
   };
   fs.appendFileSync(path.join(d, EVIDENCE_FILE), JSON.stringify(rec) + "\n", "utf8");
   return rec;
+}
+
+/** One LOG.md entry for a verify run: the summary line, then one line per criterion. */
+export function logRun(d, results, failed) {
+  const f = path.join(d, "LOG.md");
+  const cmds = results.filter((r) => r.kind === "command");
+  if (!cmds.length || !isFile(f)) return;
+  const bad = cmds.filter((r) => r.record.exit !== 0).map((r) => `${r.record.id} (exit ${r.record.exit})`);
+  const lines = cmds.map(({ record: e }) => `- ${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} ${e.duration_s}s — \`${e.cmd}\``);
+  const manual = results.filter((r) => r.kind === "manual").map((r) => r.id);
+  if (manual.length) lines.push(`- manual (not run): ${manual.join(", ")}`);
+  const title = `verify.mjs: ${cmds.length - failed}/${cmds.length} passed` + (bad.length ? ` — failed: ${bad.join(", ")}` : "");
+  try {
+    fs.appendFileSync(f, `\n## ${fmtLocal()} — ${title}\n${lines.join("\n")}\n`, "utf8");
+  } catch {
+    /* the log is a convenience: never fail the verification over it */
+  }
 }
 
 /** { results: [{id, kind: 'command' | 'manual', record?}], failed } */
@@ -89,6 +107,7 @@ function main(argv) {
   let timeoutS = parseInt(a.timeout || cfgGet("verification.command_timeout", projectRoot(d), null) || 900, 10);
   if (!(timeoutS > 0)) timeoutS = 900;
   const { results, failed } = verify(d, ids, { timeoutS });
+  logRun(d, results, failed);
   if (a.json) {
     console.log(JSON.stringify({ dir: d, results, failed }, null, 2));
     return failed ? 1 : 0;

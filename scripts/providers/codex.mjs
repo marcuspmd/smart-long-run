@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
+import { sayEvent, toolEvent } from "./events.mjs";
 
 export const name = "codex";
 export const label = "Codex rollouts";
@@ -203,4 +204,33 @@ export function scan(file, since = null, until = null) {
       cache_write: write, cache_read: cached });
   }
   return { events, rows, lines, skipped };
+}
+
+/** [{ts, kind, name, detail}] — user messages, the agent's text and its tool calls (activity.mjs). */
+export function activity(file) {
+  const out = [];
+  let text;
+  try {
+    text = readRollout(file);
+  } catch {
+    return out;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const p = o?.payload;
+    const ts = Date.parse(o?.timestamp);
+    if (!p || typeof p !== "object" || Number.isNaN(ts)) continue;
+    if (o.type === "event_msg" && p.type === "user_message" && p.message) out.push(sayEvent(ts, p.message, "user"));
+    else if (o.type === "event_msg" && p.type === "agent_message" && p.message) out.push(sayEvent(ts, p.message));
+    else if (o.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call")) {
+      out.push(toolEvent(ts, p.name || "tool", p.arguments ?? p.input));
+    }
+  }
+  return out;
 }

@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isFile, readText } from "../lib.mjs";
+import { sayEvent, toolEvent } from "./events.mjs";
 
 export const name = "claude";
 export const label = "Claude Code transcripts";
@@ -110,4 +111,45 @@ export function scan(file, since = null, until = null) {
       cache_write: num("cache_creation_input_tokens"), cache_read: num("cache_read_input_tokens") });
   }
   return { events, rows: [...rows.values()], lines, skipped };
+}
+
+/** [{ts, kind, name, detail}] — the user's messages, the agent's text and its tool calls (activity.mjs). */
+export function activity(file) {
+  const out = [];
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return out;
+  }
+  const seen = new Set();
+  for (const line of text.split("\n")) {
+    if (!EVENT_RE.test(line)) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const ts = Date.parse(o.timestamp);
+    if (Number.isNaN(ts) || !o.message) continue;
+    const content = o.message.content;
+    if (o.type === "user") {
+      if (o.isMeta) continue;
+      if (typeof content === "string" && content.trim() && !content.startsWith("<")) out.push(sayEvent(ts, content, "user"));
+      else if (Array.isArray(content)) {
+        for (const b of content) if (b?.type === "text" && b.text?.trim() && !b.text.startsWith("<")) out.push(sayEvent(ts, b.text, "user"));
+      }
+      continue;
+    }
+    if (!Array.isArray(content)) continue;
+    for (const b of content) {
+      const k = b?.id || null;
+      if (k && seen.has(k)) continue;
+      if (k) seen.add(k);
+      if (b?.type === "text" && b.text?.trim()) out.push(sayEvent(ts, b.text));
+      else if (b?.type === "tool_use") out.push(toolEvent(ts, b.name, b.input));
+    }
+  }
+  return out;
 }

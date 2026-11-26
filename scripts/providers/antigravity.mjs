@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isFile, readText } from "../lib.mjs";
+import { sayEvent, toolEvent } from "./events.mjs";
 
 export const name = "antigravity";
 export const label = "Antigravity transcripts";
@@ -128,4 +129,34 @@ export function scan(file, since = null, until = null) {
       cache_write: 0, cache_read: o.cache_read_tokens || 0 });
   }
   return { events, rows: [...rows.values()], lines, skipped, untracked };
+}
+
+/** [{ts, kind, name, detail}] — user input, the agent's text and its tool calls (activity.mjs). */
+export function activity(file) {
+  const out = [];
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return out;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const ts = Date.parse(o?.created_at);
+    if (Number.isNaN(ts)) continue;
+    if (o.type === "USER_INPUT" && typeof o.content === "string") {
+      const m = o.content.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
+      out.push(sayEvent(ts, m ? m[1] : o.content, "user"));
+    } else if (o.type === "PLANNER_RESPONSE") {
+      if (typeof o.content === "string" && o.content.trim()) out.push(sayEvent(ts, o.content));
+      for (const t of o.tool_calls || []) if (t?.name) out.push(toolEvent(ts, t.name, t.args));
+    }
+  }
+  return out;
 }

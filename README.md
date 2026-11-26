@@ -133,6 +133,7 @@ Each run has its own folder under `.longrun/<slug>/` and **belongs to the sessio
 │   ├── usage.json       # sessions that own the run + phase snapshots
 │   ├── contract.lock.json  # the contract and test baseline sealed at the gate
 │   ├── evidence.jsonl   # what verify.mjs ran: command, exit code, time, output tail
+│   ├── verification/    # every independent verifier answer, verbatim (round-<n>.md) + rounds.jsonl
 │   └── archive/         # previous iterations of this slug
 └── other-task/          # another session's run: not held, not counted, not touched
 ```
@@ -144,6 +145,26 @@ node scripts/session.mjs show      # which sessions own the run
 ```
 
 A session that is not attached to a run is never held by the hook and never counted in its usage — including when a run was abandoned and nobody owns it any more.
+
+### Live dashboard
+
+```bash
+node scripts/dashboard.mjs --open &      # http://127.0.0.1:4777/ — every run of the project, live
+```
+
+One page instead of opening `STATE.md`, `DONE.md`, `LOG.md` and `evidence.jsonl` by hand, refreshed as the files and the agents' transcripts change:
+
+- **Overview:** phase stepper with time and tokens per phase, in progress / next step, budget bars, integrity, and the criteria board. Each criterion shows its `verify.mjs` result, the verdict of the latest verifier round and its history across rounds. An `[x]` the verifier rejected is flagged.
+- **Agents:** the main session and every subagent (the verifier included), each with a live feed of its commands, file reads and edits, messages and spawns, read from the transcripts by `activity.mjs`.
+- **Timeline:** the diary, every `verify.mjs` run (with the output tail), verification rounds, spawns and user messages, filterable and searchable.
+- **Verification:** criteria × rounds matrix, plus each verifier answer in full.
+- **Evidence** and **Contract** (REQUEST, SPEC, PLAN, REPORT and the integrity findings).
+
+It is read-only and listens on 127.0.0.1 only. `--snapshot` prints the same data as JSON.
+
+### Verification rounds
+
+The verifier's answer is never left in the chat: `verification.mjs record <state_dir> --file answer.md` keeps it in `verification/round-<n>.md` and applies it. Failed criteria become `[!]` with one more attempt, the round goes under "Independent verification" in `DONE.md`, `STATE.md` moves to `rework`, and `LOG.md` gets the failures. Marking `[x]` again without a new approved round is a blocking `rejected:D<n>` finding, and so is finishing with no round at all (`unreviewed`).
 
 ### Integrity checks
 

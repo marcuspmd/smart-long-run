@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDir, isFile, readText } from "../lib.mjs";
+import { sayEvent, toolEvent } from "./events.mjs";
 
 export const name = "gemini";
 export const label = "Gemini CLI session files";
@@ -144,4 +145,20 @@ export function scan(file, since = null, until = null) {
       output: num("output") + num("thoughts"), cache_write: 0, cache_read: cached });
   }
   return { events, rows, lines, skipped, untracked };
+}
+
+/** [{ts, kind, name, detail}] — user messages, the agent's text and its tool calls (activity.mjs). */
+export function activity(file) {
+  const out = [];
+  const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join(" ") : "");
+  for (const m of load(file).messages.values()) {
+    const ts = Date.parse(m.timestamp);
+    if (Number.isNaN(ts)) continue;
+    const t = textOf(m.content);
+    if (m.type === "user" && t.trim()) out.push(sayEvent(ts, t, "user"));
+    if (m.type !== "gemini") continue;
+    if (t.trim()) out.push(sayEvent(ts, t));
+    for (const c of m.toolCalls || []) if (c?.name) out.push(toolEvent(Date.parse(c.timestamp) || ts, c.name, c.args));
+  }
+  return out;
 }

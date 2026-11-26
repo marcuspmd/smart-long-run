@@ -36,6 +36,7 @@ import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
 import { fmtLocal, isDir, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
 import { parseDone, parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
+import { readRounds } from "./verification.mjs";
 
 export const LOCK_FILE = "contract.lock.json";
 export const EVIDENCE_FILE = "evidence.jsonl";
@@ -52,7 +53,7 @@ const SKIP_RE = new RegExp([
   String.raw`#\[ignore\]`,
   String.raw`markTest(?:Skipped|Incomplete)\(`,
 ].join("|"));
-const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified"]);
+const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified", "rejected", "unreviewed"]);
 
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const fileSha = (f) => {
@@ -362,6 +363,19 @@ export function check(d) {
     if (!e) found.push({ id: `unverified:${c.id}`, kind: "unverified", detail: `marked [x] but \`verify.mjs ${c.id}\` never ran its command` });
     else if (e.hash !== c.hash) found.push({ id: `unverified:${c.id}`, kind: "unverified", detail: "marked [x] but its last verify.mjs record is for an earlier wording" });
     else if (e.exit !== 0) found.push({ id: `unverified:${c.id}`, kind: "unverified", detail: `marked [x] but its last verify.mjs run exited ${e.exit}` });
+  }
+
+  // independent verification (verification.mjs record): the latest round has the last word
+  const last = readRounds(d).at(-1);
+  if (last) {
+    for (const c of crits) {
+      const v = last.verdicts?.[c.id];
+      if (c.status === "passed" && v && v !== "PASSED") {
+        found.push({ id: `rejected:${c.id}`, kind: "rejected", detail: `marked [x] but verification round ${last.round} said ${v.replace("_", " ")} (${last.file}) — fix it and record a new round` });
+      }
+    }
+  } else if (crits.length && crits.every((c) => c.status === "passed")) {
+    found.push({ id: "unreviewed", kind: "unreviewed", detail: "every criterion is [x] but no independent verification round was recorded (`verification.mjs record`)" });
   }
 
   const acks = new Map((lock.acks || []).map((a) => [a.id, a]));
