@@ -61,14 +61,27 @@ continua de onde parou
 /smart-long-run status     # where the current run stands
 ```
 
+`/goal` and `/grill-me` work in every agent. **Antigravity** has them natively and the skill calls them. Everywhere else the skill brings its own: [`references/goal.md`](references/goal.md) and [`references/grill-me.md`](references/grill-me.md). `bash scripts/install-commands.sh` installs them as slash commands in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`). Elsewhere, ask in plain words ("goal: …", "grill me on …"). `python3 scripts/env.py` shows what applies to the agent you are in:
+
+```
+environment: claude-code  (CLAUDECODE / CLAUDE_CODE_* set)
+/goal:       skill — follow references/goal.md (smart-long-run's own /goal) — also available as /goal (.claude/commands/goal.md)
+/grill-me:   skill — follow references/grill-me.md (smart-long-run's own /grill-me)
+subagents:   Agent tool — pass `model` from models.* (haiku | sonnet | opus | fable); inherit = omit it
+questions:   AskUserQuestion (≤ 4 per call, recommended option first)
+continuity:  Stop hook installed — keeps the run going while IN_PROGRESS
+models:      explore → haiku · mechanical → haiku · implement → sonnet · complex → opus · verifier → opus
+```
+
 ---
 
 ## Quick setup
 
 ```bash
-bash scripts/init.sh             # interactive: language, mode, detected test/lint/typecheck/build commands
-bash scripts/init.sh --defaults  # no questions
+bash scripts/init.sh             # interactive: language, mode, agent, review hooks, budget, git, commands
+bash scripts/init.sh --defaults --env claude-code --hooks review --budget-time 3h --unversioned   # no questions
 bash scripts/install-hook.sh     # Claude Code: Stop hook that keeps the run going until done (optional)
+bash scripts/install-commands.sh # Claude Code / Gemini CLI: /goal and /grill-me slash commands (optional)
 ```
 
 ---
@@ -118,10 +131,12 @@ python3 scripts/telemetry.py --decisions  # shows every decision made and why
 
 ### Lifecycle & Interoperability Hooks
 
-Configure hooks in `.ai/long-run.yml` to trigger skills or validation scripts at key moments:
-- **`post_grill_me`**: Automatically runs a skill (e.g. `smart-plan-review`) to validate the plan/contract immediately after `/grill-me`.
-- **`post_verification`**: Runs `smart-code-review` after independent verification.
-- **`telemetry`**: Logs decisions, rationales, and evidence to `telemetry.jsonl`.
+Configure hooks in `.ai/long-run.yml` to trigger skills or validation scripts at key moments (`init.sh --hooks review` sets the first three):
+- **`post_grill_me`** / **`post_plan`**: runs a skill (e.g. `smart-plan-review`) to validate the contract / plan.
+- **`post_verification`**: runs `smart-code-review` after independent verification.
+- `post_contract`, `pre_execution`, `post_execution`, `on_change_of_approach`, `on_decision`: any skill or shell command (commands run from the project root).
+
+Every hook trigger and every decision is recorded in `telemetry.jsonl` by `scripts/telemetry.py`. That needs no configuration.
 
 ### Usage and budget
 
@@ -141,6 +156,8 @@ Tokens = input + output + cache writes of the main session and every subagent, r
 ```yaml
 language: "pt-BR"
 mode: "auto"                      # auto | lean | full
+environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | other
+adapters: { goal: "auto", grill_me: "auto" }   # auto: native in Antigravity, the skill's own elsewhere
 
 limits:
   max_verification_rounds: 5
@@ -150,12 +167,12 @@ limits:
   max_tokens: 0                   # e.g. "5M"
   max_parallel_agents: 2
 
-models:                           # model per delegated task
-  explore: "flash-lite"
-  mechanical: "flash-lite"
-  implement: "flash"
-  complex: "pro"
-  verifier: "pro"
+models:                           # model per delegated task (init writes the defaults for the agent)
+  explore: "haiku"                # Antigravity / Gemini CLI: flash-lite
+  mechanical: "haiku"             #                           flash-lite
+  implement: "sonnet"             #                           flash
+  complex: "opus"                 #                           pro
+  verifier: "opus"                #                           pro
 
 verification:
   independent_verifier: true
@@ -172,8 +189,8 @@ always_criteria:
 
 hooks:
   post_grill_me: "smart-plan-review"  # skill or command to run after /grill-me
+  post_plan: "smart-plan-review"
   post_verification: "smart-code-review"
-  telemetry: "python3 scripts/telemetry.py"
 
 state:   { dir: ".longrun", per_run_dir: true, versioned: true, archive: true }
 git:     { commit_per_milestone: false }

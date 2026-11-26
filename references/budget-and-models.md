@@ -73,13 +73,23 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 Before **every** subagent spawn, classify the task and pass the model from config explicitly — never let a subagent silently inherit the main session's (usually most expensive) model.
 
-| Class        | Examples                                                                                                                                        | Default (`models.*`) | Antigravity `Model` |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------- |
-| `explore`    | locate files/functions, read and summarize docs or logs, "where is X used?", inventory a folder                                                 | `flash-lite`         | `flash_lite`        |
-| `mechanical` | renames, formatting, boilerplate from a clear template, run a command and report the output, update many call sites the same way                | `flash-lite`         | `flash_lite`        |
-| `implement`  | code or write a section against a clear spec and tests; ordinary bug fixes                                                                      | `flash`              | `flash`             |
-| `complex`    | architecture or data-model decisions, hard debugging (no reproducible cause yet), the retry after a CHANGE OF APPROACH, security-sensitive code | `pro`                | `pro`               |
-| `verifier`   | the independent verifier of phase 4                                                                                                             | `pro`                | `pro`               |
+Defaults per environment (init writes them for the agent chosen there; `python3 {baseDir}/scripts/env.py` shows the value to pass and warns on a mismatch):
+
+| Class | Claude Code (`model`) | Antigravity (`Model`) | Gemini CLI | Other |
+|---|---|---|---|---|
+| `explore` | `haiku` | `flash_lite` | `flash-lite` | `inherit` |
+| `mechanical` | `haiku` | `flash_lite` | `flash-lite` | `inherit` |
+| `implement` | `sonnet` | `flash` | `flash` | `inherit` |
+| `complex` | `opus` | `pro` | `pro` | `inherit` |
+| `verifier` | `opus` | `pro` | `pro` | `inherit` |
+
+| Class        | Examples |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `explore`    | locate files/functions, read and summarize docs or logs, "where is X used?", inventory a folder |
+| `mechanical` | renames, formatting, boilerplate from a clear template, run a command and report the output, update many call sites the same way |
+| `implement`  | code or write a section against a clear spec and tests; ordinary bug fixes |
+| `complex`    | architecture or data-model decisions, hard debugging (no reproducible cause yet), the retry after a CHANGE OF APPROACH, security-sensitive code |
+| `verifier`   | the independent verifier of phase 4 |
 
 In **Antigravity / Gemini CLI**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|"research", Role="...", Model="flash_lite"|"flash"|"pro", Prompt="...")`. When config has `"inherit"`, pass `Model="inherit"`. Subagents run in the background; the system notifies reactively on finish.
 
@@ -87,7 +97,7 @@ Rules:
 
 - **Log every spawn** in `LOG.md` with class, model and the reason when it is not obvious:
   `## 2026-11-15 14:05 — spawn (explore → flash-lite): map the payment module`
-- **Escalate one level** when a subagent's result is wrong, shallow or ignores the instructions (flash-lite → flash → pro), and log it: `spawn (implement → pro, escalated from flash): … — flash missed the rounding rule`. Do not escalate preemptively "to be safe".
+- **Escalate one level** when a subagent's result is wrong, shallow or ignores the instructions (haiku → sonnet → opus; flash-lite → flash → pro), and log it: `spawn (implement → pro, escalated from flash): … — flash missed the rounding rule`. Do not escalate preemptively "to be safe".
 - After a CHANGE OF APPROACH, delegated work on that criterion uses `complex`.
 - The verifier is never weaker than the model that did the work.
 - Do not delegate tiny things: a spawn costs a fresh context. A two-line edit or one grep is cheaper in the main session.

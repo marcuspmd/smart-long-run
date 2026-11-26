@@ -2,6 +2,19 @@
 
 The flow (contract → plan → execution → verification → rework → report) is the same everywhere. This file only covers the continuity mechanics of each environment.
 
+`python3 {baseDir}/scripts/env.py` prints them for the agent running right now: environment (from `$LONGRUN_ENV`, config `environment`, or detection — `CLAUDECODE` → Claude Code, `GEMINI_CLI=1` → Gemini CLI; Antigravity is never guessed, because an installed Antigravity CLI exports `ANTIGRAVITY_*` even inside other agents), where `/goal` and `/grill-me` come from, the subagent and question tools, the model value to pass, and warnings (e.g. `models.*` from another environment).
+
+## `/goal` and `/grill-me` everywhere
+
+| Environment | `/goal` | `/grill-me` |
+|---|---|---|
+| Antigravity | native command | native command |
+| Claude Code | skill protocol `references/goal.md` + Stop hook; `install-commands.sh` → `.claude/commands/goal.md` | skill protocol `references/grill-me.md`; `install-commands.sh` → `.claude/commands/grill-me.md` |
+| Gemini CLI | skill protocol; `install-commands.sh` → `.gemini/commands/goal.toml` | skill protocol; `install-commands.sh` → `.gemini/commands/grill-me.toml` |
+| Claude app, Codex, others | skill protocol (ask in plain words: "goal: …") | skill protocol ("grill me on …") |
+
+The installed commands are thin — they load the skill and point at the protocol — so their behaviour is the same as asking in plain words. `install-commands.sh` never overwrites a command file it did not write (e.g. a `/goal` you already have); `--user` installs for every project, `--uninstall` removes them. Force a choice with `adapters.goal` / `adapters.grill_me: native | skill`.
+
 ---
 
 ## Claude Code (terminal)
@@ -55,12 +68,14 @@ Ask the user (at init or the gate) before installing — it is their environment
 
 ---
 
-## Google Antigravity & Gemini CLI
+## Google Antigravity
 
-### Slash commands: `/goal` and `/grill-me`
+Set `environment: antigravity` at init (or `LONGRUN_ENV=antigravity`) — it is not detected automatically.
 
-- **`/goal <task>`**: Recommend or use when the user asks to run an autonomous, long-running or overnight task ("toca sozinho", "roda até o fim"). It signals the agent to be relentless and thorough, running to completion without prematurely stopping until the goal is fully achieved.
-- **`/grill-me [task]`**: Recommend or trigger during Phase 1 (Contract & Gate) when the task has complex design decisions, architectural tradeoffs, or ambiguous edge cases. It turns the gate into an interactive interview that grills the requirements, tests edge cases, and solidifies `SPEC.md` and `DONE.md` before coding starts.
+### Slash commands: `/goal` and `/grill-me` (native)
+
+- **`/goal <task>`**: use it when the user asks to run an autonomous, long-running or overnight task ("toca sozinho", "roda até o fim"); inside it, follow `references/goal.md` (gate, never stop while IN_PROGRESS, report).
+- **`/grill-me [task]`**: use it in phase 1 when the task has design decisions, tradeoffs or ambiguous edge cases; afterwards do the distill / gate / post hook steps of `references/grill-me.md`.
 
 ### Spawning subagents (`invoke_subagent`)
 
@@ -93,8 +108,14 @@ Antigravity natively manages subagents via the `invoke_subagent` tool:
 
 ---
 
+## Gemini CLI
+
+- `/goal` and `/grill-me`: the skill's protocols (`references/goal.md`, `grill-me.md`); `bash {baseDir}/scripts/install-commands.sh --env gemini-cli` exposes them as custom commands in `.gemini/commands/`.
+- Subagents: the CLI's delegation tool when present, with `model` from `models.*` (flash-lite / flash / pro); otherwise work in the main session and use the adversarial self-check for verification.
+- No Stop hook: continuity is the goal protocol plus the state files; "continua de onde parou" resumes.
+
 ## Other agents (Codex, Copilot)
 
 The skill is plain Markdown + bash/python scripts. Agents that support `SKILL.md` can run it as is; the Stop hook and token accounting are Claude Code–specific, but `scripts/status.py`, `usage.py` (time only) and `resources.py` work anywhere.
 
-**Gemini CLI models:** the default `models.*` are Gemini CLI aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). Aliases follow the latest release; pin a full ID (e.g. `gemini-3.8-flash`) only if you need a fixed version.
+**Models:** init writes `inherit` for unknown agents. In Antigravity and Gemini CLI the defaults are Gemini aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). Aliases follow the latest release; pin a full ID (e.g. `gemini-3.8-flash`) only if you need a fixed version.

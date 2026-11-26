@@ -1,28 +1,49 @@
 # Agent-guided init (`/smart-long-run init`)
 
-Triggered by "/smart-long-run init", "set up long run for this project", "configure smart-long-run". Do not just run the script blindly — survey, ask a few calibration questions, then write tailored files.
+Triggered by "/smart-long-run init", "set up long run for this project", "configure smart-long-run". Do not just run the script blindly — survey, ask the calibration questions, then write tailored files. A config already exists → say so, show the main values (`bash {baseDir}/scripts/load-config.sh`) and ask whether to reconfigure (`--force`) before going on.
 
 ## Step 1 — Survey (no questions yet)
 
-- Run `bash {baseDir}/scripts/init.sh --detect` to see the detected test/lint/typecheck/build commands. Check them: open `package.json` / `composer.json` / `pyproject.toml` / `Makefile` / CI files (`.github/workflows/*`) — CI usually has the real commands and the services they need.
-- Note the stack, whether it is a git repo, existing `.ai/` files (smart-code-review / smart-plan-review), `CLAUDE.md`, and anything that hints at conventions (docs/adr, CONTRIBUTING.md).
+- `bash {baseDir}/scripts/init.sh --detect` → detected test/lint/typecheck/build commands and the environment. Check them: open `package.json` / `composer.json` / `pyproject.toml` / `Makefile` / CI files (`.github/workflows/*`) — CI usually has the real commands and the services they need (database, docker compose, env vars).
+- `python3 {baseDir}/scripts/env.py` → which agent is running and what it offers (subagents, question tool, native `/goal`). Antigravity is never detected automatically — if you are Antigravity, you know it: answer accordingly in question 4.
+- Note the stack, whether it is a git repo, whether `.longrun/` is already in `.gitignore`, existing `.ai/` files (smart-code-review / smart-plan-review installed? — that decides the recommendation for the hooks question), `CLAUDE.md` / `GEMINI.md` / `AGENTS.md`, and anything that hints at conventions (docs/adr, CONTRIBUTING.md).
+- Memory Run History, if a memory already exists: what similar runs cost → the budget suggestion.
 
-## Step 2 — Ask (one round, ≤ 4 questions, recommended option first)
+## Step 2 — Ask (two rounds of ≤ 4, recommended option first)
 
-Present what you found in two lines, then ask with `AskUserQuestion` when available:
+Present what you found in two or three lines, then ask with the structured question tool `env.py` names (Claude Code `AskUserQuestion`, Antigravity `ask_question`; none → numbered options in the chat). Skip a question whose answer the survey already settled beyond doubt, and say so.
 
-1. **Language** for reports and state files (pt-BR / en).
-2. **Mode**: auto (recommended) / always lean / always full.
-3. **Commands**: confirm or correct the detected ones (and services they need).
-4. **Stop hook**: install for this project (personal), shared with the team, or not now.
+**Round 1 — how the runs work**
+
+1. **Language** for reports and state files: the user's language (recommended) / pt-BR / en.
+2. **Mode**: auto (recommended — lean unless the work spans sessions) / always lean / always full.
+3. **Commands**: confirm the detected ones, or correct them (and the services they need — these go to memory).
+4. **Agent**: the detected one (recommended) / Claude Code / Antigravity / Gemini CLI / other. It sets the default `models.*` (Claude Code haiku/sonnet/opus, Antigravity and Gemini CLI flash-lite/flash/pro, other inherit) and where `/goal` and `/grill-me` come from.
+
+**Round 2 — guard rails and integrations**
+
+5. **Review hooks**: `smart-plan-review` after `/grill-me` and the plan + `smart-code-review` after verification (recommended when those skills are installed) / none.
+6. **Default budget per run**: no limit (recommended without history) / a value from the Run History / a custom time and/or token limit. The gate of every run still confirms or changes it. Outside Claude Code only a time limit can be enforced — say so.
+7. **Run state in git**: commit `.longrun/` (recommended for teams — an auditable trail) / keep it local (added to `.gitignore`).
+8. **Continuity and commands** (multiSelect, per environment):
+   - Claude Code: Stop hook for this project (personal) / Stop hook shared with the team / install `/goal` and `/grill-me` slash commands / none now.
+   - Gemini CLI: install `/goal` and `/grill-me` slash commands / not now.
+   - Antigravity: nothing to ask — `/goal` and `/grill-me` are native; skip it.
+
+Optional, only if the user brings it up or the survey shows a clear need: extra `always_criteria` ("no new TODO without a ticket"), `max_parallel_agents` on a weak machine, `memory.auto_update: false`.
 
 ## Step 3 — Write
 
-1. `bash {baseDir}/scripts/init.sh --defaults --language <lang> --mode <auto|lean|full> [--no-auto-memory]` → `.ai/long-run.yml` with detected commands, and an (empty or seeded) `.ai/long-run-memory.md`. Edit the YAML only for what the flags do not cover: corrected commands, `always_criteria`, `state.versioned`, budget defaults, `models.*`, `limits.max_parallel_agents`.
+1. One command with every answer:
+   ```bash
+   bash {baseDir}/scripts/init.sh --defaults --language <lang> --mode <auto|lean|full> --env <claude-code|antigravity|gemini-cli|other> \
+     --hooks <review|none> [--budget-time 3h] [--budget-tokens 5M] [--unversioned] [--criterion "..."]... [--no-auto-memory] [--force]
+   ```
+   It writes `.ai/long-run.yml` (detected commands, models for the agent, hooks, budget, versioning), adds the state dir to `.gitignore` when unversioned, and creates or re-seeds `.ai/long-run-memory.md`. Edit the YAML only for what the flags do not cover: corrected commands, `limits.max_parallel_agents`, a model the user wants changed.
 2. Add to memory what the survey established (`write-memory.sh`): Project Commands with the services they need, Conventions & Constraints the user confirmed. Do not invent conventions — in a bare folder with no manifest, an empty memory is the expected result.
-3. If `state.versioned: false`, add the state dir to `.gitignore`.
-4. If the user chose the hook: `bash {baseDir}/scripts/install-hook.sh [--shared]`.
+3. Question 8: `bash {baseDir}/scripts/install-hook.sh [--shared]` and/or `bash {baseDir}/scripts/install-commands.sh --env <env>`.
+4. Check: `python3 {baseDir}/scripts/env.py` must print no WARNING; `bash {baseDir}/scripts/load-config.sh` shows the file.
 
 ## Step 4 — Close
 
-One short message: what was written, and how to use it — "say _toca sozinho até ficar pronto_ (or `/smart-long-run <task>`) and I'll run it end to end; `/smart-long-run status` shows where a run stands".
+One short message: what was written (config, memory, `.gitignore`, hook, commands), and how to use it — "say _toca sozinho até ficar pronto_ (or `/goal <task>`, `/smart-long-run <task>`) and I'll run it end to end; `/grill-me <task>` to align on the design first; `/smart-long-run status` shows where a run stands". If hooks or commands were installed in Claude Code, mention that a restart (or `/hooks`) may be needed.

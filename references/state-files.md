@@ -1,6 +1,6 @@
 # State files (`.longrun/`)
 
-`bash {baseDir}/scripts/new-run.sh <slug>` creates these from `assets/templates/`. Write their **content** in the configured `language`; keep the **structure** (keys, markers, headings) exactly as below — `scripts/status.py` and the Stop hook parse it.
+`bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates these from `assets/templates/`. Write their **content** in the configured `language`; keep the **structure** (keys, markers, headings) exactly as below — `scripts/status.py` and the Stop hook parse it.
 
 | File | Holds | Changes |
 |---|---|---|
@@ -13,7 +13,7 @@
 | `REPORT.md` | final report | phase 6 |
 | `usage.json` | sessions of the run, phase snapshots, end mark — machine-written by `scripts/usage.py` and the Stop hook | every checkpoint; never edit by hand |
 
-Finished runs are moved to `.longrun/archive/<timestamp>-<slug>/` by the next `new-run.sh` (when `state.archive: true`).
+A finished run is archived when `new-run.sh` starts the **same slug** again (when `state.archive: true`): to `.longrun/<slug>/archive/<timestamp>-<slug>/` with `state.per_run_dir: true` (default), to `.longrun/archive/<timestamp>-<slug>/` in flat mode. Runs with other slugs live side by side in `.longrun/`.
 
 ---
 
