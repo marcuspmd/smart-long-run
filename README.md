@@ -38,6 +38,14 @@ npx skills add marcuspmd/smart-long-run -g
 
 Or copy this folder to `.claude/skills/smart-long-run/` (project) or `~/.claude/skills/smart-long-run/` (global).
 
+The review hooks use two companion skills, [`smart-code-review`](https://github.com/marcuspmd/smart-code-review) and [`smart-plan-review`](https://github.com/marcuspmd/smart-plan-review). `init` offers to install the missing ones and to initialize them in the project; or do it yourself:
+
+```bash
+bash scripts/skills.sh status      # installed? initialized in this project?
+bash scripts/skills.sh install     # install the missing ones (--global for every project), then init them here
+bash scripts/skills.sh upgrade     # update smart-long-run and the installed companions (or: /smart-long-run upgrade)
+```
+
 **Requirements:** `bash` and **Node.js 18+**, with no `npm install` (the scripts use built-in modules only). Install Node from [nodejs.org](https://nodejs.org), with [nvm](https://github.com/nvm-sh/nvm) / [fnm](https://github.com/Schniz/fnm) on macOS and Linux, or `winget install OpenJS.NodeJS` on Windows. Scripts that need it stop with a clear message when `node` is missing.
 
 ---
@@ -80,8 +88,8 @@ models:      explore → haiku · mechanical → haiku · implement → sonnet �
 ## Quick setup
 
 ```bash
-bash scripts/init.sh             # interactive: language, mode, agent, review hooks, budget, git, commands
-bash scripts/init.sh --defaults --env claude-code --hooks review --budget-time 3h --unversioned   # no questions
+bash scripts/init.sh             # interactive: language, mode, agent, review skills + hooks, budget, git, commands
+bash scripts/init.sh --defaults --env claude-code --hooks review --companions install --budget-time 3h --unversioned   # no questions
 bash scripts/install-hook.sh     # Claude Code: Stop hook that keeps the run going until done (optional)
 bash scripts/install-commands.sh # Claude Code / Gemini CLI: /goal and /grill-me slash commands (optional)
 ```

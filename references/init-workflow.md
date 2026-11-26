@@ -6,7 +6,8 @@ Triggered by "/smart-long-run init", "set up long run for this project", "config
 
 - `bash {baseDir}/scripts/init.sh --detect` → detected test/lint/typecheck/build commands and the environment. Check them: open `package.json` / `composer.json` / `pyproject.toml` / `Makefile` / CI files (`.github/workflows/*`) — CI usually has the real commands and the services they need (database, docker compose, env vars).
 - `node {baseDir}/scripts/env.mjs` → which agent is running and what it offers (subagents, question tool, native `/goal`). Antigravity is never detected automatically — if you are Antigravity, you know it: answer accordingly in question 4.
-- Note the stack, whether it is a git repo, whether `.longrun/` is already in `.gitignore`, existing `.ai/` files (smart-code-review / smart-plan-review installed? — that decides the recommendation for the hooks question), `CLAUDE.md` / `GEMINI.md` / `AGENTS.md`, and anything that hints at conventions (docs/adr, CONTRIBUTING.md).
+- `bash {baseDir}/scripts/skills.sh status` → whether the companion skills smart-code-review and smart-plan-review are installed (project or global) and initialized in this project (`.ai/review.yml`, `.ai/plan-review.yml`). That decides question 5.
+- Note the stack, whether it is a git repo, whether `.longrun/` is already in `.gitignore`, other `.ai/` files, `CLAUDE.md` / `GEMINI.md` / `AGENTS.md`, and anything that hints at conventions (docs/adr, CONTRIBUTING.md).
 - Memory Run History, if a memory already exists: what similar runs cost → the budget suggestion.
 
 ## Step 2 — Ask (two rounds of ≤ 4, recommended option first)
@@ -22,7 +23,10 @@ Present what you found in two or three lines, then ask with the structured quest
 
 **Round 2 — guard rails and integrations**
 
-5. **Review hooks**: `smart-plan-review` after `/grill-me` and the plan + `smart-code-review` after verification (recommended when those skills are installed) / none.
+5. **Review skills and hooks**: `smart-plan-review` after `/grill-me` and the plan + `smart-code-review` after verification. Ask according to `skills.sh status`:
+   - one or both **not installed** → install them (this project / every project with `--global`) and initialize them here, with review hooks (recommended) / no review hooks.
+   - installed but **not initialized** here → initialize them here, with review hooks (recommended) / review hooks without init / none.
+   - installed and initialized → review hooks (recommended) / none.
 6. **Default budget per run**: no limit (recommended without history) / a value from the Run History / a custom time and/or token limit. The gate of every run still confirms or changes it. Outside Claude Code only a time limit can be enforced — say so.
 7. **Run state in git**: commit `.longrun/` (recommended for teams — an auditable trail) / keep it local (added to `.gitignore`).
 8. **Continuity and commands** (multiSelect, per environment):
@@ -37,8 +41,9 @@ Optional, only if the user brings it up or the survey shows a clear need: extra 
 1. One command with every answer:
    ```bash
    bash {baseDir}/scripts/init.sh --defaults --language <lang> --mode <auto|lean|full> --env <claude-code|antigravity|gemini-cli|other> \
-     --hooks <review|none> [--budget-time 3h] [--budget-tokens 5M] [--unversioned] [--criterion "..."]... [--no-auto-memory] [--force]
+     --hooks <review|none> [--companions <install|init|skip>] [--budget-time 3h] [--budget-tokens 5M] [--unversioned] [--criterion "..."]... [--no-auto-memory] [--force]
    ```
+   `--companions install` installs the missing companion skills (`npx skills add marcuspmd/<name>`) and runs each one's `init.sh --defaults` here; `init` only initializes the installed ones. For a global install run `bash {baseDir}/scripts/skills.sh install --global` before init.sh and pass `--companions init`. A failed install never undoes the config — say so and give the `skills.sh` command to retry. Each companion keeps its own agent-guided init (`/smart-code-review init`, `/smart-plan-review init`) for tailored rules: offer it in the closing message.
    It writes `.ai/long-run.yml` (detected commands, models for the agent, hooks, budget, versioning), adds the state dir to `.gitignore` when unversioned, and creates or re-seeds `.ai/long-run-memory.md`. Edit the YAML only for what the flags do not cover: corrected commands, `limits.max_parallel_agents`, a model the user wants changed.
 2. Add to memory what the survey established (`write-memory.sh`): Project Commands with the services they need, Conventions & Constraints the user confirmed. Do not invent conventions — in a bare folder with no manifest, an empty memory is the expected result.
 3. Question 8: `bash {baseDir}/scripts/install-hook.sh [--shared]` and/or `bash {baseDir}/scripts/install-commands.sh --env <env>`.
@@ -46,4 +51,4 @@ Optional, only if the user brings it up or the survey shows a clear need: extra 
 
 ## Step 4 — Close
 
-One short message: what was written (config, memory, `.gitignore`, hook, commands), and how to use it — "say _toca sozinho até ficar pronto_ (or `/goal <task>`, `/smart-long-run <task>`) and I'll run it end to end; `/grill-me <task>` to align on the design first; `/smart-long-run status` shows where a run stands". If hooks or commands were installed in Claude Code, mention that a restart (or `/hooks`) may be needed.
+One short message: what was written (config, memory, `.gitignore`, hook, commands, companion skills installed / initialized), and how to use it — "say _toca sozinho até ficar pronto_ (or `/goal <task>`, `/smart-long-run <task>`) and I'll run it end to end; `/grill-me <task>` to align on the design first; `/smart-long-run status` shows where a run stands". If hooks, commands or companion skills were installed, mention that a restart (or `/hooks`) may be needed. Later updates: `/smart-long-run upgrade` (`bash {baseDir}/scripts/skills.sh upgrade`).
