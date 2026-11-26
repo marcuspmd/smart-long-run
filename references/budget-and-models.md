@@ -73,13 +73,15 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 Before **every** subagent spawn, classify the task and pass the model from config explicitly — never let a subagent silently inherit the main session's (usually most expensive) model.
 
-| Class        | Examples                                                                                                                                        | Default (`models.*`) |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `explore`    | locate files/functions, read and summarize docs or logs, "where is X used?", inventory a folder                                                 | `flash-lite`         |
-| `mechanical` | renames, formatting, boilerplate from a clear template, run a command and report the output, update many call sites the same way                | `flash-lite`         |
-| `implement`  | code or write a section against a clear spec and tests; ordinary bug fixes                                                                      | `flash`              |
-| `complex`    | architecture or data-model decisions, hard debugging (no reproducible cause yet), the retry after a CHANGE OF APPROACH, security-sensitive code | `pro`                |
-| `verifier`   | the independent verifier of phase 4                                                                                                             | `pro`                |
+| Class        | Examples                                                                                                                                        | Default (`models.*`) | Antigravity `Model` |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------- |
+| `explore`    | locate files/functions, read and summarize docs or logs, "where is X used?", inventory a folder                                                 | `flash-lite`         | `flash_lite`        |
+| `mechanical` | renames, formatting, boilerplate from a clear template, run a command and report the output, update many call sites the same way                | `flash-lite`         | `flash_lite`        |
+| `implement`  | code or write a section against a clear spec and tests; ordinary bug fixes                                                                      | `flash`              | `flash`             |
+| `complex`    | architecture or data-model decisions, hard debugging (no reproducible cause yet), the retry after a CHANGE OF APPROACH, security-sensitive code | `pro`                | `pro`               |
+| `verifier`   | the independent verifier of phase 4                                                                                                             | `pro`                | `pro`               |
+
+In **Antigravity / Gemini CLI**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|"research", Role="...", Model="flash_lite"|"flash"|"pro", Prompt="...")`. When config has `"inherit"`, pass `Model="inherit"`. Subagents run in the background; the system notifies reactively on finish.
 
 Rules:
 

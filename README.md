@@ -54,7 +54,9 @@ continua de onde parou
 ### Slash commands
 
 ```
-/smart-long-run <task>
+/goal <task>               # run unattended until fully achieved
+/grill-me [task]           # interactive interview to align on design decisions and edge cases
+/smart-long-run <task>     # run autonomous task with smart-long-run contract
 /smart-long-run init       # agent-guided project setup
 /smart-long-run status     # where the current run stands
 ```

@@ -1,6 +1,6 @@
 ---
 name: smart-long-run
-description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, a plan, test-first execution, independent verification with evidence, rework until every criterion passes, and resumable state in .longrun/, optional time/token budgets with a usage log, a model chosen per delegated task and a cap on parallel work, with per-project config (.ai/long-run.yml) and memory (.ai/long-run-memory.md). Use when the user wants Claude to work on its own until it's finished — "toca sozinho", "roda até ficar pronto", "só para quando estiver done", "trabalha por horas", "faz de ponta a ponta sem mim", "keep going until the tests pass", "run this to completion", "com limite de 3 horas", "gasta no máximo 2M tokens" — or hands over a big task (feature, migration, research, document, modeling) expecting the finished, checked result; whenever a .longrun/ folder exists or the user says "continua de onde parou" / "resume the run"; and for "/smart-long-run init" or "/smart-long-run status". Not for quick questions or one-step edits.
+description: Runs a long, autonomous task end to end until it is verifiably done — a requirements + done-criteria contract agreed up front, a plan, test-first execution, independent verification with evidence, rework until every criterion passes, and resumable state in .longrun/, optional time/token budgets with a usage log, a model chosen per delegated task and a cap on parallel work, with per-project config (.ai/long-run.yml) and memory (.ai/long-run-memory.md). Use when the user wants Claude, Gemini or Antigravity to work on its own until it's finished — "/goal", "toca sozinho", "roda até ficar pronto", "só para quando estiver done", "trabalha por horas", "faz de ponta a ponta sem mim", "keep going until the tests pass", "run this to completion", "com limite de 3 horas", "gasta no máximo 2M tokens" — or hands over a big task (feature, migration, research, document, modeling) expecting the finished, checked result; whenever a .longrun/ folder exists or the user says "continua de onde parou" / "resume the run"; when aligning requirements and design via "/grill-me"; and for "/smart-long-run init" or "/smart-long-run status". Not for quick questions or one-step edits.
 license: MIT
 metadata:
   version: "1.1.0"
@@ -24,7 +24,8 @@ Respond and write the state files in the configured `language` (default: the use
 
 | The user says | What happens |
 |---|---|
-| "toca sozinho até ficar pronto", "run this to completion", "keep going until the tests pass", a big task with "vou sair" | New run: phases 1–6 below |
+| "/goal <task>", "toca sozinho até ficar pronto", "run this to completion", "keep going until the tests pass", a big task with "vou sair" | New run: phases 1–6 below (long unattended execution) |
+| "/grill-me [task]", "me questione sobre os requisitos", "interview me on the plan" | Phase 1 Contract & Gate: interactive interview to stress-test requirements and design decisions before locking the contract |
 | "continua de onde parou", "resume the run", or a `.longrun/` folder exists | Resume: phase 0 |
 | "/smart-long-run init", "set up long run for this project" | Agent-guided setup — `references/init-workflow.md` |
 | "/smart-long-run status", "where is the run?" | `python3 {baseDir}/scripts/status.py` and a two-line summary |
@@ -73,6 +74,12 @@ Details, formats and examples: `references/budget-and-models.md`.
 - **Usage log.** `usage.py` measures active time and tokens (input + output + cache writes; cache reads shown apart) of the main session and every subagent, from the Claude Code transcripts. Each check logs phase changes and budget alerts in `LOG.md`; the report gets the full table (by phase, model, subagent). Outside Claude Code: time only.
 - **Budget (optional).** `budget_time` / `budget_tokens` in `STATE.md`, default from config, confirmed at the gate. `--check` says `OK`, `WARN` (≥ 80%) or `EXCEEDED`. **WARN → wrap up**: finish the current task, start no new milestone, verify what exists, prepare the report. **EXCEEDED → pause** at the next clean point: `status: PAUSED`, `stop_reason: time_limit|token_limit`, precise "Next step", REPORT with status PAUSED. Checks run between steps, so a run can overshoot by about one step.
 - **Model per task.** Before every subagent spawn, classify it — `explore`, `mechanical`, `implement`, `complex`, `verifier` — and pass `model` explicitly from `models.*` (default flash-lite / flash-lite / flash / pro / pro — Gemini CLI aliases). Log it: `spawn (explore → flash-lite): <task>`. Escalate one level when a result comes back wrong or shallow; `complex` after a change of approach; the verifier is never weaker than what did the work. Do not delegate tiny things.
+- **Spawning subagents (`invoke_subagent`):** In Antigravity / Gemini CLI, spawn workers via `invoke_subagent`:
+  - `TypeName`: `"self"` (inherits full tools, edits code, runs commands) or `"research"` (read-only search and codebase inspection).
+  - `Role`: 2-5 word job title (e.g. `'Codebase Explorer'`, `'Feature Implementer'`, `'Independent Verifier'`).
+  - `Model`: Map from `models.*` config (`flash-lite` → `"flash_lite"`, `flash` → `"flash"`, `pro` → `"pro"`, `inherit` → `"inherit"`).
+  - `Prompt`: Actionable prompt with concrete file paths and criteria.
+  - Subagents run asynchronously in the background; the system notifies reactively upon completion (no busy polling).
 - **Machine load.** Before a parallel batch run `python3 {baseDir}/scripts/resources.py`; never more than its `parallel: N` subagents at once (default cap `limits.max_parallel_agents: 2`; wait for a completion before launching another). Heavy commands — full suite, build, docker, e2e, installs — one at a time and never alongside a subagent that may run one. Cap test-runner workers, no watchers, and stop every background process you started.
 
 ## Phase 0 — Load context, then resume or start
@@ -96,7 +103,14 @@ Paste the request, verbatim, into `REQUEST.md`. Then write `SPEC.md` and `DONE.m
 
 Always add the "Nothing broken" criteria that apply: the project commands from config/memory (test, lint, typecheck, build), every `always_criteria` entry, and "no file outside the scope changed without a log entry". If verify methods need a variable or a service (a non-default interpreter, a database), define it once under `## Environment` in `SPEC.md` and reference it from the criteria.
 
-**The gate.** Present to the user, at once: a summary of the contract (requirements, out of scope, done criteria) and **every** question that would change the work — with `AskUserQuestion` when available (up to 4 per call, each with options, recommended first). One round; a second only for questions that depend on answers to the first. Also ask, when relevant: the **time/token budget** (config default, or a value suggested from the memory Run History of similar runs; "no limit" is a valid answer), installing dependencies, committing, where to deliver, and (Claude Code, multi-hour task, hook not installed) whether to install the Stop hook. Record the approval in `STATE.md` (`gate: approved`, `budget_time`, `budget_tokens`) and `LOG.md`.
+**Interactive alignment with `/grill-me`:**
+When the request has architectural decisions, multiple valid technical paths, ambiguous edge cases, or tradeoffs, **recommend or trigger `/grill-me`** before locking the contract. Use `/grill-me` (or structured questions via `ask_question`) as an interactive interview to grill the design:
+- Probe non-obvious failure modes and boundary conditions.
+- Clarify data models, API signatures, error handling conventions, and performance constraints.
+- Challenge assumptions before they become rework cycles.
+Once aligned, distill the decisions directly into `SPEC.md` and approved criteria in `DONE.md`.
+
+**The gate.** Present to the user, at once: a summary of the contract (requirements, out of scope, done criteria) and **every** question that would change the work — with `AskUserQuestion` / `ask_question` when available (up to 4 per call, each with options, recommended first). One round; a second only for questions that depend on answers to the first. Also ask, when relevant: the **time/token budget** (config default, or a value suggested from the memory Run History of similar runs; "no limit" is a valid answer), installing dependencies, committing, where to deliver, and (Claude Code, multi-hour task, hook not installed) whether to install the Stop hook. Record the approval in `STATE.md` (`gate: approved`, `budget_time`, `budget_tokens`) and `LOG.md`. For overnight or unattended runs, recommend the user activate `/goal` so the session remains relentlessly focused until complete.
 
 **User not present** ("vou sair", scheduled session, unanswered question): do not stall. Take the most reasonable reading, write the choices as assumptions in `SPEC.md` marked `(assumed, no gate)`, mark your criteria `(provisional)`, set `gate: assumed`, and go straight on to the plan/execution (the `phase` field is informative — skip values that do not apply). The final report puts these assumptions at the top for review.
 
@@ -119,7 +133,7 @@ For each task:
 
 Discipline during the loop:
 - **Scope:** found something necessary that is not in SPEC? Indispensable for the done criteria → do it and log it as a deviation. Merely "nice to have" → add it under "Out-of-scope ideas" in `SPEC.md` and do not do it.
-- **Context:** on big tasks, delegate broad exploration or independent subtasks to subagents (when available) and keep only the conclusions. The main context is for deciding, not for storing file dumps. Every spawn follows "Model per task" and "Machine load" above.
+- **Context:** on big tasks, delegate broad exploration or independent subtasks to subagents (when available via `invoke_subagent` or your environment's delegation tool) and keep only the conclusions. The main context is for deciding, not for storing file dumps. Every spawn follows "Model per task" and "Machine load" above.
 - **Budget:** at `WARN`, stop opening new work; at `EXCEEDED`, pause (see above) — never skip verification of what is finished to squeeze in one more task.
 - **Visible progress:** update the task list; do not narrate each step in the chat.
 
@@ -128,7 +142,7 @@ Discipline during the loop:
 When every task is done, verify **all** criteria in `DONE.md`, not only the ones you touched last.
 
 1. Run every verification method yourself and record the evidence (command output, file excerpt, measurement) in `DONE.md` next to the criterion.
-2. Then **call an independent verifier** (`verification.independent_verifier`): a subagent that did not watch the work, spawned with `model: models.verifier`, with the prompt in `references/verifier.md`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md` and access to the artifacts, judges every criterion with its own evidence, and checks whether anything the user asked for has no requirement. The reason: whoever did the work tends to see what they meant to do, not what they did.
+2. Then **call an independent verifier** (`verification.independent_verifier`): a subagent that did not watch the work, spawned via `invoke_subagent` (Antigravity: `invoke_subagent(TypeName="self", Role="Independent Verifier", Model=models.verifier, Prompt=...)`) with `model: models.verifier`, with the prompt in `references/verifier.md`. It gets `REQUEST.md`, `SPEC.md`, `DONE.md` and access to the artifacts, judges every criterion with its own evidence, and checks whether anything the user asked for has no requirement. The reason: whoever did the work tends to see what they meant to do, not what they did.
 3. No subagents available: do the adversarial self-check described in that same file — re-run commands from scratch (never trust earlier output), open the final files instead of remembering them, and in documents check the summary's superlatives ("the only…", "the cheapest…") first.
 4. Finally (`verification.reread_request`), re-read `REQUEST.md` one last time, sentence by sentence, against the delivered result (not against SPEC). It is your last safety net for a buried requirement that slipped past phase 1.
 
@@ -168,9 +182,15 @@ If an approved criterion proves wrong or impossible (contradictory requirement, 
 3. **Clean up**: stop every background process you started (dev servers, watchers) — `LOG.md` has their PIDs.
 4. **Archive**: nothing to do now — the run stays in `.longrun/` so the user can read it, and the next `new-run.sh` moves it to `.longrun/archive/<timestamp>-<slug>/`. If `state.versioned: false` and the state dir is not in `.gitignore`, add it.
 
-## Environment: Claude Code vs. app
+## Environment: Antigravity, Gemini CLI vs. Claude Code
 
 The flow is the same; what changes is the mechanics of continuing for a long time — details in `references/environments.md`:
+- **Google Antigravity & Gemini CLI**:
+  - Slash command `/goal`: Recommend or use when starting long-running or overnight tasks to execute until full achievement without stopping prematurely.
+  - Slash command `/grill-me`: Recommend or use during Phase 1 (Contract & Gate) for an interactive interview to probe edge cases and resolve design decisions before locking the contract.
+  - Subagents: Spawn with `invoke_subagent` (`TypeName`: `"self"` or `"research"`, `Role`: 2-5 word description, `Model`: `flash_lite` / `flash` / `pro` mapped from `models.*`). Reactive notifications wake up execution without busy polling.
+  - Interactive gate: Use `ask_question` for structured multiple-choice questions when available.
+  - State files in `.longrun/` ensure persistence across session compaction (`/compact`) or restarts.
 - **Claude Code**: an optional `Stop` hook (`scripts/install-hook.sh`) keeps Claude from ending its turn while the run is IN_PROGRESS with open criteria, with a guard against infinite loops — and makes it pause the run once the budget is exceeded. Token usage comes from the session transcripts.
 - **Claude app (cloud/desktop)**: task list for progress, `SendUserMessage` for what the user must read when not watching, and — if the task outlives a session — a scheduled continuation that reads `.longrun/STATE.md`. Usage is time only (no transcripts → no token budget).
 

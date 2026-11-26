@@ -2,6 +2,16 @@
 
 Use this prompt when spawning a subagent in phase 4, with `model` set to `models.verifier` (default `pro`; never weaker than the model that did the work) and logged as `spawn (verifier → <model>)`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Ask it to answer in the configured `language`.
 
+In **Antigravity / Gemini CLI**, spawn the verifier using `invoke_subagent`:
+```python
+invoke_subagent(
+    TypeName="self",
+    Role="Independent Verifier",
+    Model="pro",  # mapped from models.verifier
+    Prompt="""You are an independent verifier... [prompt below]"""
+)
+```
+
 ---
 
 ```

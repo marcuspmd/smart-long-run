@@ -27,7 +27,7 @@ def user(dt):
     return {"type": "user", "timestamp": iso(dt), "message": {"role": "user", "content": "x"}}
 
 
-def assistant(dt, mid, model="claude-sonnet-5-5", i=10, o=100, cw=1000, cr=5000):
+def assistant(dt, mid, model="flash", i=10, o=100, cw=1000, cr=5000):
     return {"type": "assistant", "timestamp": iso(dt),
             "message": {"id": mid, "model": model, "role": "assistant",
                         "usage": {"input_tokens": i, "output_tokens": o,

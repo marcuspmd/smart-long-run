@@ -55,7 +55,45 @@ Ask the user (at init or the gate) before installing — it is their environment
 
 ---
 
-## Other agents (Codex, Gemini CLI, Copilot)
+## Google Antigravity & Gemini CLI
+
+### Slash commands: `/goal` and `/grill-me`
+
+- **`/goal <task>`**: Recommend or use when the user asks to run an autonomous, long-running or overnight task ("toca sozinho", "roda até o fim"). It signals the agent to be relentless and thorough, running to completion without prematurely stopping until the goal is fully achieved.
+- **`/grill-me [task]`**: Recommend or trigger during Phase 1 (Contract & Gate) when the task has complex design decisions, architectural tradeoffs, or ambiguous edge cases. It turns the gate into an interactive interview that grills the requirements, tests edge cases, and solidifies `SPEC.md` and `DONE.md` before coding starts.
+
+### Spawning subagents (`invoke_subagent`)
+
+Antigravity natively manages subagents via the `invoke_subagent` tool:
+
+- **Parameters**:
+  - `TypeName`: `"self"` (inherits parent configuration, full file/shell access — used for implementation and verification) or `"research"` (read-only search and codebase inspection).
+  - `Role`: 2–5 word description (e.g. `'Codebase Explorer'`, `'Feature Implementer'`, `'Independent Verifier'`).
+  - `Model`: Map from `models.*`:
+    - `models.explore: "flash-lite"` → `Model: "flash_lite"`
+    - `models.mechanical: "flash-lite"` → `Model: "flash_lite"`
+    - `models.implement: "flash"` → `Model: "flash"`
+    - `models.complex: "pro"` → `Model: "pro"`
+    - `models.verifier: "pro"` → `Model: "pro"`
+    - `"inherit"` → `Model: "inherit"`
+  - `Prompt`: Comprehensive, self-contained task instructions with explicit file paths and acceptance criteria.
+- **Reactive wakeup**: Subagents run asynchronously in the background. Do **not** poll in a loop; the system automatically wakes the main agent when a subagent finishes or sends a message.
+- **Concurrency**: Check `python3 {baseDir}/scripts/resources.py` before batch launches to obey `limits.max_parallel_agents`.
+- **Logging**: Log every spawn in `LOG.md`:
+  `## 2026-11-26 10:15 — spawn (explore → flash-lite): map module dependencies`
+- **Verifier**: In Phase 4, spawn the independent verifier with `invoke_subagent(TypeName="self", Role="Independent Verifier", Model="pro", Prompt=...)`.
+
+### Interactive gate (`ask_question`)
+
+- Use `ask_question` at Phase 1 gate for structured multiple-choice decisions (up to 4 per call, recommended answer prefixed with `(Recommended)`).
+
+### State and continuity
+
+- All progress is anchored in `.longrun/STATE.md`. If the context window fills up, `/compact` summarizes the session while leaving the file state intact for seamless continuation.
+
+---
+
+## Other agents (Codex, Copilot)
 
 The skill is plain Markdown + bash/python scripts. Agents that support `SKILL.md` can run it as is; the Stop hook and token accounting are Claude Code–specific, but `scripts/status.py`, `usage.py` (time only) and `resources.py` work anywhere.
 

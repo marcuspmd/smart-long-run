@@ -42,7 +42,7 @@ class MeasureTest(ProjectCase):
         self.assertEqual(r["source"], "transcripts")
         self.assertEqual(r["tokens"], 1110)  # input + output + cache writes, once
         self.assertEqual(r["cache_read"], 5000)
-        self.assertEqual(r["by_model"]["claude-sonnet-5-5"]["tokens"], 1110)
+        self.assertEqual(r["by_model"]["flash"]["tokens"], 1110)
 
     def test_only_counts_since_started(self):
         self.write_state(started=T0)
@@ -61,8 +61,8 @@ class MeasureTest(ProjectCase):
 
     def test_subagents_are_counted_and_listed(self):
         self.write_state()
-        self.write_transcript("s1", [user(T0 + minutes(1)), assistant(T0 + minutes(2), "main", model="claude-opus-5-5")])
-        self.write_transcript("s1", [user(T0 + minutes(2)), assistant(T0 + minutes(5), "sub", model="claude-haiku-5-5",
+        self.write_transcript("s1", [user(T0 + minutes(1)), assistant(T0 + minutes(2), "main", model="pro")])
+        self.write_transcript("s1", [user(T0 + minutes(2)), assistant(T0 + minutes(5), "sub", model="flash-lite",
                                                                       i=0, o=50, cw=0)],
                               subagent="abc", meta={"agentType": "Explore", "description": "map module"})
         self.register("s1")
@@ -72,9 +72,9 @@ class MeasureTest(ProjectCase):
         self.assertEqual(len(r["subagents"]), 1)
         s = r["subagents"][0]
         self.assertEqual((s["description"], s["type"], s["model"], s["tokens"]),
-                         ("map module", "Explore", "claude-haiku-5-5", 50))
+                         ("map module", "Explore", "flash-lite", 50))
         self.assertAlmostEqual(s["duration_s"], 180, delta=1)
-        self.assertIn("| map module | Explore | claude-haiku-5-5 | 50 | 3m |", usage.markdown(r))
+        self.assertIn("| map module | Explore | flash-lite | 50 | 3m |", usage.markdown(r))
 
     def test_unregistered_sessions_fall_back_to_project_folder(self):
         self.write_state()
