@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
  * Stop hook for smart-long-run: keeps the agent on its run until the run has a final status.
- * One script, three agents — it reads the hook payload from stdin and answers in the agent's format:
+ * One script, four agents — it reads the hook payload from stdin and answers in the agent's format:
  *
  *   agent         event        payload                                       "keep going"
  *   Claude Code   Stop         session_id, transcript_path, cwd              {"decision":"block","reason":…}
  *   Gemini CLI    AfterAgent   session_id, transcript_path, cwd              {"decision":"deny","reason":…}
  *   Antigravity   Stop         conversationId, transcriptPath, workspacePaths,
  *                              terminationReason, fullyIdle                   {"decision":"continue","reason":…}
+ *   Codex         Stop         session_id, transcript_path, cwd, turn_id     {"decision":"block","reason":…}
  *
- * Usage (installed by install-hook.sh):  node stop-hook.mjs --env claude-code | gemini-cli | antigravity
+ * Usage (installed by install-hook.sh):  node stop-hook.mjs --env claude-code | gemini-cli | antigravity | codex
  * Without --env the agent is recognised from the payload.
  *
  * It only acts on the run the stopping session is attached to (session.mjs). Any other session in
@@ -41,7 +42,7 @@ import * as usage from "./usage.mjs";
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
 const NUDGES = 2; // forced continuations spent on one closing instruction (pause, finish the report, fix DONE)
 const COUNTER = ".hook_count";
-const KEEP_WORD = { "claude-code": "block", "gemini-cli": "deny", antigravity: "continue" };
+const KEEP_WORD = { "claude-code": "block", "gemini-cli": "deny", antigravity: "continue", codex: "block" };
 // Antigravity: only a normal end of turn is ours to prolong — never an error, a cancel or a platform limit
 const ANTIGRAVITY_NORMAL_END = new Set(["NO_TOOL_CALL", "TERMINAL_STEP_TYPE"]);
 
@@ -49,7 +50,8 @@ const ANTIGRAVITY_NORMAL_END = new Set(["NO_TOOL_CALL", "TERMINAL_STEP_TYPE"]);
 export function normalize(payload, envFlag = null, environ = process.env) {
   const p = payload && typeof payload === "object" ? payload : {};
   const env = envFlag || (("conversationId" in p || "hookEventName" in p) ? "antigravity"
-    : p.hook_event_name === "AfterAgent" ? "gemini-cli" : "claude-code");
+    : p.hook_event_name === "AfterAgent" ? "gemini-cli"
+    : "turn_id" in p ? "codex" : "claude-code"); // Codex's Stop payload is Claude Code's plus turn_id and model
   if (env === "antigravity") {
     const reason = String(p.terminationReason || "NO_TOOL_CALL");
     return { env, provider: "antigravity", sessionId: p.conversationId || null, transcript: p.transcriptPath || null,
@@ -61,6 +63,10 @@ export function normalize(payload, envFlag = null, environ = process.env) {
     return { env, provider: "gemini", sessionId: p.session_id || environ.GEMINI_SESSION_ID || null,
       transcript: p.transcript_path || null, base: environ.GEMINI_PROJECT_DIR || p.cwd || process.cwd(), pass: false };
   }
+  if (env === "codex") {
+    return { env, provider: "codex", sessionId: p.session_id || environ.CODEX_THREAD_ID || null,
+      transcript: p.transcript_path || null, base: p.cwd || process.cwd(), pass: false };
+  }
   return { env: "claude-code", provider: "claude", sessionId: p.session_id || null, transcript: p.transcript_path || null,
     base: environ.CLAUDE_PROJECT_DIR || p.cwd || process.cwd(), pass: false };
 }
@@ -68,7 +74,7 @@ export function normalize(payload, envFlag = null, environ = process.env) {
 /** What to print: nothing / {} lets the agent stop; a decision keeps it going. */
 export function answer(env, reason = null) {
   if (reason) return JSON.stringify({ decision: KEEP_WORD[env] || "block", reason });
-  return env === "claude-code" ? "" : "{}"; // Gemini CLI and Antigravity expect a JSON object on stdout
+  return env === "claude-code" ? "" : "{}"; // Gemini CLI, Antigravity and Codex parse stdout as a JSON object
 }
 
 /** The run this session owns, binding it first when its transcript shows a pending attach token. */

@@ -1,4 +1,4 @@
-/** Fixtures for the script tests: a temporary project with a state dir and fake agent transcripts (Claude Code, Gemini CLI, Antigravity). */
+/** Fixtures for the script tests: a temporary project with a state dir and fake agent transcripts (Claude Code, Gemini CLI, Antigravity, Codex). */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -46,7 +46,7 @@ T2
 
 // variables an agent (or an outer test run) may have set: cleared so every test starts from "no agent"
 const AGENT_KEYS = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "GEMINI_CLI", "GEMINI_SESSION_ID",
-  "GEMINI_PROJECT_DIR", "GEMINI_CLI_HOME", "ANTIGRAVITY_CONVERSATION_ID", "LONGRUN_ENV", "LONGRUN_SESSION", "LONGRUN_RUN",
+  "GEMINI_PROJECT_DIR", "GEMINI_CLI_HOME", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID", "CODEX_HOME", "LONGRUN_ENV", "LONGRUN_SESSION", "LONGRUN_RUN",
   "LONGRUN_DIR", "LONGRUN_MAX_CONTINUES", "LONGRUN_MAX_CONTINUES_TOTAL"];
 const ENV_KEYS = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", ...AGENT_KEYS];
 
@@ -64,6 +64,18 @@ export const aModel = (d, step, { model = "gemini-3.8-flash-medium", input = 200
   ({ step_index: step, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: secs(d), model,
     input_tokens: input, cache_read_tokens: cache_read, output_tokens: output, ...extra });
 export const aTool = (d, step, content = "ok") => ({ step_index: step, source: "MODEL", type: "GENERIC", status: "DONE", created_at: secs(d), content });
+
+/** Codex rollout records. Token counts are the thread's cumulative totals, as Codex writes them. */
+export const cMeta = (id, { parent = null } = {}) => ({ timestamp: iso(T0), type: "session_meta",
+  payload: { id, timestamp: iso(T0), cwd: "/proj", originator: "codex_cli_rs", cli_version: "0.162.0", instructions: "…",
+    source: parent ? { subagent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } } : "cli" } });
+export const cTurn = (d, model = "gpt-5.5-codex") => ({ timestamp: iso(d), type: "turn_context", payload: { cwd: "/proj", model } });
+export const cUser = (d) => ({ timestamp: iso(d), type: "event_msg", payload: { type: "user_message", message: "x" } });
+export const cItem = (d) => ({ timestamp: iso(d), type: "response_item", payload: { type: "message", role: "assistant", content: [] } });
+export const cTokens = (d, { input = 0, cached = 0, output = 0, reasoning = 0 } = {}) => ({ timestamp: iso(d), type: "event_msg",
+  payload: { type: "token_count", rate_limits: {}, info: { model_context_window: 272000,
+    total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output, reasoning_output_tokens: reasoning, total_tokens: input + output },
+    last_token_usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: 0 } } } });
 
 /** Temporary HOME / CLAUDE_CONFIG_DIR / project; no real config or transcript is touched. Call cleanup() after. */
 export function project() {
@@ -142,6 +154,14 @@ export function project() {
     const f = path.join(p.home, ".gemini", product, "brain", id, ".system_generated", "logs", "transcript.jsonl");
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.appendFileSync(f, steps.map((e) => JSON.stringify(e) + "\n").join(""));
+    return f;
+  };
+
+  /** ~/.codex/sessions/YYYY/MM/DD/rollout-<stamp>-<thread id>.jsonl */
+  p.writeCodex = (id, records, { day = "2026/11/15", stamp = "2026-11-15T12-00-00" } = {}) => {
+    const f = path.join(p.home, ".codex", "sessions", ...day.split("/"), `rollout-${stamp}-${id}.jsonl`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.appendFileSync(f, records.map((e) => JSON.stringify(e) + "\n").join(""));
     return f;
   };
 

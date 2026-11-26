@@ -10,7 +10,7 @@
 #   bash init.sh --defaults           no questions; everything from flags or defaults
 #   bash init.sh --language en        language for reports and state files (default pt-BR)
 #   bash init.sh --mode lean          auto | lean | full (default auto)
-#   bash init.sh --env claude-code    claude-code | antigravity | gemini-cli | other | auto
+#   bash init.sh --env claude-code    claude-code | antigravity | gemini-cli | codex | other | auto
 #                                     (default: detected by env.mjs) — sets models.* for that agent
 #   bash init.sh --hooks review       review: smart-plan-review after grill-me/plan and
 #                                     smart-code-review after verification · none (default)
@@ -125,7 +125,7 @@ no() { case "$1" in n|N|no|nao|não) return 0 ;; *) return 1 ;; esac; }
 if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
   read -r -p "Language for reports and state files [${LANGUAGE:-pt-BR}]: " a; LANGUAGE="${a:-${LANGUAGE:-pt-BR}}"
   read -r -p "Mode (auto/lean/full) [${MODE:-auto}]: " a; MODE="${a:-${MODE:-auto}}"
-  read -r -p "Agent (claude-code/antigravity/gemini-cli/other/auto) [${ENVNAME:-$DETECTED_ENV}]: " a; ENVNAME="${a:-${ENVNAME:-$DETECTED_ENV}}"
+  read -r -p "Agent (claude-code/antigravity/gemini-cli/codex/other/auto) [${ENVNAME:-$DETECTED_ENV}]: " a; ENVNAME="${a:-${ENVNAME:-$DETECTED_ENV}}"
   if [ -z "$COMPANIONS" ] && [ "$GLOBAL" -ne 1 ]; then
     MISSING="$(bash "$SCRIPT_DIR/skills.sh" missing | tr '\n' ' ')"
     UNINIT="$(bash "$SCRIPT_DIR/skills.sh" uninitialized | tr '\n' ' ')"
@@ -157,7 +157,7 @@ if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
 fi
 LANGUAGE="${LANGUAGE:-pt-BR}"; MODE="${MODE:-auto}"; ENVNAME="${ENVNAME:-$DETECTED_ENV}"; HOOKS="${HOOKS:-none}"
 case "$MODE" in auto|lean|full) ;; *) die "invalid --mode '$MODE' (auto|lean|full)" ;; esac
-case "$ENVNAME" in auto|claude-code|antigravity|gemini-cli|other) ;; *) die "invalid --env '$ENVNAME' (claude-code|antigravity|gemini-cli|other|auto)" ;; esac
+case "$ENVNAME" in auto|claude-code|antigravity|gemini-cli|codex|other) ;; *) die "invalid --env '$ENVNAME' (claude-code|antigravity|gemini-cli|codex|other|auto)" ;; esac
 case "$HOOKS" in review|none) ;; *) die "invalid --hooks '$HOOKS' (review|none)" ;; esac
 COMPANIONS="${COMPANIONS:-skip}"
 case "$COMPANIONS" in install|init|skip) ;; *) die "invalid --companions '$COMPANIONS' (install|init|skip)" ;; esac
@@ -206,7 +206,7 @@ if [ "$GLOBAL" -ne 1 ]; then
   fi
 
   case "$ENVNAME" in
-    claude-code|gemini-cli|antigravity)
+    claude-code|gemini-cli|antigravity|codex)
       echo "[init] Optional: bash $SCRIPT_DIR/install-hook.sh --env $ENVNAME       # stop hook that keeps the run going until done" ;;
   esac
   case "$ENVNAME" in

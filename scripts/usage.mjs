@@ -10,13 +10,13 @@
  *   node usage.mjs [dir] --oneline     "2h10 · 1.9M tok", for the memory Run History
  *   node usage.mjs [dir] --json        JSON (read-only)
  *   node usage.mjs [dir] --doctor      where the numbers come from: sessions, files, lines read / unparsable
- *   --session [<provider>:]<id>        attach this session explicitly (provider: claude | gemini | antigravity)
+ *   --session [<provider>:]<id>        attach this session explicitly (provider: claude | gemini | antigravity | codex)
  *
  * Every mode except --json and --doctor is a checkpoint: it snapshots the phase (per-phase table),
  * marks the end of a finished run, and appends phase changes and the first WARN / EXCEEDED to LOG.md.
  *
  * Source: the transcripts of the sessions attached to the run (<state dir>/usage.json, see
- * session.mjs) — Claude Code, Gemini CLI and Antigravity each have a reader in providers/.
+ * session.mjs) — Claude Code, Gemini CLI, Antigravity and Codex each have a reader in providers/.
  * Sessions that are not attached are never counted. Only entries since STATE.md `started` count.
  *
  * Token metric (budget), the same in every agent: uncached input + output (thinking included)

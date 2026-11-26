@@ -10,17 +10,18 @@
  *   node env.mjs --detect   only the environment detected from the process variables (ignores config)
  *
  * Environment = $LONGRUN_ENV, else config `environment` (auto | claude-code | antigravity |
- * gemini-cli | other), else — under auto — detected from the process environment:
+ * gemini-cli | codex | other), else — under auto — detected from the process environment:
  *   claude-code  CLAUDECODE=1, CLAUDE_CODE_SESSION_ID or CLAUDE_PROJECT_DIR set
  *   antigravity  ANTIGRAVITY_CONVERSATION_ID set (the agent's own shell; ANTIGRAVITY_CLI_ALIAS and
  *                friends are exported by an installed CLI into every shell and prove nothing)
  *   gemini-cli   GEMINI_CLI=1
+ *   codex        CODEX_THREAD_ID set (Codex exports it to the shell commands it runs)
  *   other        none of the above
  *
  * Goal mode and /grill-me: config `adapters.goal` / `adapters.grill_me` (auto | native | skill).
  * auto → the skill's own protocols everywhere — references/goal.md and references/grill-me.md —
- * with the stop hook (scripts/install-hook.sh) as the engine in Claude Code, Gemini CLI and
- * Antigravity, and optionally exposed as /long-run and /grill-me by scripts/install-commands.sh.
+ * with the stop hook (scripts/install-hook.sh) as the engine in Claude Code, Gemini CLI,
+ * Antigravity and Codex, and optionally exposed as /long-run and /grill-me by scripts/install-commands.sh.
  * `native` hands the job to a command of the agent itself (Claude Code's built-in /goal judges a
  * condition from the conversation alone; it does not read DONE.md or run the verifier).
  */
@@ -33,7 +34,7 @@ import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 const DEFAULT_BUDGET = { time: "4h", tokens: "10M" };
 const NO_LIMIT = new Set(["0", "none", "no", "off", "false", "-", "nenhum", "sem"]);
 
-export const ENVIRONMENTS = ["claude-code", "antigravity", "gemini-cli", "other"];
+export const ENVIRONMENTS = ["claude-code", "antigravity", "gemini-cli", "codex", "other"];
 const MARK = "smart-long-run";
 export const CLASSES = ["explore", "mechanical", "implement", "complex", "verifier"];
 
@@ -42,6 +43,8 @@ export const DEFAULT_MODELS = {
   "claude-code": { explore: "haiku", mechanical: "haiku", implement: "sonnet", complex: "opus", verifier: "opus" },
   antigravity: { explore: "flash-lite", mechanical: "flash-lite", implement: "flash", complex: "pro", verifier: "pro" },
   "gemini-cli": { explore: "flash-lite", mechanical: "flash-lite", implement: "flash", complex: "pro", verifier: "pro" },
+  // Codex: spawn_agent inherits the session's model, and its own guidance is to leave `model` unset
+  codex: Object.fromEntries(CLASSES.map((c) => [c, "inherit"])),
   other: Object.fromEntries(CLASSES.map((c) => [c, "inherit"])),
 };
 const CLAUDE_ALIASES = new Set(["haiku", "sonnet", "opus", "fable"]);
@@ -53,6 +56,7 @@ export function detect(environ = process.env) {
   if (e.CLAUDECODE === "1" || e.CLAUDE_CODE_SESSION_ID || e.CLAUDE_PROJECT_DIR) return ["claude-code", "CLAUDECODE / CLAUDE_CODE_* set"];
   if (e.ANTIGRAVITY_CONVERSATION_ID) return ["antigravity", "ANTIGRAVITY_CONVERSATION_ID set"];
   if (e.GEMINI_CLI === "1") return ["gemini-cli", "GEMINI_CLI=1"];
+  if (e.CODEX_THREAD_ID) return ["codex", "CODEX_THREAD_ID set"];
   return ["other", "no known agent variable"];
 }
 
@@ -87,6 +91,7 @@ export function hookFiles(root, env) {
   if (env === "claude-code") return [path.join(root, ".claude/settings.local.json"), path.join(root, ".claude/settings.json"), path.join(home, ".claude/settings.json")];
   if (env === "gemini-cli") return [path.join(root, ".gemini/settings.json"), path.join(home, ".gemini/settings.json")];
   if (env === "antigravity") return [path.join(root, ".agents/hooks.json"), path.join(home, ".gemini/config/hooks.json")];
+  if (env === "codex") return [path.join(root, ".codex/hooks.json"), path.join(process.env.CODEX_HOME || path.join(home, ".codex"), "hooks.json")];
   return [];
 }
 
@@ -123,7 +128,7 @@ export function models(root, env) {
     const v = String(cfgGet(`models.${c}`, root, d) || d);
     let passed = v;
     if (env === "antigravity") passed = v === "inherit" ? "inherit" : v.replace(/-/g, "_");
-    else if (env === "claude-code") passed = v === "inherit" ? "(omit model)" : v;
+    else if (env === "claude-code" || env === "codex") passed = v === "inherit" ? "(omit model)" : v;
     out[c] = { config: v, pass: passed };
   }
   return out;
@@ -137,6 +142,10 @@ export function modelWarnings(env, mdl) {
   }
   if ((env === "antigravity" || env === "gemini-cli") && vals.some((v) => CLAUDE_ALIASES.has(v))) {
     return [`models.* contain Claude aliases but the environment is ${env}: use flash-lite/flash/pro`];
+  }
+  if (env === "codex" && vals.some((v) => CLAUDE_ALIASES.has(v) || GEMINI_ALIASES.has(v))) {
+    return ["models.* contain Claude/Gemini aliases but the environment is Codex: use inherit (omit `model` in " +
+      "spawn_agent) or a model id Codex lists (`bash scripts/init.sh --force --env codex` resets them)"];
   }
   return [];
 }
@@ -173,6 +182,12 @@ export function describe(root = null, environ = process.env) {
     info.questions = "a structured question tool when present, else numbered options in the chat (recommended first)";
     info.continuity = hooked("AfterAgent") + "; resume with 'continua de onde parou'";
     info.usage = "time and tokens, from the session recording";
+  } else if (env === "codex") {
+    info.subagents = "spawn_agent (then wait_agent only when blocked on the result; close_agent when done) — " +
+      "omit `model` unless models.* names one; no multi_agent → adversarial self-check (references/verifier.md)";
+    info.questions = "request_user_input when the session offers it (not in `codex exec`), else numbered options in the chat (recommended first)";
+    info.continuity = hooked("Stop") + "; resume with `codex resume` + 'continua de onde parou'";
+    info.usage = "time and tokens, from the session rollout";
   } else {
     info.subagents = "the environment's delegation tool if any; none → adversarial self-check (references/verifier.md)";
     info.questions = "numbered options in the chat (recommended first)";

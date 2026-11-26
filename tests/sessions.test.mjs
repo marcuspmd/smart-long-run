@@ -65,6 +65,7 @@ describe("attach", () => {
       ["a", { CLAUDE_CODE_SESSION_ID: "c-1" }, ["claude", "c-1"]],
       ["b", { ANTIGRAVITY_CONVERSATION_ID: "6737e363-ea15-40ca-8846-8aed02f73388" }, ["antigravity", "6737e363-ea15-40ca-8846-8aed02f73388"]],
       ["c", { GEMINI_SESSION_ID: "cd82db55-0000-4000-8000-000000000001" }, ["gemini", "cd82db55-0000-4000-8000-000000000001"]],
+      ["d", { CODEX_THREAD_ID: "019a8f3c-1111-7222-8333-444444444444" }, ["codex", "019a8f3c-1111-7222-8333-444444444444"]],
     ]) {
       const r = p.run("new-run.sh", [slug], { env });
       assert.equal(r.status, 0, r.stderr);

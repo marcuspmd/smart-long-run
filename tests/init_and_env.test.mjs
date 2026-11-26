@@ -99,6 +99,9 @@ describe("env.mjs", () => {
     // an installed Antigravity CLI exports ANTIGRAVITY_CLI_ALIAS into every shell: not a signal
     assert.equal(env.detect({ ANTIGRAVITY_CLI_ALIAS: "agy" })[0], "other");
     assert.equal(env.detect({ ANTIGRAVITY_CLI_ALIAS: "agy", ANTIGRAVITY_CONVERSATION_ID: "c-1" })[0], "antigravity");
+    // Codex: CODEX_THREAD_ID is exported to its shell commands; CODEX_HOME alone is just a config path
+    assert.equal(env.detect({ CODEX_THREAD_ID: "019a8f3c-1111-7222-8333-444444444444" })[0], "codex");
+    assert.equal(env.detect({ CODEX_HOME: "/x" })[0], "other");
     assert.equal(env.detect({})[0], "other");
   });
 
@@ -109,17 +112,21 @@ describe("env.mjs", () => {
   });
 
   it("goal mode and grill-me are the skill's own protocol in every agent", () => {
-    for (const e of ["claude-code", "gemini-cli", "antigravity", "other"]) {
+    for (const e of ["claude-code", "gemini-cli", "antigravity", "codex", "other"]) {
       const info = env.describe(p.root, { LONGRUN_ENV: e });
       assert.equal(info.goal.use, "skill", e);
       assert.ok(info.goal.how.includes("references/goal.md"), e);
       assert.ok(info.grill_me.how.includes("references/grill-me.md"), e);
     }
     assert.equal(env.describe(p.root, { LONGRUN_ENV: "antigravity" }).models.explore.pass, "flash_lite");
+    const cx = env.describe(p.root, { LONGRUN_ENV: "codex" });
+    assert.equal(cx.models.verifier.pass, "(omit model)");
+    assert.ok(cx.subagents.includes("spawn_agent") && cx.questions.includes("request_user_input"));
+    assert.deepEqual(cx.warnings, []);
   });
 
   it("continuity names the stop hook of each agent, and says when it is installed", () => {
-    for (const [e, event] of [["claude-code", "Stop"], ["gemini-cli", "AfterAgent"], ["antigravity", "Stop"]]) {
+    for (const [e, event] of [["claude-code", "Stop"], ["gemini-cli", "AfterAgent"], ["antigravity", "Stop"], ["codex", "Stop"]]) {
       assert.ok(env.describe(p.root, { LONGRUN_ENV: e }).continuity.includes(`${event} hook NOT installed`), e);
       assert.equal(p.run("install-hook.sh", ["--env", e]).status, 0);
       assert.ok(env.describe(p.root, { LONGRUN_ENV: e }).continuity.includes(`${event} hook installed`), e);
@@ -263,6 +270,27 @@ describe("install-hook.sh", () => {
     p.run("install-hook.sh", ["--env", "antigravity", "--uninstall"]);
     s = JSON.parse(p.read(".agents/hooks.json"));
     assert.deepEqual(s, { "lint-checker": lint });
+  });
+
+  it("codex: Stop in .codex/hooks.json, timeout in seconds, absolute script path, foreign hooks kept", () => {
+    const other = { hooks: [{ type: "command", command: "echo other" }] };
+    p.write(".codex/hooks.json", JSON.stringify({ hooks: { Stop: [other], PreToolUse: [{ matcher: "Bash", ...other }] } }));
+    for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh", ["--env", "codex"]).status, 0);
+    let s = JSON.parse(p.read(".codex/hooks.json"));
+    assert.equal(s.hooks.Stop.length, 2);
+    assert.equal(s.hooks.PreToolUse.length, 1);
+    const ours = s.hooks.Stop[1].hooks[0];
+    assert.deepEqual([ours.type, ours.timeout], ["command", 60]);
+    assert.ok(ours.command.includes("--env codex") && !ours.command.includes("$CLAUDE_PROJECT_DIR"));
+    assert.ok(env.describe(p.root, { LONGRUN_ENV: "codex" }).continuity.includes("Stop hook installed"));
+    p.run("install-hook.sh", ["--env", "codex", "--uninstall"]);
+    s = JSON.parse(p.read(".codex/hooks.json"));
+    assert.deepEqual(s.hooks.Stop, [other]);
+    assert.ok(!p.exists(".claude"));
+    assert.equal(p.run("install-hook.sh", ["--env", "codex", "--user"]).status, 0);
+    assert.ok(fs.existsSync(path.join(p.home, ".codex/hooks.json")));
+    assert.equal(p.run("install-hook.sh", ["--env", "codex", "--user"], { env: { CODEX_HOME: path.join(p.tmp, "ch") } }).status, 0);
+    assert.ok(fs.existsSync(path.join(p.tmp, "ch/hooks.json")));
   });
 
   it("--user writes to the agent's home config", () => {

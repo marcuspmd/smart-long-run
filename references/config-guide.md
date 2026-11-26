@@ -29,9 +29,9 @@ language: "pt-BR"
 mode: "auto"
 
 # Agent running the skill — decides the default models, the stop hook format and the usage reader.
-# auto → detected by scripts/env.mjs (Claude Code, Antigravity, Gemini CLI).
+# auto → detected by scripts/env.mjs (Claude Code, Antigravity, Gemini CLI, Codex).
 # $LONGRUN_ENV overrides this key for one session.
-environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | other
+environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | codex | other
 
 # Goal mode and /grill-me: auto / skill → the skill's own protocol (references/goal.md, grill-me.md)
 # plus the stop hook · native → the agent's own command (references/optional.md)
@@ -51,7 +51,8 @@ limits:
 
 # Model per kind of delegated task, passed as the subagent's `model` ("inherit" = same as the main session)
 # Values must exist in the environment: Claude Code haiku | sonnet | opus | fable ·
-# Antigravity / Gemini CLI flash-lite | flash | pro. scripts/env.mjs warns on a mismatch.
+# Antigravity / Gemini CLI flash-lite | flash | pro · Codex inherit (or a model id Codex lists).
+# scripts/env.mjs warns on a mismatch.
 models:
   explore: "haiku"                # read-only search, summarizing docs/logs
   mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
@@ -121,7 +122,7 @@ memory:
 | `limits.max_duration` / `max_tokens` | `4h` / `10M` (`none` = no limit) |
 | `limits.budget_warn_at` | 0.8 |
 | `limits.max_parallel_agents` | 2 |
-| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Antigravity, Gemini CLI: flash-lite / flash-lite / flash / pro / pro · other: inherit |
+| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Antigravity, Gemini CLI: flash-lite / flash-lite / flash / pro / pro · Codex, other: inherit |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |
 | `verification.command_timeout` | 900 (seconds) |

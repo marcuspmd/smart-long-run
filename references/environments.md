@@ -4,14 +4,14 @@ The flow (contract → plan → execution → verification → rework → report
 
 `node {baseDir}/scripts/env.mjs` prints all of it for the agent running right now — environment, goal mode, `/grill-me`, subagent and question tools, continuity (is the stop hook installed?), usage source, default budget, the model to pass per task class, and warnings (e.g. `models.*` from another agent).
 
-| | Claude Code | Gemini CLI | Antigravity (`agy`, app, IDE) | Other agents |
-|---|---|---|---|---|
-| Detected by | `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` | `GEMINI_CLI=1` when the CLI exports it; otherwise set `environment: gemini-cli` (init does) | `ANTIGRAVITY_CONVERSATION_ID` | — (set `environment:` or `LONGRUN_ENV`) |
-| Stop hook event | `Stop` | `AfterAgent` | `Stop` | none |
-| Hook file (project · `--user`) | `.claude/settings.local.json` · `~/.claude/settings.json` | `.gemini/settings.json` · `~/.gemini/settings.json` | `.agents/hooks.json` · `~/.gemini/config/hooks.json` | — |
-| Session id in the agent's shell | `CLAUDE_CODE_SESSION_ID` | none (only hooks get `GEMINI_SESSION_ID`) → the attach line | `ANTIGRAVITY_CONVERSATION_ID` | attach line |
-| Time and tokens from | `~/.claude/projects/<slug>/<session>.jsonl` + `subagents/` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` + `<session>/` | `~/.gemini/antigravity*/brain/<conversation>/.system_generated/logs/transcript.jsonl` + `subagents/` | wall clock only |
-| Slash commands | `/long-run`, `/grill-me`, `/smart-long-run …` | `/long-run`, `/grill-me` | plain words | plain words |
+| | Claude Code | Gemini CLI | Antigravity (`agy`, app, IDE) | Codex (CLI, ChatGPT app, IDE) | Other agents |
+|---|---|---|---|---|---|
+| Detected by | `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` | `GEMINI_CLI=1` when the CLI exports it; otherwise set `environment: gemini-cli` (init does) | `ANTIGRAVITY_CONVERSATION_ID` | `CODEX_THREAD_ID` | — (set `environment:` or `LONGRUN_ENV`) |
+| Stop hook event | `Stop` | `AfterAgent` | `Stop` | `Stop` | none |
+| Hook file (project · `--user`) | `.claude/settings.local.json` · `~/.claude/settings.json` | `.gemini/settings.json` · `~/.gemini/settings.json` | `.agents/hooks.json` · `~/.gemini/config/hooks.json` | `.codex/hooks.json` · `$CODEX_HOME/hooks.json` (`~/.codex`) | — |
+| Session id in the agent's shell | `CLAUDE_CODE_SESSION_ID` | none (only hooks get `GEMINI_SESSION_ID`) → the attach line | `ANTIGRAVITY_CONVERSATION_ID` | `CODEX_THREAD_ID` | attach line |
+| Time and tokens from | `~/.claude/projects/<slug>/<session>.jsonl` + `subagents/` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` + `<session>/` | `~/.gemini/antigravity*/brain/<conversation>/.system_generated/logs/transcript.jsonl` + `subagents/` | `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` (+ `archived_sessions/`) + the `spawn_agent` threads | wall clock only |
+| Slash commands | `/long-run`, `/grill-me`, `/smart-long-run …` | `/long-run`, `/grill-me` | plain words | `$smart-long-run …` or plain words | plain words |
 
 ---
 
@@ -29,7 +29,7 @@ A run belongs to the sessions listed in its `usage.json`. That is what lets seve
 
 ---
 
-## The stop hook (Claude Code, Gemini CLI, Antigravity)
+## The stop hook (Claude Code, Gemini CLI, Antigravity, Codex)
 
 Optional, recommended for unattended or multi-hour runs. One script, `scripts/stop-hook.mjs`, answers each agent in its own protocol:
 
@@ -38,6 +38,7 @@ Optional, recommended for unattended or multi-hour runs. One script, `scripts/st
 | Claude Code `Stop` | `{"decision":"block","reason":…}` | no output |
 | Gemini CLI `AfterAgent` | `{"decision":"deny","reason":…}` (the reason becomes the next prompt) | `{}` |
 | Antigravity `Stop` | `{"decision":"continue","reason":…}` | `{}` |
+| Codex `Stop` | `{"decision":"block","reason":…}` (the reason becomes the next prompt) | `{}` |
 
 What it decides, for the session that owns the run:
 
@@ -51,11 +52,13 @@ What it decides, for the session that owns the run:
 
 ```bash
 bash {baseDir}/scripts/install-hook.sh                      # the agent env.mjs detects, this project
-bash {baseDir}/scripts/install-hook.sh --env gemini-cli     # or claude-code | antigravity
+bash {baseDir}/scripts/install-hook.sh --env gemini-cli     # or claude-code | antigravity | codex
 bash {baseDir}/scripts/install-hook.sh --shared             # Claude Code: the versioned .claude/settings.json
 bash {baseDir}/scripts/install-hook.sh --user               # every project
 bash {baseDir}/scripts/install-hook.sh --uninstall [--env …] [--user]
 ```
+
+Codex loads `.codex/hooks.json` only in a **trusted** project (otherwise use `--user`), and may ask to review a new hook in `/hooks` before it runs — approve it there. Versions before hooks became stable need `[features] codex_hooks = true` in `~/.codex/config.toml`.
 
 It merges into the existing file, replaces an older smart-long-run entry (including the pre-1.3 `status.mjs --hook`) and never touches other hooks. Without a run owned by the stopping session it does nothing, so it is safe to leave on. Ask the user before installing — it is their agent's configuration.
 
@@ -78,6 +81,7 @@ The command is not called `/goal` because Claude Code has a built-in `/goal <con
 | Claude Code | `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` per message (deduplicated by message id) | as is |
 | Gemini CLI | `tokens.{input, cached, output, thoughts, tool}` per model message; `input` **includes** `cached` | input = input − cached + tool · output = output + thoughts · cache reads = cached |
 | Antigravity | `input_tokens` (already uncached), `cache_read_tokens`, `output_tokens` per `PLANNER_RESPONSE` step | as is; subagent conversations are added (the `usage` block of `agy -p` leaves them out) |
+| Codex | `token_count` events with the thread's **cumulative** `total_token_usage`: `input_tokens` (**includes** `cached_input_tokens`), `output_tokens` (includes `reasoning_output_tokens`) | per call = the difference from the previous total · input = input − cached · cache reads = cached; `spawn_agent` threads (their `session_meta` names the parent) are added |
 
 - Antigravity transcripts written by older versions, and by the IDE as of late 2026, have the steps but no token fields: the run is then **time only** and tokens are reported as `n/a`, never as zero.
 - No attached session, or no transcript found (Claude app, other agents): wall clock since `started`, tokens `n/a`. A token limit cannot be enforced there — say so at the gate and rely on the time limit.
@@ -85,7 +89,7 @@ The command is not called `/goal` because Claude Code has a built-in `/goal <con
 
 These formats are the agents' own and can change with a release. The readers skip what they cannot parse and report it; the tests in `tests/providers.test.mjs` pin the shapes they were checked against.
 
-**How each was checked (1.3, November 2026).** Claude Code 2.1.332 and Antigravity `agy` 1.5.16: live headless sessions with the stop hook installed — the hook held the owning session until the run closed, and the token totals equalled the agent's own usage report. Gemini CLI 0.71.1: against the session-recording and hook code of the released package and with fixtures in its format; **not run live** (it needs an interactive login) — treat the first real run there as the test, and run `usage.mjs --doctor` on it.
+**How each was checked (1.3, November 2026).** Claude Code 2.1.332 and Antigravity `agy` 1.5.16: live headless sessions with the stop hook installed — the hook held the owning session until the run closed, and the token totals equalled the agent's own usage report. Gemini CLI 0.71.1: against the session-recording and hook code of the released package and with fixtures in its format; **not run live** (it needs an interactive login) — treat the first real run there as the test, and run `usage.mjs --doctor` on it. Codex 0.162 (the CLI shipped in the ChatGPT app): against the hook events and payload fields, the `CODEX_THREAD_ID` export and the rollout record types in the released binary, with fixtures in that format; **not run live** (no login on the test machine) — same advice. Rollouts compressed to `.jsonl.zst` (idle threads) are read with Node.js 22.15+, otherwise reported as skipped.
 
 ---
 
@@ -106,7 +110,13 @@ These formats are the agents' own and can change with a release. The readers ski
 - Questions: `ask_question` (≤ 4 per call, recommended option prefixed with `(Recommended)`).
 - `/compact` summarizes the session; the state files are what carries the run across it.
 
-### Claude app (cloud / desktop), Codex, others
+### Codex
+- Subagents: `spawn_agent` (the `multi_agent` feature) with a self-contained task — paths, the criteria to check, what to return. It inherits the session's model; leave `model` out unless `models.*` names one (`env.mjs` prints `(omit model)` for `inherit`). Call `wait_agent` only when the next step is blocked on the result, and `close_agent` when done. Without `multi_agent`: the adversarial self-check in `references/verifier.md`.
+- Questions: `request_user_input` when the session offers it (it returns at once; the answer arrives as the next user message). `codex exec` has no user to ask: treat it as "user not present" (`gate: assumed`).
+- The skill: install it where Codex finds skills (`~/.codex/skills/smart-long-run/` or the repo's `.agents/skills/`), then `$smart-long-run …` or plain words.
+- Resume a session with `codex resume` (same thread, same rollout) or start a new one and say "continua de onde parou" — a new thread attaches itself with `session.mjs attach`.
+
+### Claude app (cloud / desktop), others
 - No stop hook and no transcript: the discipline of not stopping before done comes from the flow itself, and usage is wall clock only.
 - Claude app: mirror the milestones in the task list; `SendUserMessage` for what the user must read when not watching (gate, irreversible decision, report); if the task outlives the session and the user agreed at the gate, schedule a continuation that starts with "read `.longrun/…/STATE.md` and continue with the smart-long-run skill".
 - No subagents: the adversarial self-check in `references/verifier.md`. Without model choice, log `model: n/a` on spawns.

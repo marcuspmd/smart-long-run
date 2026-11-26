@@ -16,7 +16,7 @@ Every run has a budget: **4h of active time and 10M tokens** unless the config o
 | **Active time** | sum of the gaps between transcript events, dropping gaps over 15 min — waiting at the gate or the night between two sessions does not count. |
 | **Wall clock** | from `started` (STATE.md) to now, or to the end of a finished run. Used as active time when there is no transcript. |
 
-Source: the transcripts of the **sessions attached to the run** (`usage.json`; see "Whose run is it" in `environments.md`) — Claude Code, Gemini CLI and Antigravity each have a reader in `scripts/providers/`; the field mapping per agent is in `environments.md`. A session that is not attached is never counted, even in the same project. A run that spans several sessions, or several agents, is summed across them. Only entries since `started` count.
+Source: the transcripts of the **sessions attached to the run** (`usage.json`; see "Whose run is it" in `environments.md`) — Claude Code, Gemini CLI, Antigravity and Codex each have a reader in `scripts/providers/`; the field mapping per agent is in `environments.md`. A session that is not attached is never counted, even in the same project. A run that spans several sessions, or several agents, is summed across them. Only entries since `started` count.
 
 In Claude Code the total equals the `usage` of `claude -p --output-format json` for the session (its side calls — session titles, suggestions — never reach the transcript). In Antigravity the totals for a conversation equal the `usage` block of `agy -p --output-format json`, plus the subagent conversations that block leaves out.
 
@@ -72,7 +72,7 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 ### Enforcement and its limit
 
-- The agent checks after every step; the **stop hook** (Claude Code, Gemini CLI, Antigravity) checks at every turn end: over budget and still `IN_PROGRESS`, it keeps the agent going (at most twice) with the instruction to pause, then lets it stop. At `WARN` it adds the wrap-up instruction to its usual "continue" message.
+- The agent checks after every step; the **stop hook** (Claude Code, Gemini CLI, Antigravity, Codex) checks at every turn end: over budget and still `IN_PROGRESS`, it keeps the agent going (at most twice) with the instruction to pause, then lets it stop. At `WARN` it adds the wrap-up instruction to its usual "continue" message.
 - Independently of the budget, the hook stops forcing after `limits.max_hook_continues` continuations without progress (30) and `limits.max_hook_continues_total` in all (200).
 - Where tokens cannot be measured (no transcript, or a transcript without token counts) the token limit is reported as not enforceable and only the time limit applies.
 - Checks happen **between steps**, so a run can overshoot by up to one step (a long subagent, a slow test suite). For a tight limit, keep steps short and leave margin.
@@ -85,13 +85,13 @@ Before **every** subagent spawn, classify the task and pass the model from confi
 
 Defaults per environment (init writes them for the agent chosen there; `node {baseDir}/scripts/env.mjs` shows the value to pass and warns on a mismatch):
 
-| Class | Claude Code (`model`) | Antigravity (`Model`) | Gemini CLI | Other |
-|---|---|---|---|---|
-| `explore` | `haiku` | `flash_lite` | `flash-lite` | `inherit` |
-| `mechanical` | `haiku` | `flash_lite` | `flash-lite` | `inherit` |
-| `implement` | `sonnet` | `flash` | `flash` | `inherit` |
-| `complex` | `opus` | `pro` | `pro` | `inherit` |
-| `verifier` | `opus` | `pro` | `pro` | `inherit` |
+| Class | Claude Code (`model`) | Antigravity (`Model`) | Gemini CLI | Codex (`spawn_agent`) | Other |
+|---|---|---|---|---|---|
+| `explore` | `haiku` | `flash_lite` | `flash-lite` | `inherit` | `inherit` |
+| `mechanical` | `haiku` | `flash_lite` | `flash-lite` | `inherit` | `inherit` |
+| `implement` | `sonnet` | `flash` | `flash` | `inherit` | `inherit` |
+| `complex` | `opus` | `pro` | `pro` | `inherit` | `inherit` |
+| `verifier` | `opus` | `pro` | `pro` | `inherit` | `inherit` |
 
 | Class        | Examples |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,6 +102,8 @@ Defaults per environment (init writes them for the agent chosen there; `node {ba
 | `verifier`   | the independent verifier of phase 4 |
 
 In **Antigravity / Gemini CLI**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|"research", Role="...", Model="flash_lite"|"flash"|"pro", Prompt="...")`. When config has `"inherit"`, pass `Model="inherit"`. Subagents run in the background; the system notifies reactively on finish.
+
+In **Codex**, `spawn_agent` inherits the session's model and Codex's own guidance is to leave `model` unset, so the defaults are `inherit` and the classes are only logged (`spawn (verifier → inherit): …`). Put a model id that `spawn_agent` lists in `models.*` only when the user asks for a cheaper or stronger one.
 
 Rules:
 

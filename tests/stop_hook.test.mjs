@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import * as stopHook from "../scripts/stop-hook.mjs";
-import { aModel, aUser, at, gHeader, gModel, gUser, minutes, project } from "./helpers.mjs";
+import { aModel, aUser, at, cMeta, cTokens, cTurn, gHeader, gModel, gUser, minutes, project } from "./helpers.mjs";
 
 let p;
 beforeEach(() => {
@@ -97,6 +97,38 @@ describe("Antigravity (Stop)", () => {
   });
 });
 
+describe("Codex (Stop)", () => {
+  const tid = "019a8f3c-1111-7222-8333-444444444444";
+  const payload = (extra = {}) => ({ session_id: tid, turn_id: "t-1", transcript_path: p.writeCodex(tid, []), cwd: p.root,
+    hook_event_name: "Stop", model: "gpt-5.5-codex", permission_mode: "default", stop_hook_active: false,
+    last_assistant_message: "done", ...extra });
+  it("keeps going with decision: block; {} lets it stop", () => {
+    p.writeCodex(tid, [cMeta(tid), cTurn(at(minutes(1))), cTokens(at(minutes(1)), { input: 100, output: 10 })]);
+    p.register({ id: tid, provider: "codex" });
+    const out = JSON.parse(run(["--env", "codex"], payload()));
+    assert.equal(out.decision, "block");
+    assert.ok(out.reason.length > 0 && out.reason.includes("open criteria"));
+    p.writeState({ status: "BLOCKED" });
+    assert.equal(run(["--env", "codex"], payload()), "{}");
+  });
+  it("is recognised from turn_id when --env is missing", () => {
+    p.register({ id: tid, provider: "codex" });
+    assert.equal(JSON.parse(run([], payload())).decision, "block");
+  });
+  it("binds the session that ran attach without CODEX_THREAD_ID, from its rollout", () => {
+    const r = p.run("session.mjs", ["attach"]);
+    const line = r.stdout.split("\n")[0];
+    assert.match(line, /^smart-long-run attach: /);
+    p.writeCodex(tid, [cMeta(tid), { timestamp: at(minutes(1)).toISOString(), type: "event_msg",
+      payload: { type: "exec_command_end", stdout: line } }]);
+    assert.equal(JSON.parse(run(["--env", "codex"], payload())).decision, "block");
+    assert.deepEqual(p.meta().sessions.map((s) => `${s.provider}:${s.id}`), [`codex:${tid}`]);
+  });
+  it("a thread that does not own the run gets {}", () => {
+    assert.equal(run(["--env", "codex"], payload()), "{}");
+  });
+});
+
 describe("normalize / answer", () => {
   it("one shape for the three payloads", () => {
     const c = stopHook.normalize({ session_id: "a", transcript_path: "/t", cwd: "/w" }, null, {});
@@ -105,12 +137,16 @@ describe("normalize / answer", () => {
     assert.deepEqual([g.env, g.provider, g.sessionId, g.base], ["gemini-cli", "gemini", "g", "/proj"]);
     const a = stopHook.normalize({ conversationId: "c", transcriptPath: "/t", workspacePaths: ["/ws"], cwd: "/w", hookEventName: "Stop" }, null, {});
     assert.deepEqual([a.env, a.provider, a.sessionId, a.transcript, a.base, a.pass], ["antigravity", "antigravity", "c", "/t", "/ws", false]);
+    const x = stopHook.normalize({ session_id: "x", turn_id: "t", transcript_path: "/t", cwd: "/w", hook_event_name: "Stop" }, null, {});
+    assert.deepEqual([x.env, x.provider, x.sessionId, x.transcript, x.base, x.pass], ["codex", "codex", "x", "/t", "/w", false]);
   });
   it("answers in each agent's words", () => {
     assert.deepEqual(JSON.parse(stopHook.answer("claude-code", "r")), { decision: "block", reason: "r" });
     assert.deepEqual(JSON.parse(stopHook.answer("gemini-cli", "r")), { decision: "deny", reason: "r" });
     assert.deepEqual(JSON.parse(stopHook.answer("antigravity", "r")), { decision: "continue", reason: "r" });
-    assert.deepEqual([stopHook.answer("claude-code"), stopHook.answer("gemini-cli"), stopHook.answer("antigravity")], ["", "{}", "{}"]);
+    assert.deepEqual(JSON.parse(stopHook.answer("codex", "r")), { decision: "block", reason: "r" });
+    assert.deepEqual([stopHook.answer("claude-code"), stopHook.answer("gemini-cli"), stopHook.answer("antigravity"), stopHook.answer("codex")],
+      ["", "{}", "{}", "{}"]);
   });
 });
 

@@ -14,7 +14,7 @@
  *   node session.mjs whoami                  the session this shell belongs to, when the agent exports it
  *
  * The session id comes from the agent's environment: CLAUDE_CODE_SESSION_ID (Claude Code),
- * ANTIGRAVITY_CONVERSATION_ID (Antigravity), GEMINI_SESSION_ID (Gemini CLI), or
+ * ANTIGRAVITY_CONVERSATION_ID (Antigravity), GEMINI_SESSION_ID (Gemini CLI), CODEX_THREAD_ID (Codex), or
  * LONGRUN_SESSION=<provider>:<id>. When the shell has none, `attach` prints a one-time line
  *     smart-long-run attach: <slug> <token>
  * and stores only the token's hash. That line lands in the transcript of the session that ran
@@ -28,11 +28,11 @@ import path from "node:path";
 import { isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
 
 export const META_FILE = "usage.json";
-export const PROVIDER_NAMES = ["claude", "gemini", "antigravity"];
+export const PROVIDER_NAMES = ["claude", "gemini", "antigravity", "codex"];
 const ID_RE = /^[A-Za-z0-9_\-]+$/;
 const TOKEN_RE = /smart-long-run attach: [a-z0-9\-]+ ([a-f0-9]{24})\b/g;
 /** environment name (env.mjs) → transcript provider */
-export const ENV_PROVIDER = { "claude-code": "claude", "gemini-cli": "gemini", antigravity: "antigravity" };
+export const ENV_PROVIDER = { "claude-code": "claude", "gemini-cli": "gemini", antigravity: "antigravity", codex: "codex" };
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -70,6 +70,7 @@ export function currentSession(env = process.env) {
     ["claude", env.CLAUDE_CODE_SESSION_ID],
     ["antigravity", env.ANTIGRAVITY_CONVERSATION_ID],
     ["gemini", env.GEMINI_SESSION_ID],
+    ["codex", env.CODEX_THREAD_ID],
   ].filter(([, id]) => id && ID_RE.test(id)).map(([provider, id]) => ({ provider, id }));
   if (found.length < 2) return found[0] || null;
   // one agent started from another one's shell: LONGRUN_ENV says which is running the skill

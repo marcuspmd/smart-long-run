@@ -7,7 +7,7 @@ language: "{{LANGUAGE}}"
 # auto: lean unless the work clearly spans sessions/milestones · lean: no PLAN.md, 1 verification round · full: milestones
 mode: "{{MODE}}"
 
-# Agent running the skill: auto (detected by scripts/env.mjs) | claude-code | antigravity | gemini-cli | other
+# Agent running the skill: auto (detected by scripts/env.mjs) | claude-code | antigravity | gemini-cli | codex | other
 environment: "{{ENVIRONMENT}}"
 
 # Goal mode and /grill-me: auto / skill = the skill's own protocol (+ the stop hook) | native = the agent's own command
@@ -26,7 +26,7 @@ limits:
   max_parallel_agents: 2          # subagents running at once (scripts/resources.mjs lowers it to 1 under load)
 
 # Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
-# Claude Code: haiku | sonnet | opus | fable · Antigravity / Gemini CLI: flash-lite | flash | pro
+# Claude Code: haiku | sonnet | opus | fable · Antigravity / Gemini CLI: flash-lite | flash | pro · Codex: inherit
 models:
   explore: "{{MODEL_EXPLORE}}"           # read-only search, locating files, summarizing docs/logs
   mechanical: "{{MODEL_MECHANICAL}}"        # renames, formatting, boilerplate, run a command and report

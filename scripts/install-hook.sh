@@ -11,10 +11,11 @@
 #                              (--shared: .claude/settings.json)
 #   gemini-cli    AfterAgent   .gemini/settings.json           ~/.gemini/settings.json
 #   antigravity   Stop         .agents/hooks.json              ~/.gemini/config/hooks.json
+#   codex         Stop         .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
 #
 # Usage:
 #   bash install-hook.sh                    agent from env.mjs (config or detection), this project
-#   bash install-hook.sh --env claude-code|gemini-cli|antigravity
+#   bash install-hook.sh --env claude-code|gemini-cli|antigravity|codex
 #   bash install-hook.sh --shared           Claude Code only: the versioned .claude/settings.json
 #   bash install-hook.sh --user             every project
 #   bash install-hook.sh --uninstall [--env …] [--shared|--user]
@@ -35,7 +36,7 @@ while [[ $# -gt 0 ]]; do
     --user)      SCOPE="user"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
     --print)     ACTION="print"; shift ;;
-    -h|--help)   sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help)   sed -n '2,22p' "$0"; exit 0 ;;
     *) shift ;;
   esac
 done
@@ -51,11 +52,13 @@ case "$ENVNAME:$SCOPE" in
   gemini-cli:*)        TARGET="$ROOT/.gemini/settings.json" ;;
   antigravity:user)    TARGET="$HOME/.gemini/config/hooks.json" ;;
   antigravity:*)       TARGET="$ROOT/.agents/hooks.json" ;;
-  *) echo "[install-hook] no stop hook for environment '$ENVNAME' (claude-code | gemini-cli | antigravity)" >&2; exit 1 ;;
+  codex:user)          TARGET="${CODEX_HOME:-$HOME/.codex}/hooks.json" ;;
+  codex:*)             TARGET="$ROOT/.codex/hooks.json" ;;
+  *) echo "[install-hook] no stop hook for environment '$ENVNAME' (claude-code | gemini-cli | antigravity | codex)" >&2; exit 1 ;;
 esac
 
 # Prefer a path relative to the project when the skill lives inside it (portable for teammates).
-# Antigravity runs hooks from the folder of hooks.json and has no project variable: absolute path.
+# Antigravity and Codex have no project variable for hook commands: absolute path.
 SCRIPT_REF="$HOOK"
 case "$HOOK" in
   "$ROOT"/*)
@@ -77,6 +80,7 @@ const MARK = "smart-long-run";
 const shape = {
   "claude-code": { event: "Stop", entry: { hooks: [{ type: "command", command: cmd }] } },
   "gemini-cli": { event: "AfterAgent", entry: { hooks: [{ name: MARK, type: "command", command: cmd, timeout: 60000 }] } }, // ms
+  codex: { event: "Stop", entry: { hooks: [{ type: "command", command: cmd, timeout: 60 }] } }, // seconds
 }[env];
 const antigravity = { Stop: [{ type: "command", command: cmd, timeout: 60 }] }; // seconds; one named hook per key
 
@@ -118,6 +122,9 @@ JS
 if [ "$ACTION" = "install" ]; then
   case "$ENVNAME" in
     claude-code) echo "[install-hook] Restart Claude Code (or run /hooks) for it to take effect." ;;
+    codex)       echo "[install-hook] Start a new Codex session for it to take effect. Project hooks load only in a trusted project;" \
+                      "if Codex asks to review the new hook (/hooks), approve it. Codex older than the stable hooks needs" \
+                      "'[features] codex_hooks = true' in ~/.codex/config.toml." ;;
     *)           echo "[install-hook] Start a new $ENVNAME session for it to take effect." ;;
   esac
 fi

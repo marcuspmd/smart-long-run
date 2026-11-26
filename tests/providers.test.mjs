@@ -1,13 +1,14 @@
-/** Token and time accounting per agent: the same metric from three different transcript formats. */
+/** Token and time accounting per agent: the same metric from four different transcript formats. */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import * as antigravity from "../scripts/providers/antigravity.mjs";
 import * as claude from "../scripts/providers/claude.mjs";
+import * as codex from "../scripts/providers/codex.mjs";
 import * as gemini from "../scripts/providers/gemini.mjs";
 import * as usage from "../scripts/usage.mjs";
-import { aModel, aTool, aUser, assistant, at, gHeader, gModel, gUser, minutes, project, user } from "./helpers.mjs";
+import { aModel, aTool, aUser, assistant, at, cItem, cMeta, cTokens, cTurn, cUser, gHeader, gModel, gUser, minutes, project, user } from "./helpers.mjs";
 
 let p;
 beforeEach(() => {
@@ -177,6 +178,70 @@ describe("Claude Code", () => {
     fs.appendFileSync(f, '{"type":"assistant","timestamp": broken\n');
     const s = claude.scan(f);
     assert.deepEqual([s.rows.length, s.skipped], [1, 1]);
+  });
+});
+
+describe("Codex", () => {
+  const tid = "019a8f3c-1111-7222-8333-444444444444";
+
+  it("cumulative totals become per-call deltas; input includes cached, output includes reasoning", () => {
+    p.writeCodex(tid, [
+      cMeta(tid), cTurn(at(minutes(1))), cUser(at(minutes(1))), cItem(at(minutes(1))),
+      cTokens(at(minutes(1)), { input: 1000, cached: 600, output: 100, reasoning: 40 }),
+      cTokens(at(minutes(1)), { input: 1000, cached: 600, output: 100, reasoning: 40 }), // repeated (rate-limit update): no new call
+      { timestamp: at(minutes(1)).toISOString(), type: "event_msg", payload: { type: "token_count", info: null, rate_limits: {} } },
+      cItem(at(minutes(2))),
+      cTokens(at(minutes(2)), { input: 3000, cached: 2400, output: 150, reasoning: 60 }),
+      "not an object", // a line that parses but is no record
+    ]);
+    p.register({ id: tid, provider: "codex" });
+    const r = usage.measure(p.state);
+    assert.equal(r.source, "transcripts");
+    assert.deepEqual(r.providers, ["codex"]);
+    const m = r.by_model["gpt-5.5-codex"];
+    assert.deepEqual([m.input, m.output, m.cache_read, m.cache_write], [400 + 200, 100 + 50, 600 + 1800, 0]);
+    assert.equal(r.tokens, 750);
+    assert.equal(r.scans[0].model_calls, 2);
+    assert.equal(r.scans[0].skipped, 0);
+    assert.equal(Math.round(r.active_s), 60);
+  });
+
+  it("a total that goes down is a fresh count (a resumed thread in a new process), not a negative delta", () => {
+    p.writeCodex(tid, [cMeta(tid), cTurn(at(minutes(1))),
+      cTokens(at(minutes(1)), { input: 500, cached: 0, output: 50 }),
+      cTokens(at(minutes(30)), { input: 200, cached: 100, output: 20 })]);
+    p.register({ id: tid, provider: "codex" });
+    assert.equal(usage.measure(p.state).tokens, 550 + 120);
+  });
+
+  it("found by thread id (archived too); subagents spawned by the thread are added, unrelated threads are not", () => {
+    const child = "019a8f3c-2222-7222-8333-444444444444";
+    const grandchild = "019a8f3c-3333-7222-8333-444444444444";
+    const main = p.writeCodex(tid, [cMeta(tid), cTurn(at(minutes(1))), cTokens(at(minutes(1)), { input: 100, output: 10 })]);
+    p.writeCodex(child, [cMeta(child, { parent: tid }), cTurn(at(minutes(2))), cTokens(at(minutes(2)), { input: 500, output: 50 })], { stamp: "2026-11-15T12-02-00" });
+    p.writeCodex(grandchild, [cMeta(grandchild, { parent: child }), cTokens(at(minutes(3)), { input: 70, output: 7 })], { stamp: "2026-11-15T12-03-00" });
+    p.writeCodex("019a8f3c-9999-7222-8333-444444444444", [cMeta("019a8f3c-9999-7222-8333-444444444444"), cTokens(at(minutes(2)), { input: 9999 })]);
+    const files = codex.locate({ id: tid });
+    assert.equal(files[0].file, main);
+    assert.deepEqual(files.map((f) => f.kind), ["main", "subagent", "subagent"]);
+    p.register({ id: tid, provider: "codex" });
+    assert.equal(usage.measure(p.state).tokens, 110 + 550 + 77);
+
+    const archived = path.join(p.home, ".codex", "archived_sessions", path.basename(main));
+    fs.mkdirSync(path.dirname(archived), { recursive: true });
+    fs.renameSync(main, archived);
+    assert.equal(codex.locate({ id: tid, transcript: main })[0].file, archived);
+    assert.equal(codex.locate({ id: "019a8f3c-0000-7222-8333-444444444444" }).length, 0);
+  });
+
+  it("CODEX_HOME moves the whole tree", () => {
+    const f = p.writeCodex(tid, [cMeta(tid)]);
+    const alt = path.join(p.tmp, "alt-codex");
+    fs.cpSync(path.join(p.home, ".codex"), alt, { recursive: true });
+    fs.rmSync(path.join(p.home, ".codex"), { recursive: true });
+    process.env.CODEX_HOME = alt;
+    assert.equal(codex.locate({ id: tid })[0].file, f.replace(path.join(p.home, ".codex"), alt));
+    assert.deepEqual(codex.recent(0).map((x) => x.id), [tid]);
   });
 });
 

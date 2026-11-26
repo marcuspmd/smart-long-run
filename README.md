@@ -4,7 +4,7 @@ Hand a big task to your AI agent and get it back **done and verified** — not "
 
 `smart-long-run` turns a request into a verifiable contract (requirements + done criteria), works on it test-first for as long as it takes, has an **independent verifier** check every criterion with evidence, reworks until everything passes (or stops with a clear BLOCKED report), and keeps all state in files so the work survives context compaction, dropped sessions and a different agent picking it up tomorrow.
 
-The same mechanics in **Claude Code, Gemini CLI and Antigravity**: a stop hook that holds the session on its run, a time/token budget measured from the agent's own transcripts, and integrity checks that do not rely on the agent's word. Other agents get the protocol and a wall-clock budget.
+The same mechanics in **Claude Code, Gemini CLI, Antigravity and Codex**: a stop hook that holds the session on its run, a time/token budget measured from the agent's own transcripts, and integrity checks that do not rely on the agent's word. Other agents get the protocol and a wall-clock budget.
 
 Works for any kind of task: features, migrations, bug hunts, research documents, spreadsheets, 3D models.
 
@@ -40,6 +40,7 @@ npx skills add marcuspmd/smart-long-run -g
 ```
 
 Or copy this folder to `.claude/skills/smart-long-run/` (project) or `~/.claude/skills/smart-long-run/` (global).
+For **Codex**, copy it to `.agents/skills/smart-long-run/` (project) or `~/.codex/skills/smart-long-run/` (global) and call it with `$smart-long-run` or plain words.
 
 **Requirements:** `bash` and **Node.js 18+**, with no `npm install` (the scripts use built-in modules only). Install Node from [nodejs.org](https://nodejs.org), with [nvm](https://github.com/nvm-sh/nvm) / [fnm](https://github.com/Schniz/fnm) on macOS and Linux, or `winget install OpenJS.NodeJS` on Windows. Scripts that need it stop with a clear message when `node` is missing.
 
@@ -64,7 +65,7 @@ continua de onde parou
 /smart-long-run <task>     # Claude Code: call the skill directly (also: init | status | upgrade)
 ```
 
-`bash scripts/install-commands.sh` installs `/long-run` and `/grill-me` in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`); elsewhere, ask in plain words ("long run: …", "grill me on …").
+`bash scripts/install-commands.sh` installs `/long-run` and `/grill-me` in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`); in **Codex** mention the skill (`$smart-long-run long run: …`); elsewhere, ask in plain words ("long run: …", "grill me on …").
 
 > **Not `/goal`.** Claude Code has a built-in `/goal <condition>`: after each turn a small model decides, from the conversation alone, whether the condition holds — it does not open `DONE.md`, run a command or look at the diff. It is a different tool; versions of this skill up to 1.2 installed a `goal.md` that competed with it, and `install-commands.sh` now removes that file.
 
@@ -89,7 +90,7 @@ models:      explore → haiku · mechanical → haiku · implement → sonnet �
 ```bash
 bash scripts/init.sh             # interactive: language, mode, agent, review hooks, budget, git, commands
 bash scripts/init.sh --defaults --env claude-code --budget-time 3h --unversioned   # no questions
-bash scripts/install-hook.sh     # stop hook for the agent in use (--env claude-code | gemini-cli | antigravity)
+bash scripts/install-hook.sh     # stop hook for the agent in use (--env claude-code | gemini-cli | antigravity | codex)
 bash scripts/install-commands.sh # Claude Code / Gemini CLI: /long-run and /grill-me (optional)
 ```
 
@@ -177,6 +178,7 @@ Tokens = uncached input + output (thinking included) + cache writes, of the main
 | Claude Code | `~/.claude/projects/…/<session>.jsonl` + subagents | equals the `usage` of `claude -p --output-format json` (live, 2.1.332) |
 | Antigravity | `~/.gemini/antigravity*/brain/<conversation>/…/transcript.jsonl` + subagent conversations | equals the `usage` of `agy -p --output-format json`, plus the subagents it leaves out (live, 1.5.16) |
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/session-*.jsonl` + subagents | the recording code of the released package and fixtures in its format (0.71.1) — **not run live** |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` + `spawn_agent` threads | the rollout and hook formats of the released binary and fixtures in that format (0.162) — **not run live** |
 | others | — | wall clock only; tokens `n/a`, only the time limit applies |
 
 Older Antigravity versions and its IDE write transcripts without token counts: those runs are reported as time only, never as zero tokens. `node scripts/usage.mjs --doctor` shows the sessions, files and lines behind every number. See [`references/budget-and-models.md`](references/budget-and-models.md).
@@ -188,7 +190,7 @@ Older Antigravity versions and its IDE write transcripts without token counts: t
 ```yaml
 language: "pt-BR"
 mode: "auto"                      # auto | lean | full
-environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | other
+environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | codex | other
 adapters: { goal: "auto", grill_me: "auto" }   # auto: the skill's own protocol + the stop hook
 
 limits:
@@ -201,7 +203,7 @@ limits:
   max_parallel_agents: 2
 
 models:                           # model per delegated task (init writes the defaults for the agent)
-  explore: "haiku"                # Antigravity / Gemini CLI: flash-lite
+  explore: "haiku"                # Antigravity / Gemini CLI: flash-lite · Codex: inherit
   mechanical: "haiku"             #                           flash-lite
   implement: "sonnet"             #                           flash
   complex: "opus"                 #                           pro
@@ -255,7 +257,7 @@ See [`references/memory-guide.md`](references/memory-guide.md).
 
 ```bash
 bash scripts/install-hook.sh                    # the agent env.mjs detects, this project
-bash scripts/install-hook.sh --env gemini-cli   # claude-code | gemini-cli | antigravity
+bash scripts/install-hook.sh --env gemini-cli   # claude-code | gemini-cli | antigravity | codex
 bash scripts/install-hook.sh --shared           # Claude Code: .claude/settings.json (team)
 bash scripts/install-hook.sh --user             # every project
 bash scripts/install-hook.sh --uninstall
@@ -266,6 +268,7 @@ bash scripts/install-hook.sh --uninstall
 | Claude Code | `Stop` | `.claude/settings.local.json` | `{"decision":"block"}` |
 | Gemini CLI | `AfterAgent` | `.gemini/settings.json` | `{"decision":"deny"}` |
 | Antigravity | `Stop` | `.agents/hooks.json` | `{"decision":"continue"}` |
+| Codex | `Stop` | `.codex/hooks.json` (trusted projects) | `{"decision":"block"}` |
 
 While the run is `IN_PROGRESS` with open criteria, the session that owns it cannot end its turn — it is told to re-read `STATE.md` and continue. `DONE` is refused while criteria are open or the integrity check has findings; over budget, the agent is told to pause the run cleanly and is then let go. It never touches a session that does not own a run, and gives up after 30 forced continuations without progress or 200 in all. See [`references/environments.md`](references/environments.md).
 

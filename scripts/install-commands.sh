@@ -40,6 +40,7 @@ BASE="$ROOT"; [ "$SCOPE" = "user" ] && BASE="$HOME"
 case "$ENVNAME" in
   claude-code) DIR="$BASE/.claude/commands"; EXT="md" ;;
   gemini-cli)  DIR="$BASE/.gemini/commands"; EXT="toml" ;;
+  codex) echo "[install-commands] Codex: no command files needed — mention the skill (\$smart-long-run long run: <task>, \$smart-long-run grill me on …) or ask in plain words; it follows references/goal.md and grill-me.md."; exit 0 ;;
   *) echo "[install-commands] no slash-command files for environment '$ENVNAME': ask in plain words (\"long run: <task>\", \"grill me on …\") — the skill follows references/goal.md and grill-me.md."; exit 0 ;;
 esac
 
