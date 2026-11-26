@@ -88,31 +88,40 @@ bash scripts/install-hook.sh     # Claude Code: Stop hook that keeps the run goi
 
 If you are away ("vou sair"), it does not stall at the gate: it records its assumptions, marks its criteria as *provisional*, and puts both at the top of the report for you to review.
 
-### State folder
+### State folder & Parallel Agents
+
+Runs are isolated in their own folders under `.longrun/<slug>/` by default (`state.per_run_dir: true`), so **multiple agents can run concurrently without collision**:
 
 ```
 .longrun/
-├── REQUEST.md   # the request, verbatim
-├── SPEC.md      # requirements, out of scope, assumptions
-├── DONE.md      # - [x] D1 (R1) — ... | verify: npm test | attempts: 1
-├── PLAN.md      # milestones (full mode)
-├── LOG.md       # attempts, failures, root causes, approach changes
-├── STATE.md     # phase · status · next step  ← resume pointer
-├── REPORT.md    # final report (with the Usage block)
-├── usage.json   # sessions + phase snapshots (written by usage.py)
-└── archive/     # previous runs
+├── current          # points to the active/latest run slug
+├── <slug>/          # dedicated artifacts for this specific run
+│   ├── REQUEST.md   # the request, verbatim
+│   ├── SPEC.md      # requirements, out of scope, assumptions
+│   ├── DONE.md      # - [x] D1 (R1) — ... | verify: npm test | attempts: 1
+│   ├── PLAN.md      # milestones (full mode)
+│   ├── LOG.md       # attempts, failures, root causes, approach changes
+│   ├── STATE.md     # phase · status · next step  ← resume pointer
+│   ├── REPORT.md    # final report (with the Usage block)
+│   ├── usage.json   # sessions + phase snapshots (written by usage.py)
+│   ├── telemetry.jsonl # structured decisions, rationales and evidence
+│   └── archive/     # previous iterations of this slug
+└── other-task/      # running concurrently without interference!
 ```
 
 ```bash
-python3 scripts/status.py
-# smart-long-run: ./.longrun  (run: consignado-lib)
-#   phase: verification  |  status: IN_PROGRESS  |  gate: approved  |  round 1/5
-#   criteria: 4/6 passed, 1 failed, 1 pending, 0 disputed
-#     - D2 [failed, 2 att.] (R2) — rejects installments above 35% of net salary
-#     - D6 [pending, 0 att.] README example runs
-#   next step: fix margin on net salary, re-run D2 and D4
-#   usage: 1h12 active · 1.3M tok — budget OK: active 1h12/3h (40%) · tokens 1.3M/5M (26%)
+python3 scripts/status.py                 # shows current active run
+python3 scripts/status.py .longrun/<slug> # inspect specific run
+python3 scripts/status.py --all           # lists all concurrent runs
+python3 scripts/telemetry.py --decisions  # shows every decision made and why
 ```
+
+### Lifecycle & Interoperability Hooks
+
+Configure hooks in `.ai/long-run.yml` to trigger skills or validation scripts at key moments:
+- **`post_grill_me`**: Automatically runs a skill (e.g. `smart-plan-review`) to validate the plan/contract immediately after `/grill-me`.
+- **`post_verification`**: Runs `smart-code-review` after independent verification.
+- **`telemetry`**: Logs decisions, rationales, and evidence to `telemetry.jsonl`.
 
 ### Usage and budget
 
@@ -161,7 +170,12 @@ commands:                         # become "nothing broken" criteria in every ru
 always_criteria:
   - "smart-code-review returns no blocking findings"
 
-state:   { dir: ".longrun", versioned: true, archive: true }
+hooks:
+  post_grill_me: "smart-plan-review"  # skill or command to run after /grill-me
+  post_verification: "smart-code-review"
+  telemetry: "python3 scripts/telemetry.py"
+
+state:   { dir: ".longrun", per_run_dir: true, versioned: true, archive: true }
 git:     { commit_per_milestone: false }
 memory:  { file: ".ai/long-run-memory.md", auto_update: true }
 ```

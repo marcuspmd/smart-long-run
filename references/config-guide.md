@@ -61,9 +61,22 @@ always_criteria:
   - "Migrations have a working down()"
 
 state:
-  dir: ".longrun"                 # state folder (relative to the project root)
+  dir: ".longrun"                 # base state folder (relative to the project root)
+  per_run_dir: true               # true → each run gets .longrun/<slug> so parallel agents don't conflict
   versioned: true                 # false → add it to .gitignore at the first run
   archive: true                   # finished runs move to <dir>/archive/ when a new run starts
+
+# Lifecycle and interoperability hooks (run external skills, commands, or telemetry)
+hooks:
+  post_grill_me: "smart-plan-review"   # skill or command executed after /grill-me to validate the plan/contract
+  post_contract: ""                   # skill or command after contract gate
+  post_plan: "smart-plan-review"       # skill or command after plan creation
+  pre_execution: ""                   # check/command before execution loop
+  post_execution: ""                  # command after execution loop
+  post_verification: "smart-code-review" # skill or command after independent verification
+  on_change_of_approach: ""           # hook when 3 failures trigger approach change
+  on_decision: ""                     # hook when a key decision is recorded
+  telemetry: "python3 scripts/telemetry.py" # telemetry sink (saves decisions, rationales, evidence)
 
 git:
   commit_per_milestone: false     # true → one small commit per milestone (needs permission to commit)

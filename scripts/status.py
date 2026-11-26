@@ -53,14 +53,66 @@ def read_config_value(root: Path, dotted: str):
     return _cfg_get(dotted, root, None) if _cfg_get else None
 
 
-def find_state_dir(start: Path):
+def find_all_state_dirs(start: Path) -> list:
+    """Finds all smart-long-run state directories (e.g. inside .longrun/<slug>)."""
     p = start.resolve()
+    if (p / "STATE.md").is_file():
+        return [p]
+    dirs = []
+    for cand in [p, *p.parents]:
+        name = os.environ.get("LONGRUN_DIR") or read_config_value(cand, "state.dir") or ".longrun"
+        base_dir = cand / name
+        if base_dir.is_dir():
+            if (base_dir / "STATE.md").is_file():
+                dirs.append(base_dir)
+            for sub in sorted(base_dir.iterdir()):
+                if sub.is_dir() and sub.name != "archive" and (sub / "STATE.md").is_file():
+                    dirs.append(sub)
+        if dirs:
+            return dirs
+    return dirs
+
+
+def find_state_dir(start: Path):
+    # 1. If start itself is a state dir:
+    p = start.resolve()
+    if (p / "STATE.md").is_file() or (p / "DONE.md").is_file():
+        return p
+
+    # 2. Check parents and state.dir / LONGRUN_DIR:
     for cand in [p, *p.parents]:
         name = os.environ.get("LONGRUN_DIR") or read_config_value(cand, "state.dir") or ".longrun"
         for n in dict.fromkeys([name, ".longrun"]):
-            d = cand / n
-            if (d / "STATE.md").is_file() or (d / "DONE.md").is_file():
-                return d
+            base_dir = cand / n
+            # If start was a slug relative to base_dir
+            if start.name and (base_dir / start.name / "STATE.md").is_file():
+                return base_dir / start.name
+            # If flat state dir
+            if (base_dir / "STATE.md").is_file() or (base_dir / "DONE.md").is_file():
+                return base_dir
+            # Check current pointer
+            cur_file = base_dir / "current"
+            if cur_file.is_file():
+                try:
+                    slug = cur_file.read_text(encoding="utf-8").strip()
+                    if slug and (base_dir / slug / "STATE.md").is_file():
+                        return base_dir / slug
+                except Exception:
+                    pass
+            # Find subdirectories with STATE.md
+            if base_dir.is_dir():
+                subruns = [s for s in base_dir.iterdir() if s.is_dir() and s.name != "archive" and (s / "STATE.md").is_file()]
+                if subruns:
+                    # Prefer active/in_progress run, or most recently modified
+                    def sort_key(d):
+                        try:
+                            st = (d / "STATE.md").read_text(encoding="utf-8")
+                            is_active = 1 if "status: IN_PROGRESS" in st or "status: EM_ANDAMENTO" in st else 0
+                            return (is_active, (d / "STATE.md").stat().st_mtime)
+                        except Exception:
+                            return (0, 0)
+                    subruns.sort(key=sort_key, reverse=True)
+                    return subruns[0]
     return None
 
 
@@ -256,6 +308,22 @@ def main(argv) -> int:
         return hook_mode()
     args = [a for a in argv if not a.startswith("--")]
     base = Path(args[0]) if args else Path.cwd()
+
+    if "--all" in argv:
+        all_dirs = find_all_state_dirs(base)
+        if not all_dirs:
+            print(f"no long-run runs found in {base.resolve()}")
+            return 1
+        summaries = [summarize(d, measure_usage(d)) for d in all_dirs]
+        if "--json" in argv:
+            print(json.dumps(summaries, ensure_ascii=False, indent=2))
+        else:
+            print(f"smart-long-run: {len(summaries)} run(s) found\n")
+            for s in summaries:
+                print_human(s)
+                print("-" * 50)
+        return 0
+
     d = find_state_dir(base)
     if d is None:
         print(f"no long-run state (.longrun/STATE.md) in {base.resolve()} or above")

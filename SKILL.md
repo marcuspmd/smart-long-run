@@ -57,15 +57,23 @@ What never changes: requirements extracted from the request, verifiable criteria
 
 **Proportional tests.** Each criterion needs enough evidence to convince a skeptical reviewer — the normal cases, the edges the requirement mentions or implies, and the expected errors. In a small library that rarely exceeds a few dozen tests. Hundreds of generated cases cost writing, run and reading time without making "done" more trustworthy; use property tests only when the rule really is a property ("final balance is always zero").
 
-## State files — `.longrun/`
+## State files — `.longrun/<slug>/` (isolated per run)
 
-State lives in files, not in the conversation. That is what allows hours of work: the context can be compacted, the session can drop, another agent can take over — whoever arrives reads `.longrun/STATE.md` and knows exactly where things are.
+State lives in files, not in the conversation. Each run is created in its own dedicated directory — **`.longrun/<slug>/`** by default (`state.per_run_dir: true`), with `.longrun/current` pointing to the latest run. This ensures **multiple agents can run in parallel in the same repository without colliding** on state files.
 
-`REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1… with how to verify, status, attempts) · `PLAN.md` (milestones) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer and budget) · `REPORT.md` (final) · `usage.json` (written by `usage.py`, never by hand).
+`REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1… with how to verify, status, attempts) · `PLAN.md` (milestones) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer and budget) · `REPORT.md` (final) · `usage.json` (written by `usage.py`) · `telemetry.jsonl` (structured decisions, rationales and evidence).
 
-Create them with `bash {baseDir}/scripts/new-run.sh <slug> [--lean]` (it archives a finished previous run and refuses to overwrite an unfinished one). Formats and examples: `references/state-files.md` — keep the structure exact, `scripts/status.py` and the Stop hook parse it.
+Create them with `bash {baseDir}/scripts/new-run.sh <slug> [--lean] [--per-run]` (it archives a finished previous run of that slug and refuses to overwrite an unfinished one). Formats and examples: `references/state-files.md` — keep the structure exact, `scripts/status.py` and the Stop hook parse it. Run `python3 {baseDir}/scripts/status.py --all` to list all concurrent and past runs.
 
-**Golden rule:** update `STATE.md` *before* starting a long step and *after* finishing it, then run `python3 {baseDir}/scripts/usage.py --check`. If the session dies midway, the next one knows what was in progress; the check keeps the usage log and tells you whether the budget allows the next step.
+**Golden rule:** update `STATE.md` *before* starting a long step and *after* finishing it, then run `python3 {baseDir}/scripts/usage.py <state_dir> --check`. If the session dies midway, the next one knows what was in progress; the check keeps the usage log and tells you whether the budget allows the next step.
+
+## Telemetry and decision rationales
+
+Whenever a key decision is made (contract tradeoffs, architecture choices, changes of approach, verifier verdicts), log **what** was decided and **why** (rationale and evidence) so that telemetry is fully preserved:
+```bash
+python3 {baseDir}/scripts/telemetry.py <state_dir> --event decision --decision "..." --rationale "..." [--evidence "..."]
+```
+This writes to `<state_dir>/telemetry.jsonl` and appends an entry to `LOG.md`. Anyone inspecting the run (or post-mortem tools) can see exactly why decision X or Y was made.
 
 ## Budget, models and machine load
 
@@ -110,6 +118,14 @@ When the request has architectural decisions, multiple valid technical paths, am
 - Challenge assumptions before they become rework cycles.
 Once aligned, distill the decisions directly into `SPEC.md` and approved criteria in `DONE.md`.
 
+**Post-grill-me & Lifecycle hooks (`hooks.post_grill_me`):**
+Right after `/grill-me` (or upon finalizing the contract), trigger the post-grill-me hook:
+```bash
+python3 {baseDir}/scripts/hook.py run post_grill_me <state_dir>
+```
+- **Run validation skills:** If configured to a skill (e.g. `smart-plan-review`), **invoke that skill immediately** to review and stress-test the plan, requirements coverage, and edge cases before execution starts. If the reviewer suggests adjustments, refine `SPEC.md` and `PLAN.md`.
+- **Telemetry logging:** Record every design decision and trade-off in `<state_dir>/telemetry.jsonl` via `scripts/telemetry.py` so the full decision rationale is preserved.
+
 **The gate.** Present to the user, at once: a summary of the contract (requirements, out of scope, done criteria) and **every** question that would change the work — with `AskUserQuestion` / `ask_question` when available (up to 4 per call, each with options, recommended first). One round; a second only for questions that depend on answers to the first. Also ask, when relevant: the **time/token budget** (config default, or a value suggested from the memory Run History of similar runs; "no limit" is a valid answer), installing dependencies, committing, where to deliver, and (Claude Code, multi-hour task, hook not installed) whether to install the Stop hook. Record the approval in `STATE.md` (`gate: approved`, `budget_time`, `budget_tokens`) and `LOG.md`. For overnight or unattended runs, recommend the user activate `/goal` so the session remains relentlessly focused until complete.
 
 **User not present** ("vou sair", scheduled session, unanswered question): do not stall. Take the most reasonable reading, write the choices as assumptions in `SPEC.md` marked `(assumed, no gate)`, mark your criteria `(provisional)`, set `gate: assumed`, and go straight on to the plan/execution (the `phase` field is informative — skip values that do not apply). The final report puts these assumptions at the top for review.
@@ -119,6 +135,9 @@ Once aligned, distill the decisions directly into `SPEC.md` and approved criteri
 ## Phase 2 — Plan
 
 Write `PLAN.md` (full mode): milestones small enough to verify in isolation, each task pointing at the requirements it serves. For code, order by risk: first what could invalidate the approach (unknown integration, performance, data format), then the rest. Set the test strategy here — in code, test first (red → green) whenever the task allows, because a test written afterwards tends to confirm what the code does instead of what the requirement asks.
+
+**Post-plan hook (`hooks.post_plan`):**
+If configured, run `python3 {baseDir}/scripts/hook.py run post_plan <state_dir>`. If set to a skill (e.g. `smart-plan-review`), invoke that skill to review the plan before starting the execution loop.
 
 Mirror the milestones in the interface task list (`TaskCreate`/`TaskUpdate`) when there is one — that is how the user follows along without opening files. Without one, `STATE.md` is enough.
 
@@ -147,6 +166,9 @@ When every task is done, verify **all** criteria in `DONE.md`, not only the ones
 4. Finally (`verification.reread_request`), re-read `REQUEST.md` one last time, sentence by sentence, against the delivered result (not against SPEC). It is your last safety net for a buried requirement that slipped past phase 1.
 
 Mark each criterion `[x]` passed with evidence or `[!]` failed, and add one line per round under "Independent verification" in `DONE.md`, saying whether it was a subagent verifier or a self-check (format in the template). If the verifier disagrees with you, the stricter view wins until you have investigated. All `[x]` → phase 6 with status DONE.
+
+**Post-verification hook (`hooks.post_verification`):**
+If configured, run `python3 {baseDir}/scripts/hook.py run post_verification <state_dir>`. If set to a skill (e.g. `smart-code-review`), execute that skill over the diff/codebase before writing the final report.
 
 ## Phase 5 — Rework
 
@@ -198,10 +220,12 @@ The flow is the same; what changes is the mechanics of continuing for a long tim
 
 | Script | Purpose |
 |---|---|
-| `scripts/new-run.sh <slug> [--lean] [--force]` | Create the state folder from templates; archive the finished previous run |
-| `scripts/status.py [dir] [--json]` | Where the run stands: phase, status, criteria by state, stuck criteria, next step |
+| `scripts/new-run.sh <slug> [--lean] [--force] [--per-run]` | Create the state folder (.longrun/<slug>) from templates; archive finished previous runs |
+| `scripts/status.py [dir] [--json] [--all]` | Where the run stands: phase, status, criteria by state, stuck criteria, next step (--all lists concurrent runs) |
 | `scripts/status.py --hook` | Claude Code Stop hook mode (also enforces the budget) |
-| `scripts/usage.py [--check\|--markdown\|--oneline\|--json]` | Time and tokens of the run (by phase, model, subagent) and budget status; every call but `--json` updates `usage.json` and logs phase changes / budget alerts in `LOG.md` |
+| `scripts/telemetry.py [dir] [--event E] [--decision D] [--rationale R]` | Record decisions, rationales and evidence in telemetry.jsonl and LOG.md |
+| `scripts/hook.py run <hook_name> [dir]` | Lifecycle & interoperability hooks (triggers skills like smart-plan-review after grill-me or commands) |
+| `scripts/usage.py [--check\|--markdown\|--oneline\|--json]` | Time and tokens of the run (by phase, model, subagent) and budget status; updates `usage.json` and logs phase changes / budget alerts in `LOG.md` |
 | `scripts/resources.py [--json]` | CPUs, load, free memory → how many subagents may run in parallel, whether a heavy command may start |
 | `scripts/install-hook.sh [--shared\|--user\|--uninstall]` | Install/remove the Stop hook in Claude Code settings |
 | `scripts/load-config.sh` | Print global + project config |

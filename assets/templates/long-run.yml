@@ -40,8 +40,21 @@ always_criteria: []
 
 state:
   dir: ".longrun"
+  per_run_dir: true               # true → store each run in .longrun/<slug> to allow parallel agents without conflict
   versioned: true                 # false → add the state dir to .gitignore
   archive: true                   # move finished runs to <dir>/archive/
+
+# Lifecycle & interoperability hooks
+hooks:
+  post_grill_me: ""               # skill or command to run after /grill-me (e.g. "smart-plan-review")
+  post_contract: ""               # skill or command after contract gate
+  post_plan: ""                   # skill or command after plan creation (e.g. "smart-plan-review")
+  pre_execution: ""               # command or pre-flight check before execution loop
+  post_execution: ""              # command after execution loop
+  post_verification: ""           # skill or command after verification (e.g. "smart-code-review")
+  on_change_of_approach: ""       # command/telemetry when approach changes
+  on_decision: ""                 # command/telemetry on key decisions
+  telemetry: "python3 scripts/telemetry.py" # telemetry recorder
 
 git:
   commit_per_milestone: false     # true → small commit per milestone (only with permission)
