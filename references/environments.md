@@ -2,7 +2,7 @@
 
 The flow (contract → plan → execution → verification → rework → report) is the same everywhere. This file only covers the continuity mechanics of each environment.
 
-`python3 {baseDir}/scripts/env.py` prints them for the agent running right now: environment (from `$LONGRUN_ENV`, config `environment`, or detection — `CLAUDECODE` → Claude Code, `GEMINI_CLI=1` → Gemini CLI; Antigravity is never guessed, because an installed Antigravity CLI exports `ANTIGRAVITY_*` even inside other agents), where `/goal` and `/grill-me` come from, the subagent and question tools, the model value to pass, and warnings (e.g. `models.*` from another environment).
+`node {baseDir}/scripts/env.mjs` prints them for the agent running right now: environment (from `$LONGRUN_ENV`, config `environment`, or detection — `CLAUDECODE` → Claude Code, `GEMINI_CLI=1` → Gemini CLI; Antigravity is never guessed, because an installed Antigravity CLI exports `ANTIGRAVITY_*` even inside other agents), where `/goal` and `/grill-me` come from, the subagent and question tools, the model value to pass, and warnings (e.g. `models.*` from another environment).
 
 ## `/goal` and `/grill-me` everywhere
 
@@ -21,7 +21,7 @@ The installed commands are thin — they load the skill and point at the protoco
 
 ### Stop hook (optional, recommended for multi-hour runs)
 
-A `Stop` hook runs every time Claude is about to end its turn. `scripts/status.py --hook` reads the state folder and:
+A `Stop` hook runs every time Claude is about to end its turn. `scripts/status.mjs --hook` reads the state folder and:
 
 - **blocks the stop** (returns `{"decision": "block", "reason": ...}`) when status is `IN_PROGRESS` and there are `[ ]` or `[!]` criteria — the reason tells Claude what is open and to re-read `STATE.md`;
 - **lets it stop** when status is `DONE`, `PARTIAL`, `BLOCKED` or `WAITING_USER`, when there is no state folder, when every criterion is already `[x]`, or when the forced-continuation limit is reached.
@@ -45,8 +45,8 @@ Ask the user (at init or the gate) before installing — it is their environment
 
 ### Usage, models and load
 
-- **Tokens and time** come from the transcripts in `~/.claude/projects/<slug>/` (or `$CLAUDE_CONFIG_DIR`); `usage.py` finds the current session through `CLAUDE_CODE_SESSION_ID`.
-- **Parallelism:** subagents run in the background; count them until each completion notification and keep to `resources.py`'s `parallel: N`.
+- **Tokens and time** come from the transcripts in `~/.claude/projects/<slug>/` (or `$CLAUDE_CONFIG_DIR`); `usage.mjs` finds the current session through `CLAUDE_CODE_SESSION_ID`.
+- **Parallelism:** subagents run in the background; count them until each completion notification and keep to `resources.mjs`'s `parallel: N`.
 
 ### Other tips
 
@@ -63,7 +63,7 @@ Ask the user (at init or the gate) before installing — it is their environment
 - **Files**: the state folder lives in the workspace or in a connected folder on the user's computer, wherever the task is. Deliver results with `SendUserFile` or by writing into the connected folder.
 - **Sessions that run out**: background processes die a few minutes after a reply ends, so do not count on them. If the task does not fit in one go, stop at a clean point (`STATE.md` updated) and, if the user agreed at the gate, schedule the continuation (`send_later` to come back to this conversation, or a scheduled task that starts with "read `.longrun/STATE.md` and continue with the smart-long-run skill").
 - **No subagents**: do the adversarial self-check described in `references/verifier.md`.
-- **Usage**: no transcripts here, so `usage.py` reports wall-clock time only and a token budget cannot be enforced — say so at the gate and offer a time limit instead. Without model choice, log `model: n/a` on spawns.
+- **Usage**: no transcripts here, so `usage.mjs` reports wall-clock time only and a token budget cannot be enforced — say so at the gate and offer a time limit instead. Without model choice, log `model: n/a` on spawns.
 - There is no Stop hook here — the discipline of not stopping before done comes from the flow itself: the final report is only written with a definite status.
 
 ---
@@ -93,7 +93,7 @@ Antigravity natively manages subagents via the `invoke_subagent` tool:
     - `"inherit"` → `Model: "inherit"`
   - `Prompt`: Comprehensive, self-contained task instructions with explicit file paths and acceptance criteria.
 - **Reactive wakeup**: Subagents run asynchronously in the background. Do **not** poll in a loop; the system automatically wakes the main agent when a subagent finishes or sends a message.
-- **Concurrency**: Check `python3 {baseDir}/scripts/resources.py` before batch launches to obey `limits.max_parallel_agents`.
+- **Concurrency**: Check `node {baseDir}/scripts/resources.mjs` before batch launches to obey `limits.max_parallel_agents`.
 - **Logging**: Log every spawn in `LOG.md`:
   `## 2026-11-26 10:15 — spawn (explore → flash-lite): map module dependencies`
 - **Verifier**: In Phase 4, spawn the independent verifier with `invoke_subagent(TypeName="self", Role="Independent Verifier", Model="pro", Prompt=...)`.
@@ -116,6 +116,6 @@ Antigravity natively manages subagents via the `invoke_subagent` tool:
 
 ## Other agents (Codex, Copilot)
 
-The skill is plain Markdown + bash/python scripts. Agents that support `SKILL.md` can run it as is; the Stop hook and token accounting are Claude Code–specific, but `scripts/status.py`, `usage.py` (time only) and `resources.py` work anywhere.
+The skill is plain Markdown + bash and Node.js (18+, no dependencies) scripts. Agents that support `SKILL.md` can run it as is; the Stop hook and token accounting are Claude Code–specific, but `scripts/status.mjs`, `usage.mjs` (time only) and `resources.mjs` work anywhere.
 
 **Models:** init writes `inherit` for unknown agents. In Antigravity and Gemini CLI the defaults are Gemini aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). Aliases follow the latest release; pin a full ID (e.g. `gemini-3.8-flash`) only if you need a fixed version.

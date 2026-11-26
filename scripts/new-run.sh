@@ -18,6 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/_node.sh"; require_node new-run
 TPL_DIR="$SCRIPT_DIR/../assets/templates"
 ROOT="${PWD}"
 SLUG=""
@@ -42,7 +43,7 @@ done
 [ -z "$SLUG" ] && { echo "usage: new-run.sh <slug> [--force] [--lean|--full] [--dir <path>] [--per-run|--no-per-run]" >&2; exit 1; }
 SLUG="$(echo "$SLUG" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-48)"
 
-cfg() { python3 "$SCRIPT_DIR/config_get.py" "$1" "$2" --root "$ROOT"; }  # section-aware lookup
+cfg() { node "$SCRIPT_DIR/config_get.mjs" "$1" "$2" --root "$ROOT"; }  # section-aware lookup
 
 BASE_DIR="$STATE_DIR"
 [ -z "$BASE_DIR" ] && BASE_DIR="$(cfg state.dir .longrun)"
@@ -110,9 +111,9 @@ for f in REQUEST SPEC DONE STATE LOG PLAN; do
     "$TPL_DIR/$f.md" > "$DEST/$f.md"
 done
 # first usage checkpoint: registers this session and opens the per-phase table
-python3 "$SCRIPT_DIR/usage.py" "$DEST" --check >/dev/null 2>&1 || true
+node "$SCRIPT_DIR/usage.mjs" "$DEST" --check >/dev/null 2>&1 || true
 # log initialization in telemetry
-python3 "$SCRIPT_DIR/telemetry.py" "$DEST" --event "init" --decision "Initialized run '$SLUG'" \
+node "$SCRIPT_DIR/telemetry.mjs" "$DEST" --event "init" --decision "Initialized run '$SLUG'" \
   --rationale "Created dedicated state directory in $REL_DEST" --no-log >/dev/null 2>&1 || true
 
 echo "[new-run] Created $REL_DEST/ for run '$SLUG' ($MODE_NAME)"

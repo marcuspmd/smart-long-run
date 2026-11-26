@@ -27,5 +27,5 @@
 - Where it is: <files / branch / artifact>
 - How to verify: <command or step>
 
-<!-- paste the output of: python3 {baseDir}/scripts/usage.py --markdown -->
+<!-- paste the output of: node {baseDir}/scripts/usage.mjs --markdown -->
 ## Usage

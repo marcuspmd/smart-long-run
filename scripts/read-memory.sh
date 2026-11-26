@@ -17,7 +17,7 @@ done
 
 if [ -z "$CUSTOM_FILE" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  CUSTOM_FILE="$(python3 "$SCRIPT_DIR/config_get.py" memory.file "" --root "$ROOT" 2>/dev/null || true)"
+  CUSTOM_FILE="$(node "$SCRIPT_DIR/config_get.mjs" memory.file "" --root "$ROOT" 2>/dev/null || true)"
 fi
 
 CANDIDATES=()

@@ -11,7 +11,7 @@
 #   bash init.sh --language en        language for reports and state files (default pt-BR)
 #   bash init.sh --mode lean          auto | lean | full (default auto)
 #   bash init.sh --env claude-code    claude-code | antigravity | gemini-cli | other | auto
-#                                     (default: detected by env.py) — sets models.* for that agent
+#                                     (default: detected by env.mjs) — sets models.* for that agent
 #   bash init.sh --hooks review       review: smart-plan-review after grill-me/plan and
 #                                     smart-code-review after verification · none (default)
 #   bash init.sh --budget-time 3h     default active-time budget per run (default: none)
@@ -26,6 +26,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/_node.sh"; require_node init
 ROOT="${PWD}"
 DEFAULTS=0; GLOBAL=0; FORCE=0; DETECT_ONLY=0; LANGUAGE=""; MODE=""; AUTO_MEM=""
 ENVNAME=""; HOOKS=""; BUDGET_TIME=""; BUDGET_TOKENS=""; VERSIONED=""; CRITERIA=()
@@ -63,14 +64,8 @@ pm="npm"
 { [ -f "$ROOT/bun.lockb" ] || [ -f "$ROOT/bun.lock" ]; } && pm="bun"
 
 has_json_script() { # has_json_script <file> <name>
-  python3 - "$1" "$2" <<'PY' 2>/dev/null
-import json, sys
-try:
-    s = json.load(open(sys.argv[1])).get("scripts", {})
-except Exception:
-    sys.exit(1)
-sys.exit(0 if sys.argv[2] in s else 1)
-PY
+  node -e 'try { const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).scripts || {};
+    process.exit(Object.hasOwn(s, process.argv[2]) ? 0 : 1) } catch { process.exit(1) }' "$1" "$2" 2>/dev/null
 }
 
 if [ -f "$ROOT/package.json" ]; then
@@ -104,7 +99,7 @@ if [ -f "$ROOT/Makefile" ]; then
   grep -qE '^build:' "$ROOT/Makefile" && [ -z "$BUILD" ] && BUILD="make build"
 fi
 
-DETECTED_ENV="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import env; print(env.detect()[0])' "$SCRIPT_DIR")"
+DETECTED_ENV="$(node "$SCRIPT_DIR/env.mjs" --detect)"
 
 if [ "$DETECT_ONLY" -eq 1 ]; then
   echo "test: ${TEST:-<none>}"; echo "lint: ${LINT:-<none>}"; echo "typecheck: ${TYPECHECK:-<none>}"; echo "build: ${BUILD:-<none>}"
@@ -156,13 +151,13 @@ ARGS=(--language "$LANGUAGE" --mode "$MODE" --env "$ENVNAME" --detected-env "$DE
 [ "$VERSIONED" = "false" ] && ARGS+=(--unversioned)
 [ "$AUTO_MEM" = "false" ] && ARGS+=(--no-auto-memory)
 for c in "${CRITERIA[@]+"${CRITERIA[@]}"}"; do ARGS+=(--criterion "$c"); done
-python3 "$SCRIPT_DIR/render_config.py" "$CFG" "${ARGS[@]}"
+node "$SCRIPT_DIR/render_config.mjs" "$CFG" "${ARGS[@]}"
 echo "[init] Wrote $CFG (environment: $ENVNAME, mode: $MODE, hooks: $HOOKS)"
 
 if [ "$GLOBAL" -ne 1 ]; then
   # state dir out of git when not versioned
   if [ "$VERSIONED" = "false" ]; then
-    SDIR="$(python3 "$SCRIPT_DIR/config_get.py" state.dir .longrun --root "$ROOT")"
+    SDIR="$(node "$SCRIPT_DIR/config_get.mjs" state.dir .longrun --root "$ROOT")"
     if ! grep -qsxE "/?${SDIR%/}/?" "$ROOT/.gitignore"; then
       { [ -s "$ROOT/.gitignore" ] && [ -n "$(tail -c1 "$ROOT/.gitignore")" ] && echo; echo "${SDIR%/}/"; } >> "$ROOT/.gitignore"
       echo "[init] Added ${SDIR%/}/ to .gitignore"
@@ -180,7 +175,7 @@ if [ "$GLOBAL" -ne 1 ]; then
       SEEDED=$((SEEDED+1))
     fi
   done
-  MEMF="$(python3 "$SCRIPT_DIR/config_get.py" memory.file .ai/long-run-memory.md --root "$ROOT")"
+  MEMF="$(node "$SCRIPT_DIR/config_get.mjs" memory.file .ai/long-run-memory.md --root "$ROOT")"
   if [ "$SEEDED" -gt 0 ]; then echo "[init] Memory at $MEMF seeded with $SEEDED detected command(s)"
   else echo "[init] Memory at $MEMF created empty (no project commands detected — that is expected for a bare folder)"; fi
 

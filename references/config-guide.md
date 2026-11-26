@@ -29,7 +29,7 @@ language: "pt-BR"
 mode: "auto"
 
 # Agent running the skill — decides the default models and the /goal, /grill-me adapters.
-# auto → detected by scripts/env.py (Claude Code, Gemini CLI); Antigravity is never guessed, set it.
+# auto → detected by scripts/env.mjs (Claude Code, Gemini CLI); Antigravity is never guessed, set it.
 # $LONGRUN_ENV overrides this key for one session.
 environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | other
 
@@ -46,11 +46,11 @@ limits:
   max_duration: "3h"              # default active-time budget per run; "" = no limit (the gate confirms or changes it)
   max_tokens: "5M"                # default token budget: input + output + cache writes (cache reads not counted); 0 = none
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
-  max_parallel_agents: 2          # subagents at once; scripts/resources.py lowers it to 1 under load
+  max_parallel_agents: 2          # subagents at once; scripts/resources.mjs lowers it to 1 under load
 
 # Model per kind of delegated task, passed as the subagent's `model` ("inherit" = same as the main session)
 # Values must exist in the environment: Claude Code haiku | sonnet | opus | fable ·
-# Antigravity / Gemini CLI flash-lite | flash | pro. scripts/env.py warns on a mismatch.
+# Antigravity / Gemini CLI flash-lite | flash | pro. scripts/env.mjs warns on a mismatch.
 models:
   explore: "haiku"                # read-only search, summarizing docs/logs
   mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
@@ -81,7 +81,7 @@ state:
   archive: true                   # finished runs move to <dir>/archive/ when a new run starts
 
 # Lifecycle hooks: a skill name (the agent invokes it) or a shell command (run from the project root).
-# Decisions are always recorded by scripts/telemetry.py — there is no "telemetry" hook.
+# Decisions are always recorded by scripts/telemetry.mjs — there is no "telemetry" hook.
 hooks:
   post_grill_me: "smart-plan-review"   # skill or command executed after /grill-me to validate the plan/contract
   post_contract: ""                   # skill or command after contract gate

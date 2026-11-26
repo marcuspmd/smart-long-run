@@ -1,6 +1,6 @@
 # State files (`.longrun/`)
 
-`bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates these from `assets/templates/`. Write their **content** in the configured `language`; keep the **structure** (keys, markers, headings) exactly as below — `scripts/status.py` and the Stop hook parse it.
+`bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates these from `assets/templates/`. Write their **content** in the configured `language`; keep the **structure** (keys, markers, headings) exactly as below — `scripts/status.mjs` and the Stop hook parse it.
 
 | File | Holds | Changes |
 |---|---|---|
@@ -11,7 +11,7 @@
 | `LOG.md` | append-only diary: attempts, failures, root-cause hypotheses, decisions, approach changes | always (append at the end) |
 | `STATE.md` | resume pointer: run, phase, status, round, gate, budget, in progress, next step | before and after every significant step |
 | `REPORT.md` | final report | phase 6 |
-| `usage.json` | sessions of the run, phase snapshots, end mark — machine-written by `scripts/usage.py` and the Stop hook | every checkpoint; never edit by hand |
+| `usage.json` | sessions of the run, phase snapshots, end mark — machine-written by `scripts/usage.mjs` and the Stop hook | every checkpoint; never edit by hand |
 
 A finished run is archived when `new-run.sh` starts the **same slug** again (when `state.archive: true`): to `.longrun/<slug>/archive/<timestamp>-<slug>/` with `state.per_run_dir: true` (default), to `.longrun/archive/<timestamp>-<slug>/` in flat mode. Runs with other slugs live side by side in `.longrun/`.
 
@@ -54,7 +54,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 
 - Marks: `[ ]` pending · `[x]` passed (evidence on the next, indented line) · `[!]` failed in the last verification · `[?]` disputed (criterion proved wrong/impossible; only the user decides).
 - A criterion written without a gate carries `(provisional)` right after the id: `- [ ] D3 (provisional) (R2) — ...`.
-- `attempts` = number of verification rounds in which the criterion **failed** (passed first time = 0). `status.py` flags it as stuck at `limits.max_failures_per_criterion`.
+- `attempts` = number of verification rounds in which the criterion **failed** (passed first time = 0). `status.mjs` flags it as stuck at `limits.max_failures_per_criterion`.
 - A `|` inside the criterion text is fine (e.g. a shell pipe); the fields start at ` | verify:` and ` | attempts:`.
 
 Example:
@@ -102,8 +102,8 @@ Flash's patch ignored the `descontos` parameter twice.
 ## 2026-11-15 15:30 — dev server started (PID 48122) for D6 — stopped 15:42
 ```
 
-Usage entries (`usage: <phase> → <phase>` and `BUDGET WARN / EXCEEDED`) are appended by `usage.py` itself — do not write them by hand.
+Usage entries (`usage: <phase> → <phase>` and `BUDGET WARN / EXCEEDED`) are appended by `usage.mjs` itself — do not write them by hand.
 
 ## REPORT.md
 
-See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, and the `## Usage` block from `usage.py --markdown`.
+See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, and the `## Usage` block from `usage.mjs --markdown`.

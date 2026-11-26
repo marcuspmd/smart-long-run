@@ -6,7 +6,7 @@ Three controls for long unattended runs: **how much** they may spend (time / tok
 
 ## 1. Usage log and budget
 
-### What is measured — `scripts/usage.py`
+### What is measured — `scripts/usage.mjs`
 
 | Measure                        | Definition                                                                                                                                                                                            |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -20,7 +20,7 @@ Elsewhere (Claude app, other agents): time only (wall clock); tokens are `n/a` a
 
 ### Checkpoints — what writes the log
 
-Every `usage.py` call except `--json` is a checkpoint: it registers the session, takes a snapshot when `phase` changed (→ per-phase table), marks the end of a finished run, and appends to `LOG.md`:
+Every `usage.mjs` call except `--json` is a checkpoint: it registers the session, takes a snapshot when `phase` changed (→ per-phase table), marks the end of a finished run, and appends to `LOG.md`:
 
 ```markdown
 ## 2026-11-15 15:05 — usage: execution → verification
@@ -36,10 +36,10 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 | Command               | When                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------ | ---- | -------- | --------- |
-| `usage.py --check`    | after every step (Golden rule) — one line: `budget: OK                                     | WARN | EXCEEDED | NONE — …` |
-| `usage.py`            | when the user asks "how much did it spend?"                                                |
-| `usage.py --markdown` | phase 6 → the `## Usage` section of REPORT.md (totals, per phase, per model, per subagent) |
-| `usage.py --oneline`  | phase 6 → the memory Run History line (`2h10 · 1.9M tok`)                                  |
+| `usage.mjs --check`    | after every step (Golden rule) — one line: `budget: OK                                     | WARN | EXCEEDED | NONE — …` |
+| `usage.mjs`            | when the user asks "how much did it spend?"                                                |
+| `usage.mjs --markdown` | phase 6 → the `## Usage` section of REPORT.md (totals, per phase, per model, per subagent) |
+| `usage.mjs --oneline`  | phase 6 → the memory Run History line (`2h10 · 1.9M tok`)                                  |
 
 ### Limits
 
@@ -73,7 +73,7 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 Before **every** subagent spawn, classify the task and pass the model from config explicitly — never let a subagent silently inherit the main session's (usually most expensive) model.
 
-Defaults per environment (init writes them for the agent chosen there; `python3 {baseDir}/scripts/env.py` shows the value to pass and warns on a mismatch):
+Defaults per environment (init writes them for the agent chosen there; `node {baseDir}/scripts/env.mjs` shows the value to pass and warns on a mismatch):
 
 | Class | Claude Code (`model`) | Antigravity (`Model`) | Gemini CLI | Other |
 |---|---|---|---|---|
@@ -108,7 +108,7 @@ Rules:
 
 ## 3. Machine load — do not freeze the computer
 
-- **Before a parallel batch**, run `python3 {baseDir}/scripts/resources.py`: it prints `parallel: N` (`limits.max_parallel_agents`, default 2, lowered to 1 when load ≥ 70% per CPU or free memory < 20%) and `heavy: ok | wait`.
+- **Before a parallel batch**, run `node {baseDir}/scripts/resources.mjs`: it prints `parallel: N` (`limits.max_parallel_agents`, default 2, lowered to 1 when load ≥ 70% per CPU or free memory < 20%) and `heavy: ok | wait`.
 - **Never more than N subagents running at once.** Background subagents count until their completion notification arrives — wait for it before launching the next one.
 - **Heavy commands one at a time**: full test suite, build, docker / compose, e2e / browsers, dependency installs, compilers. Never two at once, and never while a parallel subagent may be running one — subagents launched together should be read-only or light, with at most one allowed to run heavy commands. `heavy: wait` → let the running one finish first.
 - **Scope during the loop**: run the module's tests while working; the full suite at milestone ends and in verification. Cap test-runner parallelism when the project allows it (`--maxWorkers=50%`, `pytest -n 2`, `--parallel 2`) and record the flag in memory (Project Commands).

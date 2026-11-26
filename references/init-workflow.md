@@ -5,13 +5,13 @@ Triggered by "/smart-long-run init", "set up long run for this project", "config
 ## Step 1 — Survey (no questions yet)
 
 - `bash {baseDir}/scripts/init.sh --detect` → detected test/lint/typecheck/build commands and the environment. Check them: open `package.json` / `composer.json` / `pyproject.toml` / `Makefile` / CI files (`.github/workflows/*`) — CI usually has the real commands and the services they need (database, docker compose, env vars).
-- `python3 {baseDir}/scripts/env.py` → which agent is running and what it offers (subagents, question tool, native `/goal`). Antigravity is never detected automatically — if you are Antigravity, you know it: answer accordingly in question 4.
+- `node {baseDir}/scripts/env.mjs` → which agent is running and what it offers (subagents, question tool, native `/goal`). Antigravity is never detected automatically — if you are Antigravity, you know it: answer accordingly in question 4.
 - Note the stack, whether it is a git repo, whether `.longrun/` is already in `.gitignore`, existing `.ai/` files (smart-code-review / smart-plan-review installed? — that decides the recommendation for the hooks question), `CLAUDE.md` / `GEMINI.md` / `AGENTS.md`, and anything that hints at conventions (docs/adr, CONTRIBUTING.md).
 - Memory Run History, if a memory already exists: what similar runs cost → the budget suggestion.
 
 ## Step 2 — Ask (two rounds of ≤ 4, recommended option first)
 
-Present what you found in two or three lines, then ask with the structured question tool `env.py` names (Claude Code `AskUserQuestion`, Antigravity `ask_question`; none → numbered options in the chat). Skip a question whose answer the survey already settled beyond doubt, and say so.
+Present what you found in two or three lines, then ask with the structured question tool `env.mjs` names (Claude Code `AskUserQuestion`, Antigravity `ask_question`; none → numbered options in the chat). Skip a question whose answer the survey already settled beyond doubt, and say so.
 
 **Round 1 — how the runs work**
 
@@ -42,7 +42,7 @@ Optional, only if the user brings it up or the survey shows a clear need: extra 
    It writes `.ai/long-run.yml` (detected commands, models for the agent, hooks, budget, versioning), adds the state dir to `.gitignore` when unversioned, and creates or re-seeds `.ai/long-run-memory.md`. Edit the YAML only for what the flags do not cover: corrected commands, `limits.max_parallel_agents`, a model the user wants changed.
 2. Add to memory what the survey established (`write-memory.sh`): Project Commands with the services they need, Conventions & Constraints the user confirmed. Do not invent conventions — in a bare folder with no manifest, an empty memory is the expected result.
 3. Question 8: `bash {baseDir}/scripts/install-hook.sh [--shared]` and/or `bash {baseDir}/scripts/install-commands.sh --env <env>`.
-4. Check: `python3 {baseDir}/scripts/env.py` must print no WARNING; `bash {baseDir}/scripts/load-config.sh` shows the file.
+4. Check: `node {baseDir}/scripts/env.mjs` must print no WARNING; `bash {baseDir}/scripts/load-config.sh` shows the file.
 
 ## Step 4 — Close
 

@@ -4,7 +4,7 @@
 # The commands are thin: they load the skill and point it at references/goal.md / grill-me.md.
 #
 # Usage:
-#   bash install-commands.sh                  environment from env.py (config or detection), this project
+#   bash install-commands.sh                  environment from env.mjs (config or detection), this project
 #   bash install-commands.sh --env claude-code|gemini-cli
 #   bash install-commands.sh --user           install for every project (~/.claude/commands or ~/.gemini/commands)
 #   bash install-commands.sh --uninstall [--env ...] [--user]
@@ -14,6 +14,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/_node.sh"
 ROOT="${PWD}"
 ENVNAME=""; SCOPE="project"; ACTION="install"
 
@@ -27,7 +28,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[ -z "$ENVNAME" ] && ENVNAME="$(python3 "$SCRIPT_DIR/env.py" --get environment --root "$ROOT")"
+[ -z "$ENVNAME" ] && { require_node install-commands; ENVNAME="$(node "$SCRIPT_DIR/env.mjs" --get environment --root "$ROOT")"; }
 BASE="$ROOT"; [ "$SCOPE" = "user" ] && BASE="$HOME"
 
 case "$ENVNAME" in
@@ -69,7 +70,7 @@ write_cmd goal "Run a task unattended until it is verifiably done (smart-long-ru
 Task:"
 
 write_cmd grill-me "Interview me to lock requirements and design before a long run (smart-long-run)" "[task]" \
-"Use the smart-long-run skill and run its grill-me interview: follow references/grill-me.md (recon first, decision tree, one decision at a time with a recommended answer, distill into SPEC.md and DONE.md, then the post_grill_me hook). If no task is given, grill the active run in .longrun/ (python3 scripts/status.py).
+"Use the smart-long-run skill and run its grill-me interview: follow references/grill-me.md (recon first, decision tree, one decision at a time with a recommended answer, distill into SPEC.md and DONE.md, then the post_grill_me hook). If no task is given, grill the active run in .longrun/ (node scripts/status.mjs).
 
 Task:"
 

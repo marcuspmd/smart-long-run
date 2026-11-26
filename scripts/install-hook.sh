@@ -16,7 +16,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STATUS="$SCRIPT_DIR/status.py"
+. "$SCRIPT_DIR/_node.sh"; require_node install-hook
+STATUS="$SCRIPT_DIR/status.mjs"
 ROOT="${PWD}"
 TARGET="$ROOT/.claude/settings.local.json"
 ACTION="install"
@@ -36,38 +37,43 @@ case "$STATUS" in
   "$ROOT"/*) SCRIPT_REF="\$CLAUDE_PROJECT_DIR/${STATUS#"$ROOT"/}" ;;
   *)         SCRIPT_REF="$STATUS" ;;
 esac
-CMD="f=\"$SCRIPT_REF\"; [ -f \"\$f\" ] && python3 \"\$f\" --hook || true # smart-long-run"
+CMD="f=\"$SCRIPT_REF\"; [ -f \"\$f\" ] && node \"\$f\" --hook || true # smart-long-run"
 
-python3 - "$TARGET" "$ACTION" "$CMD" <<'PY'
-import json, os, sys
-target, action, cmd = sys.argv[1:]
-MARK = "smart-long-run"
-entry = {"hooks": [{"type": "command", "command": cmd}]}
-if action == "print":
-    print(json.dumps({"hooks": {"Stop": [{"hooks": entry["hooks"]}]}}, indent=2)); sys.exit(0)
-data = {}
-if os.path.exists(target):
-    try:
-        data = json.load(open(target, encoding="utf-8"))
-    except Exception as e:
-        print(f"[install-hook] {target} is not valid JSON ({e}); not touching it.", file=sys.stderr); sys.exit(1)
-stop = data.setdefault("hooks", {}).setdefault("Stop", [])
-def ours(g):
-    return any(MARK in h.get("command", "") for h in g.get("hooks", []))
-before = len(stop)
-stop[:] = [g for g in stop if not ours(g)]
-if action == "uninstall":
-    if not stop:
-        data["hooks"].pop("Stop")
-    if not data["hooks"]:
-        data.pop("hooks")
-    print(f"[install-hook] Removed {before - len(stop)} smart-long-run hook(s) from {target}")
-else:
-    stop.append(entry)
-    print(f"[install-hook] {'Updated' if before != len(stop) - 1 else 'Installed'} Stop hook in {target}")
-os.makedirs(os.path.dirname(target), exist_ok=True)
-json.dump(data, open(target, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
-open(target, "a").write("\n")
-PY
+node - "$TARGET" "$ACTION" "$CMD" <<'JS'
+const fs = require("fs");
+const path = require("path");
+const [target, action, cmd] = process.argv.slice(2);
+const MARK = "smart-long-run";
+const entry = { hooks: [{ type: "command", command: cmd }] };
+if (action === "print") {
+  console.log(JSON.stringify({ hooks: { Stop: [entry] } }, null, 2));
+  process.exit(0);
+}
+let data = {};
+if (fs.existsSync(target)) {
+  try {
+    data = JSON.parse(fs.readFileSync(target, "utf8"));
+  } catch (e) {
+    console.error(`[install-hook] ${target} is not valid JSON (${e.message}); not touching it.`);
+    process.exit(1);
+  }
+}
+data.hooks ??= {};
+data.hooks.Stop ??= [];
+const ours = (g) => (g.hooks || []).some((h) => String(h.command || "").includes(MARK));
+const before = data.hooks.Stop.length;
+data.hooks.Stop = data.hooks.Stop.filter((g) => !ours(g));
+const removed = before - data.hooks.Stop.length;
+if (action === "uninstall") {
+  if (!data.hooks.Stop.length) delete data.hooks.Stop;
+  if (!Object.keys(data.hooks).length) delete data.hooks;
+  console.log(`[install-hook] Removed ${removed} smart-long-run hook(s) from ${target}`);
+} else {
+  data.hooks.Stop.push(entry);
+  console.log(`[install-hook] ${removed ? "Updated" : "Installed"} Stop hook in ${target}`);
+}
+fs.mkdirSync(path.dirname(target), { recursive: true });
+fs.writeFileSync(target, JSON.stringify(data, null, 2) + "\n", "utf8");
+JS
 [ "$ACTION" = "install" ] && echo "[install-hook] Restart Claude Code (or run /hooks) for it to take effect."
 exit 0

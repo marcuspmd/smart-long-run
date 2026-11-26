@@ -20,7 +20,7 @@ On long tasks, agents fail in four predictable ways:
 | Keeps retrying a failed approach | 3 failures on one criterion force a logged change of approach; a global round limit ends in an honest BLOCKED report |
 | Spends without anyone watching | Time and tokens are logged per phase, model and subagent; optional time/token budgets: wrap-up at 80%, a clean, resumable PAUSED at 100% |
 | Uses the most expensive model for everything | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config — flash-lite for searches, pro for the hard parts — and every spawn is logged |
-| Freezes the machine | At most N subagents at once (lowered under load by `resources.py`), heavy commands one at a time, no leftover background processes |
+| Freezes the machine | At most N subagents at once (lowered under load by `resources.mjs`), heavy commands one at a time, no leftover background processes |
 
 Plus: requirements are extracted **sentence by sentence** from the verbatim request, so the one buried in the middle of a long message ("oh, and it must exit with code 2 if the totals don't match") is not lost.
 
@@ -37,6 +37,8 @@ npx skills add marcuspmd/smart-long-run -g
 ```
 
 Or copy this folder to `.claude/skills/smart-long-run/` (project) or `~/.claude/skills/smart-long-run/` (global).
+
+**Requirements:** `bash` and **Node.js 18+**, with no `npm install` (the scripts use built-in modules only). Install Node from [nodejs.org](https://nodejs.org), with [nvm](https://github.com/nvm-sh/nvm) / [fnm](https://github.com/Schniz/fnm) on macOS and Linux, or `winget install OpenJS.NodeJS` on Windows. Scripts that need it stop with a clear message when `node` is missing.
 
 ---
 
@@ -61,7 +63,7 @@ continua de onde parou
 /smart-long-run status     # where the current run stands
 ```
 
-`/goal` and `/grill-me` work in every agent. **Antigravity** has them natively and the skill calls them. Everywhere else the skill brings its own: [`references/goal.md`](references/goal.md) and [`references/grill-me.md`](references/grill-me.md). `bash scripts/install-commands.sh` installs them as slash commands in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`). Elsewhere, ask in plain words ("goal: …", "grill me on …"). `python3 scripts/env.py` shows what applies to the agent you are in:
+`/goal` and `/grill-me` work in every agent. **Antigravity** has them natively and the skill calls them. Everywhere else the skill brings its own: [`references/goal.md`](references/goal.md) and [`references/grill-me.md`](references/grill-me.md). `bash scripts/install-commands.sh` installs them as slash commands in **Claude Code** (`.claude/commands/`) and **Gemini CLI** (`.gemini/commands/`). Elsewhere, ask in plain words ("goal: …", "grill me on …"). `node scripts/env.mjs` shows what applies to the agent you are in:
 
 ```
 environment: claude-code  (CLAUDECODE / CLAUDE_CODE_* set)
@@ -116,17 +118,17 @@ Runs are isolated in their own folders under `.longrun/<slug>/` by default (`sta
 │   ├── LOG.md       # attempts, failures, root causes, approach changes
 │   ├── STATE.md     # phase · status · next step  ← resume pointer
 │   ├── REPORT.md    # final report (with the Usage block)
-│   ├── usage.json   # sessions + phase snapshots (written by usage.py)
+│   ├── usage.json   # sessions + phase snapshots (written by usage.mjs)
 │   ├── telemetry.jsonl # structured decisions, rationales and evidence
 │   └── archive/     # previous iterations of this slug
 └── other-task/      # running concurrently without interference!
 ```
 
 ```bash
-python3 scripts/status.py                 # shows current active run
-python3 scripts/status.py .longrun/<slug> # inspect specific run
-python3 scripts/status.py --all           # lists all concurrent runs
-python3 scripts/telemetry.py --decisions  # shows every decision made and why
+node scripts/status.mjs                 # shows current active run
+node scripts/status.mjs .longrun/<slug> # inspect specific run
+node scripts/status.mjs --all           # lists all concurrent runs
+node scripts/telemetry.mjs --decisions  # shows every decision made and why
 ```
 
 ### Lifecycle & Interoperability Hooks
@@ -136,14 +138,14 @@ Configure hooks in `.ai/long-run.yml` to trigger skills or validation scripts at
 - **`post_verification`**: runs `smart-code-review` after independent verification.
 - `post_contract`, `pre_execution`, `post_execution`, `on_change_of_approach`, `on_decision`: any skill or shell command (commands run from the project root).
 
-Every hook trigger and every decision is recorded in `telemetry.jsonl` by `scripts/telemetry.py`. That needs no configuration.
+Every hook trigger and every decision is recorded in `telemetry.jsonl` by `scripts/telemetry.mjs`. That needs no configuration.
 
 ### Usage and budget
 
 ```bash
-python3 scripts/usage.py --check      # budget: WARN — active 2h31/3h (84%) · tokens 1.9M/5M (38%) → wrap up: ...
-python3 scripts/usage.py --markdown   # ## Usage — totals, per phase, per model, per subagent (goes into REPORT.md)
-python3 scripts/resources.py          # machine: 10 CPUs · load(1m) 7.0 (70% per CPU) · free memory 30%
+node scripts/usage.mjs --check      # budget: WARN — active 2h31/3h (84%) · tokens 1.9M/5M (38%) → wrap up: ...
+node scripts/usage.mjs --markdown   # ## Usage — totals, per phase, per model, per subagent (goes into REPORT.md)
+node scripts/resources.mjs          # machine: 10 CPUs · load(1m) 7.0 (70% per CPU) · free memory 30%
                                       # parallel: 1 (lowered from 2: load 7.0 on 10 CPUs) · heavy: ok
 ```
 
@@ -230,7 +232,7 @@ While a run is `IN_PROGRESS` with open criteria, Claude cannot end its turn — 
 
 ## Evals
 
-Script tests (stdlib only): `python3 -m unittest discover -s tests`.
+Script tests (Node.js built-in test runner, no dependencies): `node --test tests/*.test.mjs`.
 
 `evals/` holds the test cases used to develop the skill (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests). With Claude Code ≥ 2.1.269:
 

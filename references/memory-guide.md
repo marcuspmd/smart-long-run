@@ -35,7 +35,7 @@ Memory is **project knowledge**, not a task log. The task log is `.longrun/LOG.m
 | Conventions & Constraints | rules of the codebase the user stated or the project enforces | your own style preferences |
 | Standing Decisions | decisions the **user** made at a gate that apply beyond this task | decisions you assumed without a gate (they stay in the run's SPEC until the user confirms) |
 | Known Pitfalls | environment or domain traps that cost a rework cycle | ordinary bugs fixed in this task |
-| Run History | one line per run: date · slug · status · passed/total · `usage.py --oneline` | details (they live in `.longrun/archive/<timestamp>-<slug>/`) |
+| Run History | one line per run: date · slug · status · passed/total · `usage.mjs --oneline` | details (they live in `.longrun/archive/<timestamp>-<slug>/`) |
 
 ## Lifecycle
 
