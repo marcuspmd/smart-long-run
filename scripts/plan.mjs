@@ -599,6 +599,12 @@ function main(argv) {
         "Only if the work truly cannot be split: plan.mjs draft --serial \"why\" (logged).");
       return 3;
     }
+    if (a.serial && work.length >= 2 && WEAK(a.serial)) {
+      console.error(`plan.mjs draft: "${a.serial}" is not a reason for an all-serial plan. Declare files: (and after:) in DONE.md — ` +
+        "criteria that share files or depend on each other are put in sequence by the scheduler itself. " +
+        "--serial is only for when subagents cannot be used here (no spawn tool, spawning denied or failing).");
+      return 3;
+    }
     if (a.serial) appendLog(d, "plan: serial by choice", `- why: ${a.serial}`);
     const n = a.parallel ? parseInt(a.parallel, 10) : null;
     const { text, schedule: sch } = draft(d, { parallel: Number.isNaN(n) ? null : n });

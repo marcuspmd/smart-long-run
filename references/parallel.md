@@ -20,7 +20,7 @@ Shared wiring files (a module that registers every feature, a barrel `index.ts`,
 
 ## 2. Run stage by stage (phase 3)
 
-`plan.mjs draft` writes the stages into PLAN.md — and refuses when no open criterion declares `files:` / `after:` (every step would be serial): declare them, or pass `--serial "why"` when the work truly cannot be split (logged); `plan.mjs` (no command) shows `steps 4/16 (25%) · stage 2/8 parallel · now: T2.1, T2.2`. For a **parallel stage**:
+`plan.mjs draft` writes the stages into PLAN.md — and refuses when no open criterion declares `files:` / `after:` (every step would be serial): declare them, or pass `--serial "why"` only when subagents cannot be used here (logged) — shared files are not a reason: declare them in `files:` and the scheduler puts those criteria in sequence; `plan.mjs` (no command) shows `steps 4/16 (25%) · stage 2/8 parallel · now: T2.1, T2.2`. For a **parallel stage**:
 
 1. `plan.mjs start T2.1 T2.2 T2.3` marks them `[~]` `by: subagent` and prints one **brief** per step (what to build, its plan, criteria, the only files it may touch, its own check, what to answer). Spawn one subagent per brief **in a single message** — several spawn calls side by side, as background tasks — with the spawn tool `env.mjs` names (Agent in Claude Code, `invoke_subagent` in Antigravity, `spawn_agent` in Codex), class `implement`. `plan.mjs brief T2.1` prints a brief again.
    - `--by main` on a step of a parallel stage is refused (exit 3) unless `--deviation "why"` — logged as `deviation: stage N`, shown in the report. "It is small" is not a reason; "this agent has no subagent tool" is.

@@ -148,8 +148,9 @@ describe("plan.mjs without scheduling hints", () => {
     assert.ok(!fs.existsSync(path.join(p.state, "PLAN.md")));
     done("- [ ] D1 — a | verify: `node -e 0` | attempts: 0\n- [ ] D2 — b | verify: `node -e 0` | after: D1 | attempts: 0\n");
     assert.equal(plan("draft").status, 3, "after: alone does not allow anything in parallel");
-    assert.equal(plan("draft", "--serial", "one file, nothing to split").status, 0);
-    assert.match(read("LOG.md"), /plan: serial by choice\n- why: one file, nothing to split/);
+    assert.equal(plan("draft", "--serial", "projeto minúsculo, arquivos compartilhados").status, 3, "size / shared files: declare files: instead");
+    assert.equal(plan("draft", "--serial", "no subagent tool in this agent").status, 0);
+    assert.match(read("LOG.md"), /plan: serial by choice\n- why: no subagent tool in this agent/);
   });
 
   it("done records the files touched since the step started when it declares no files:", () => {
@@ -159,7 +160,7 @@ describe("plan.mjs without scheduling hints", () => {
     const past = new Date(Date.now() - 60_000);
     fs.utimesSync(path.join(p.root, "old.txt"), past, past);
     done("- [ ] D1 — a | verify: `node -e 0` | attempts: 0\n- [ ] D2 — b | verify: `node -e 0` | attempts: 0\n");
-    plan("draft", "--serial", "tiny");
+    plan("draft", "--serial", "no subagent tool here");
     plan("start", "T1.1");
     p.write("src/new.py", "x = 1\n");
     plan("done", "T1.1", "--summary", "new module with the converter");
