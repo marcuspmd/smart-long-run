@@ -1,6 +1,6 @@
 # Parallel work — what blocks what
 
-A run is not a queue. Most criteria do not depend on each other, and working them one after another in the main session wastes the hours of a long run. The contract says what blocks what. `waves.mjs` turns that into "ready now", and the ready criteria whose files do not overlap go to subagents **at the same time**.
+A run is not a queue. Most criteria do not depend on each other, and working them one after another in the main session wastes the hours of a long run. The contract says what blocks what. `plan.mjs draft` turns that into **stages** — `parallel` and `sequential`, mixed in dependency order (`waves.mjs --stages` prints the same schedule) — and the steps of a parallel stage go to subagents **at the same time**.
 
 ## 1. Declare it in DONE.md (phase 1)
 
@@ -13,12 +13,22 @@ Two optional fields on a criterion line, **before** `| attempts:` (which stays l
 ```
 
 - `after: D3, D5`: this criterion needs their work first (it uses their code, data or output). No `after:` means it waits for nothing. Declare a real dependency only, not an order you happen to prefer: every false `after:` costs parallelism.
-- `files: <path or glob>, …`: what its work will create or change. Globs cover their whole folder (`src/x/**`). A criterion without `files:` may touch anything, so it never runs alongside another.
+- `files: <path or glob>, …`: what its work will create or change, as narrow as the work. `src/x/**` covers the folder; `src/components/Header*` covers only names starting with `Header` (so it does not collide with `StatusBadge*`); a plain path covers itself and what is under it. A criterion without `files:` may touch anything, so it never runs alongside another. A criterion whose `files:` covers the others (`apps/web/**` for "the whole suite passes") blocks every stage: that is a check of the whole and belongs in "Nothing broken".
 - Both are **scheduling hints, not contract**: they stay out of the sealed hash, so correct them whenever the work shows they are wrong (log the change). `Nothing broken` criteria are checks of the whole and are not scheduled; they run in verification.
 
 Shared wiring files (a module that registers every feature, a barrel `index.ts`, a router, a DI container, a migration index) belong to **no** batch item: leave them out of `files:` and add those lines yourself in the main session after the wave. Otherwise every criterion would list them and nothing could run in parallel.
 
-## 2. Run in waves (phase 3)
+## 2. Run stage by stage (phase 3)
+
+`plan.mjs draft` writes the stages into PLAN.md; `plan.mjs` (no command) shows `steps 4/16 (25%) · stage 2/8 parallel · now: T2.1, T2.2`. For a **parallel stage**:
+
+1. `plan.mjs start T2.1 T2.2 T2.3 --by subagent`, then spawn one subagent per step **in the same turn** (the spawn tool `env.mjs` names — Agent in Claude Code, `invoke_subagent` in Antigravity, `spawn_agent` in Codex). Running them yourself one after another is a deviation: log why (e.g. no subagent tool).
+2. When each returns: review its diff, wire it, `verify.mjs <state_dir> D<n>`, then `plan.mjs done T2.1 --summary "what it built"`.
+3. The next stage starts when this one is done (`status.mjs`, the stop hook and the dashboard point at it).
+
+A **sequential stage** is the same with one step at a time (`--by main`, or one subagent).
+
+The lower-level view, criterion by criterion:
 
 ```
 node {baseDir}/scripts/waves.mjs <state_dir>

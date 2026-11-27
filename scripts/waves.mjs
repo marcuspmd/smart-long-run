@@ -5,6 +5,7 @@
  *
  * Usage:
  *   node waves.mjs [dir] [--parallel N] [--json]
+ *   node waves.mjs [dir] --stages [--parallel N] [--json]   the whole schedule: every stage, parallel or sequential
  *
  * A criterion line may say what it waits for and which files its work touches:
  *     - [ ] D4 (R2) — GET /x exposes … | verify: `npm test -- x` | after: D3 | files: src/x/**, src/app.module.ts | attempts: 0
@@ -25,31 +26,52 @@
  * Exit code: 0, or 1 when there is a cycle or an unknown dependency.
  * Node.js 18+, built-in modules only.
  */
-import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { latestEvidence } from "./guard.mjs";
-import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
+import { isMain, parseArgs } from "./lib.mjs";
 import { assess } from "./resources.mjs";
-import { parseDone, parseState } from "./state.mjs";
+import { parseDone, parsePlan, parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
 
 const CHECK_SECTION = /nothing broken|nada quebrado/i;
 
-/** The fixed part of a path or glob: everything before the first wildcard, cut at a "/". */
-function base(p) {
-  const s = String(p).replace(/\\/g, "/").replace(/^\.\//, "");
+/**
+ * What a declared path or glob may name, as a string prefix: `src/x/**` → "src/x/", `src/x/Header*` →
+ * "src/x/Header" (only names that start that way — not the whole folder), `src/x/` → "src/x/".
+ * A plain path (`src/app.ts`, `packages/shared`) names itself and everything under it: "<path>/".
+ */
+function cover(p) {
+  const s = String(p).trim().replace(/\\/g, "/").replace(/^\.\//, "");
   const i = s.search(/[*?[{]/);
-  if (i === -1) return { path: s.replace(/\/+$/, ""), dir: s.endsWith("/") };
-  return { path: s.slice(0, i).replace(/\/[^/]*$/, "").replace(/\/+$/, ""), dir: true };
+  if (i !== -1) return s.slice(0, i);
+  return s.endsWith("/") ? s : s + "/";
 }
 
-const under = (a, b) => a.path === b.path || (b.dir && (b.path === "" || a.path.startsWith(b.path + "/")));
-
-/** Whether two declared file patterns may name the same file (conservative: a glob covers its whole folder). */
+/** Whether two declared file patterns may name the same file (conservative, but a glob in a name stays in that name). */
 export function overlaps(x, y) {
-  const a = base(x);
-  const b = base(y);
-  return under(a, b) || under(b, a);
+  const a = cover(x);
+  const b = cover(y);
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/** A declared pattern as a RegExp over project-relative paths (a plain path also matches what is under it). */
+export function globRe(p) {
+  const s = String(p).trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  if (!/[*?[{]/.test(s)) return new RegExp(`^${s.replace(/[.+^$()|\\]/g, "\\$&")}(?:/.*)?$`);
+  let re = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "*" && s[i + 1] === "*") {
+      re += s[i + 2] === "/" ? "(?:.*/)?" : ".*";
+      i += s[i + 2] === "/" ? 2 : 1;
+    } else if (ch === "*") re += "[^/]*";
+    else if (ch === "?") re += "[^/]";
+    else if (ch === "{") re += "(?:";
+    else if (ch === "}") re += ")";
+    else if (ch === "," && re.lastIndexOf("(?:") > re.lastIndexOf(")")) re += "|";
+    else re += ch.replace(/[.+^$()|\\[\]]/g, "\\$&");
+  }
+  return new RegExp(`^${re}(?:/.*)?$`);
 }
 
 const shareFiles = (a, b) => a.files.some((x) => b.files.some((y) => overlaps(x, y)));
@@ -72,6 +94,12 @@ function cycles(work) {
   };
   for (const c of work) if (!color.get(c.id)) visit(c.id, []);
   return found;
+}
+
+/** `limits.max_parallel_agents` of the run's project (2 when unset): the plan's width, before any load adjustment. */
+export function configuredParallel(d) {
+  const n = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) || 2, 10);
+  return Number.isNaN(n) || n < 1 ? 2 : n;
 }
 
 /** The schedule of a run: what is done, ready, waiting, and the next batch to run in parallel. */
@@ -101,8 +129,7 @@ export function waves(d, { parallel = null } = {}) {
   }
 
   // the limit of the run's project (not of the directory this runs from), lowered under load
-  const cfgN = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) || 2, 10);
-  const n = Math.max(1, parallel ?? assess(Number.isNaN(cfgN) ? 2 : cfgN).parallel);
+  const n = Math.max(1, parallel ?? assess(configuredParallel(d)).parallel);
   for (const c of out.ready) {
     if (!c.files.length) {
       out.alone.push(c.id);
@@ -116,35 +143,111 @@ export function waves(d, { parallel = null } = {}) {
   return out;
 }
 
-const WORKING = new Set(["execution", "rework", "execução", "execucao", "retrabalho"]);
+/**
+ * The whole schedule, not only the next batch: the open work criteria laid out in stages, in order.
+ * A stage is `parallel` (up to N criteria that wait for nothing still open and declare disjoint files —
+ * one subagent each, at once) or `sequential` (one after another in the main session or one subagent;
+ * consecutive single-criterion steps are merged). Real runs mix both: e.g. sequential → parallel →
+ * sequential. Criteria on a cycle or after an unknown id end in a last `blocked` stage.
+ */
+export function schedule(d, { parallel = null } = {}) {
+  const w = waves(d, { parallel });
+  const n = w.parallel;
+  const crits = parseDone(d);
+  const ids = new Set(crits.map((c) => c.id));
+  const byId = new Map(crits.map((c) => [c.id, c]));
+  const placed = new Set(w.done);
+  let left = [...w.ready.map((x) => x.id), ...w.waiting.map((x) => x.id)].map((id) => byId.get(id));
+  const raw = [];
+  while (left.length) {
+    const level = left.filter((c) => c.after.every((x) => placed.has(x) || !ids.has(x)));
+    if (!level.length) {
+      raw.push({ mode: "blocked", ids: left.map((c) => c.id) });
+      break;
+    }
+    let pool = level.slice();
+    while (pool.length) {
+      const batch = [];
+      for (const c of pool) {
+        if (!c.files.length || batch.length >= n) continue;
+        if (!batch.some((b) => shareFiles(b, c))) batch.push(c);
+      }
+      if (!batch.length) batch.push(pool[0]);
+      pool = pool.filter((c) => !batch.includes(c));
+      raw.push({ mode: batch.length > 1 ? "parallel" : "sequential", ids: batch.map((c) => c.id) });
+    }
+    for (const c of level) placed.add(c.id);
+    left = left.filter((c) => !placed.has(c.id));
+  }
+  const stages = [];
+  for (const st of raw) {
+    const prev = stages.at(-1);
+    if (st.mode === "sequential" && prev?.mode === "sequential") prev.ids.push(...st.ids);
+    else stages.push({ ...st, ids: [...st.ids] });
+  }
+  stages.forEach((st, i) => {
+    st.n = i + 1;
+    st.after = [...new Set(st.ids.flatMap((id) => byId.get(id).after).filter((x) => !st.ids.includes(x)))];
+  });
+  return { parallel: n, done: w.done, stages, cycles: w.cycles, unknown: w.unknown };
+}
+
+const WORKING = new Set(["plan", "execution", "rework", "plano", "execução", "execucao", "retrabalho"]);
 
 /**
  * What the agent skipped on the way into execution, as warnings for `usage.mjs --check`, status.mjs
- * and the stop hook: a full-mode run with PLAN.md still the template, open criteria that declare no
- * `files:` (so nothing can run in parallel), a broken `after:` graph. Empty outside execution / rework.
+ * and the stop hook: PLAN.md missing or still the template, steps without detail, a parallel stage
+ * worked in the main session, open criteria that declare no `files:` (nothing can run in parallel),
+ * an "umbrella" criterion whose files cover the others, a schedule that is all serial, a broken
+ * `after:` graph. Empty outside plan / execution / rework.
  */
 export function planWarnings(d, w = null) {
   const st = parseState(d);
   if (!WORKING.has(String(st.phase || "").toLowerCase())) return [];
   const out = [];
-  if (String(st.mode || "").toLowerCase() === "full") {
-    const f = path.join(d, "PLAN.md");
-    const plan = isFile(f) ? readText(f) : "";
-    const tasks = (plan.match(/^\s*-\s*\[[ xX]\]\s*\S/gm) || []).length;
-    if (!plan || /<(task|name|risk)>/.test(plan) || !tasks) {
-      out.push("PLAN.md is still the template (mode: full): write phase 2 — milestones and tasks pointing at the criteria, in waves — before more execution");
-    }
-  }
   w = w || waves(d, { parallel: 1 });
   const open = w.ready.length + w.waiting.length;
   const crits = parseDone(d).filter((c) => !CHECK_SECTION.test(c.section));
+  const plan = parsePlan(d);
+  if (!plan.exists) {
+    if (open >= 2) out.push("no PLAN.md: run `plan.mjs draft` and detail every step (phase 2) before more execution");
+  } else if (plan.template || !plan.tasks.length) {
+    out.push("PLAN.md is still the template: run `plan.mjs draft --force`, then detail every step (phase 2) before more execution");
+  } else {
+    const vague = plan.tasks.filter((t) => t.status !== "done" && (t.placeholder || !t.details.length));
+    if (vague.length) out.push(`plan steps without detail (how / check): ${vague.slice(0, 8).map((t) => t.id).join(", ")} — fill them in PLAN.md`);
+    const solo = plan.stages.filter((s) => s.mode === "parallel" && s.tasks.length > 1 &&
+      s.tasks.filter((t) => t.status !== "pending").length > 1 && s.tasks.every((t) => t.status === "pending" || /^main/i.test(t.by)));
+    for (const s of solo) out.push(`stage ${s.n} is parallel but its steps ran in the main session: spawn one subagent per step, in the same turn`);
+  }
   if (open >= 2 && !crits.some((c) => c.files.length || c.after.length)) {
     out.push(`${open} open criteria and none declares after: / files: — nothing can run in parallel. Add them to DONE.md ` +
       "(scheduling hints, not contract: no re-seal needed), then run waves.mjs (references/parallel.md)");
   }
+  const openIds = new Set([...w.ready.map((c) => c.id), ...w.waiting.map((x) => x.id)]);
+  for (const c of crits.filter((x) => openIds.has(x.id) && x.files.length)) {
+    const covered = crits.filter((o) => o !== c && o.files.length && o.files.every((f) => c.files.some((g) => cover(f).startsWith(cover(g)))));
+    if (covered.length >= 3) {
+      out.push(`${c.id} files: ${c.files.join(", ")} covers ${covered.length} other criteria — it can never run alongside them; ` +
+        "a check of the whole belongs in \"Nothing broken\"");
+    }
+  }
+  if (open >= 5) {
+    const sch = safeSchedule(d, Math.max(2, configuredParallel(d)));
+    const par = sch ? sch.stages.filter((s) => s.mode === "parallel").length : 0;
+    if (sch && !par) out.push(`the schedule is fully serial (${open} open criteria, no parallel stage): check that every after: is a real dependency and files: are as narrow as the work`);
+  }
   if (w.cycles.length) out.push(`cycle in after: ${w.cycles.map((c) => c.join(" → ")).join("; ")}`);
   for (const u of w.unknown) out.push(`${u.id} after ${u.dep}: no such criterion`);
   return out;
+}
+
+function safeSchedule(d, parallel) {
+  try {
+    return schedule(d, { parallel });
+  } catch {
+    return null;
+  }
 }
 
 /** One line for status.mjs: "ready: D5, D6 · waiting: D4 ← D3". Empty when there is no open work. */
@@ -178,6 +281,7 @@ function main(argv) {
     ({ opts: a, positionals: pos } = parseArgs(argv, {
       "--parallel": { name: "parallel", type: "string" },
       "--json": { name: "json", type: "bool" },
+      "--stages": { name: "stages", type: "bool" },
     }));
   } catch (e) {
     console.error(`waves.mjs: ${e.message}`);
@@ -189,6 +293,19 @@ function main(argv) {
     return 1;
   }
   const p = a.parallel === null ? null : parseInt(a.parallel, 10);
+  if (a.stages) {
+    const sch = schedule(d, { parallel: Number.isNaN(p) || p === null ? configuredParallel(d) : p });
+    if (a.json) console.log(JSON.stringify(sch, null, 2));
+    else {
+      console.log(`stages: ${d}  (up to ${sch.parallel} at once)`);
+      for (const s of sch.stages) {
+        console.log(`  ${String(s.n).padStart(2)} · ${s.mode.padEnd(10)} ${s.ids.join(s.mode === "parallel" ? " + " : " → ")}` +
+          (s.after.length ? `   (after ${s.after.join(", ")})` : ""));
+      }
+      if (!sch.stages.length) console.log("  no open work criteria");
+    }
+    return sch.cycles.length || sch.unknown.length ? 1 : 0;
+  }
   const w = waves(d, { parallel: Number.isNaN(p) ? null : p });
   if (a.json) console.log(JSON.stringify(w, null, 2));
   else printHuman(d, w);

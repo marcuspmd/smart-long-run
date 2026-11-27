@@ -146,18 +146,26 @@ describe("waves", () => {
     else assert.doesNotMatch(reason, /Ready and independent/);
   });
 
-  it("warns when a full-mode run executes with PLAN.md still the template", () => {
-    const state = path.join(p.state, "STATE.md");
-    fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("mode: lean", "mode: full"));
-    fs.copyFileSync(path.join(SCRIPTS, "..", "assets", "templates", "PLAN.md"), path.join(p.state, "PLAN.md"));
+  it("warns, in every mode, while PLAN.md is missing, the template, or has steps without detail", () => {
+    const plan = path.join(p.state, "PLAN.md");
+    assert.match(planWarnings(p.state).join("\n"), /no PLAN\.md: run `plan\.mjs draft`/);
+    fs.copyFileSync(path.join(SCRIPTS, "..", "assets", "templates", "PLAN.md"), plan);
     assert.match(planWarnings(p.state).join("\n"), /PLAN\.md is still the template/);
-    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Milestones\n### M1 — wave 1: D1 + D3\n- [ ] T1.1 maintenance-due (D1)\n");
-    assert.doesNotMatch(planWarnings(p.state).join("\n"), /PLAN/);
-    fs.rmSync(path.join(p.state, "PLAN.md"));
-    assert.match(planWarnings(p.state).join("\n"), /PLAN\.md is still the template/);
+    fs.writeFileSync(plan, "# Plan\n\n## Stage 1 — Core · parallel\n- [ ] T1.1 maintenance-due (D1) | files: src/aircraft/application/**\n" +
+      "  - how: <fill: steps>\n");
+    assert.match(planWarnings(p.state).join("\n"), /plan steps without detail.*T1\.1/);
+    fs.writeFileSync(plan, "# Plan\n\n## Stage 1 — Core · parallel\n- [ ] T1.1 maintenance-due (D1)\n  - how: service + unit tests\n");
+    assert.doesNotMatch(planWarnings(p.state).join("\n"), /PLAN|plan steps/);
+  });
+
+  it("warns when a parallel stage ran in the main session", () => {
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — Core · parallel\n" +
+      "- [x] T1.1 a (D1) | by: main\n  - how: x\n- [~] T1.2 b (D3) | by: main\n  - how: y\n");
+    assert.match(planWarnings(p.state).join("\n"), /stage 1 is parallel but its steps ran in the main session/);
   });
 
   it("warns when open criteria declare no after:/files:, only during execution", () => {
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — All · sequential\n- [ ] T1.1 a (D1)\n  - how: x\n");
     assert.deepEqual(planWarnings(p.state), []);
     done("- [ ] D1 — a | verify: `x` | attempts: 0\n- [ ] D2 — b | verify: `x` | attempts: 0\n");
     assert.match(planWarnings(p.state).join("\n"), /none declares after: \/ files:/);

@@ -21,6 +21,7 @@ import { parseDone, parseState } from "./state.mjs";
 import { findAllStateDirs, findStateDir } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
+import { progressLine } from "./plan.mjs";
 import { planWarnings, waveLine, waves } from "./waves.mjs";
 
 export { parseDone, parseState, summarize };
@@ -49,6 +50,8 @@ function printHuman(s) {
   console.log(`smart-long-run: ${s.dir}` + (s.run ? `  (run: ${s.run})` : ""));
   console.log(`  phase: ${s.phase}  |  status: ${s.status}  |  mode: ${s.mode}  |  gate: ${s.gate}  |  ` +
     `round ${s.verification_round}/${s.max_rounds}`);
+  const pl = progressLine(s.plan);
+  if (pl) console.log(`  plan: ${pl}  (plan.mjs)`);
   console.log(`  criteria: ${c.passed}/${s.total} passed, ${c.failed} failed, ${c.pending} pending, ${c.disputed} disputed`);
   for (const x of s.open) console.log(`    - ${x.id} [${x.status}, ${x.attempts} att.] ${x.text.slice(0, 90)}`);
   if (s.stuck.length) console.log(`  ⚠ ${s.stuck_at}+ failed attempts (change approach): ` + s.stuck.map((x) => x.id).join(", "));

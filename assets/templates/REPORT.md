@@ -5,10 +5,14 @@
 ## ⚠ Assumptions made without a gate / provisional criteria corrected
 - <only if any; the user needs to validate these>
 
+<!-- paste the output of: node {baseDir}/scripts/plan.mjs report — every stage and step with what it delivered
+(the `done:` summaries) and the files changed since the gate. The report says what was BUILT, not only which tests ran. -->
+## What was done
+
 ## Criteria
-| # | Criterion | Status | Evidence |
-|---|---|---|---|
-| D1 | ... | ✅ | ... |
+| # | Criterion | Status | What delivers it (files / behaviour) | Evidence |
+|---|---|---|---|---|
+| D1 | ... | ✅ | `src/x.ts` — ... | `npm test x` exit 0 |
 
 ## Deviations and disputed criteria
 - <deviation> — <why>

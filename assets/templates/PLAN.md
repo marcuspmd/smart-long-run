@@ -1,15 +1,24 @@
 # Plan
 
-<!-- Phase 2 (mode: full). Replace every <placeholder> before executing: `usage.mjs --check`,
-status.mjs and the stop hook warn while this file is still the template.
-Milestones follow the waves of DONE.md (`after:` / `files:`, `node scripts/waves.mjs`): what does not
-depend on anything goes in the first wave and runs in parallel subagents; a task points at its criteria. -->
+<!-- Phase 2, every mode. Do not write it by hand: after the gate run `node {baseDir}/scripts/plan.mjs draft`,
+which lays out the open criteria of DONE.md in stages from their `after:` / `files:` — `parallel` stages
+(one subagent per step, all in the same turn) and `sequential` ones, mixed in whatever order the
+dependencies give. Then rename the stages, split big steps and replace every <fill…> with the concrete
+work. While this file is the template, `usage.mjs --check`, status.mjs and the stop hook warn.
+
+Format (parsed by the scripts — keep it exact):
+## Stage 2 — Base UI · parallel
+> why it is parallel / sequential
+- [ ] T2.1 Header with the co-branding (D1) | files: src/components/Header* | by: subagent
+  - how: concrete steps — files to create/change, components, data, edge cases
+  - check: `pnpm test Header`
+  - done: (written by `plan.mjs done T2.1 --summary "…"`: what was built and which files)
+Marks: [ ] pending · [~] in progress · [x] done · [!] failed — set them with plan.mjs start / done / fail. -->
 
 ## Verification strategy
-<how each kind of criterion will be checked; for code, test-first>
+<how each kind of criterion will be checked; for code, test first>
 
-## Milestones
-### M1 — <name> (R1, R2) — wave 1: D1 + D3 in parallel
+## Stage 1 — <name> · sequential
 - [ ] T1.1 <task> (D1)
 
 ## Known risks

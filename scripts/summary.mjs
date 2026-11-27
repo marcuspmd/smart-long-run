@@ -3,12 +3,21 @@ import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import * as guard from "./guard.mjs";
 import { isFile, readText } from "./lib.mjs";
+import { progress } from "./plan.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
 
 function planDone(d) {
   const f = path.join(d, "PLAN.md");
   if (!isFile(f)) return 0;
   return (readText(f).match(/^\s*-\s*\[[xX]\]/gm) || []).length;
+}
+
+function planProgress(d) {
+  try {
+    return progress(d);
+  } catch {
+    return null; // the plan view is additive: never break status / the hook
+  }
 }
 
 function integrity(d) {
@@ -43,6 +52,7 @@ export function summarize(d, u = null) {
     stuck_at: stuckAt,
     provisional: crits.filter((c) => c.provisional).map((c) => c.id),
     plan_tasks_done: planDone(d),
+    plan: planProgress(d),
     in_progress: (sec["in progress"] || []).join(" "),
     next_step: (sec["next step"] || []).join(" "),
     stop_reason: state.stop_reason || "",

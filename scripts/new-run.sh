@@ -5,8 +5,8 @@
 #
 # Usage:
 #   bash new-run.sh <slug> [--force] [--dir .longrun] [--lean | --full] [--per-run | --no-per-run]
-#     --lean         skip PLAN.md (one-session tasks)
-#     --full         include PLAN.md (work that spans sessions or has milestones)
+#     --lean         lighter ceremony (one-session tasks) — PLAN.md is still created: every run has a plan
+#     --full         work that spans sessions or has milestones
 #                    neither → config `mode`: lean → lean, full → full, auto → lean
 #     --per-run      store artifacts in dedicated folder .longrun/<slug> (default)
 #     --no-per-run   store artifacts directly in .longrun (legacy flat mode)
@@ -109,7 +109,6 @@ fi
 
 mkdir -p "$DEST"
 for f in REQUEST SPEC DONE STATE LOG PLAN; do
-  [ "$f" = "PLAN" ] && [ "$LEAN" -eq 1 ] && continue
   sed -e "s/{{SLUG}}/$SLUG/g" -e "s/{{DATE}}/$NOW/g" -e "s/{{MAX_ROUNDS}}/$MAX_ROUNDS/g" -e "s/{{MODE}}/$MODE_NAME/g" \
     -e "s/{{BUDGET_TIME}}/$BUDGET_TIME/g" -e "s/{{BUDGET_TOKENS}}/$BUDGET_TOKENS/g" \
     "$TPL_DIR/$f.md" > "$DEST/$f.md"
@@ -123,3 +122,4 @@ node "$SCRIPT_DIR/usage.mjs" "$DEST" --check >/dev/null 2>&1 || true
 echo "[new-run] Created $REL_DEST/ for run '$SLUG' ($MODE_NAME)"
 echo "[new-run] Budget: time $BUDGET_TIME · tokens $BUDGET_TOKENS (confirm or change it at the gate)"
 echo "[new-run] Next: paste the user's request verbatim into $REL_DEST/REQUEST.md, then write SPEC.md and DONE.md."
+echo "[new-run] After the gate: node $SCRIPT_DIR/plan.mjs $REL_DEST draft  (stages: parallel / sequential), then detail every step."

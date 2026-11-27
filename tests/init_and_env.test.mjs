@@ -330,10 +330,10 @@ describe("new-run.sh mode", () => {
   });
   const st = (rel) => path.join(p.state, rel);
 
-  it("auto is lean, full is full, a flag wins", () => {
+  it("auto is lean, full is full, a flag wins — and every run has a PLAN.md", () => {
     p.write(".ai/long-run.yml", 'mode: "auto"\n');
     assert.equal(p.run("new-run.sh", ["a"]).status, 0);
-    assert.ok(!fs.existsSync(st("a/PLAN.md")));
+    assert.ok(fs.existsSync(st("a/PLAN.md")));
     assert.ok(fs.readFileSync(st("a/STATE.md"), "utf8").includes("mode: lean"));
     assert.equal(p.run("new-run.sh", ["b", "--full"]).status, 0);
     assert.ok(fs.existsSync(st("b/PLAN.md")));
@@ -341,7 +341,8 @@ describe("new-run.sh mode", () => {
     p.run("new-run.sh", ["c"]);
     assert.ok(fs.existsSync(st("c/PLAN.md")));
     p.run("new-run.sh", ["d", "--lean"]);
-    assert.ok(!fs.existsSync(st("d/PLAN.md")));
+    assert.ok(fs.existsSync(st("d/PLAN.md")));
+    assert.ok(fs.readFileSync(st("d/STATE.md"), "utf8").includes("mode: lean"));
   });
 
   it("a run starts with a budget unless the config says none", () => {

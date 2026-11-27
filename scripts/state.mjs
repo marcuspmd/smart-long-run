@@ -117,3 +117,82 @@ export function parseDone(d) {
   }
   return crits;
 }
+
+// ---------- PLAN.md ----------
+// "## Stage 2 — Base UI · parallel"  (also Etapa / Fase / Wave, paralelo / sequencial)
+const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)\s*[·|—–-]\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)\s*$/i;
+// "- [ ] T2.1 Header with the co-branding (D1) | files: src/Header* | by: subagent"
+const TASK_RE = /^(?<ind>\s*)-\s*\[(?<mark>[ xX~!])\]\s*(?<id>T\d+(?:\.\d+)*)\b\s*(?<rest>.*)$/;
+const TASK_FIELDS_RE = /\s\|\s*(files|arquivos|by|por)\s*:\s*/gi;
+const TASK_MARKS = { " ": "pending", "~": "active", x: "done", "!": "failed" };
+export const PLAN_MARK = { pending: " ", active: "~", done: "x", failed: "!" };
+const PLACEHOLDER_RE = /<(?:fill|preencher|task|name|risk|how|check|step|tarefa)[^>]*>/i;
+
+/**
+ * PLAN.md → { exists, template, stages: [{n, name, mode, why, tasks}], tasks: [{id, stage, status, title,
+ * criteria, files, by, details, done, placeholder, line}] }. Tasks before any stage header (older plans with
+ * "### M1 — …" milestones) go to a sequential stage 0.
+ */
+export function parsePlan(d) {
+  const f = path.join(d, "PLAN.md");
+  const out = { exists: isFile(f), template: false, stages: [], tasks: [] };
+  if (!out.exists) return out;
+  const lines = readText(f).replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).split(/\r?\n/);
+  out.template = lines.some((l) => /<(task|name|risk)>/.test(l));
+  let stage = null;
+  let task = null;
+  const stageOf = () => {
+    if (!stage) {
+      stage = { n: 0, name: "", mode: "sequential", why: "", tasks: [] };
+      out.stages.push(stage);
+    }
+    return stage;
+  };
+  lines.forEach((line, i) => {
+    const sm = line.match(STAGE_RE);
+    if (sm) {
+      stage = { n: parseInt(sm[1], 10), name: sm[2].trim(), mode: /^(parallel|paralel|em paralelo)/i.test(sm[3]) ? "parallel" : "sequential", why: "", tasks: [] };
+      out.stages.push(stage);
+      task = null;
+      return;
+    }
+    if (/^#{1,3}\s/.test(line)) {
+      // another section (verification strategy, risks …) ends the stage; a milestone header keeps collecting tasks
+      if (!/^#{2,3}\s+(m\d+|milestone|marco)\b/i.test(line)) stage = null;
+      task = null;
+      return;
+    }
+    const tm = line.match(TASK_RE);
+    if (tm && tm.groups.ind.length < 2) {
+      const marks = [...tm.groups.rest.matchAll(TASK_FIELDS_RE)];
+      const fields = {};
+      marks.forEach((m, k) => {
+        const name = { arquivos: "files", por: "by" }[m[1].toLowerCase()] || m[1].toLowerCase();
+        const end = k + 1 < marks.length ? marks[k + 1].index : tm.groups.rest.length;
+        fields[name] = tm.groups.rest.slice(m.index + m[0].length, end).trim();
+      });
+      const title = (marks.length ? tm.groups.rest.slice(0, marks[0].index) : tm.groups.rest).trim();
+      const crit = [...(title.match(/\(([^)]*\bD\d+[^)]*)\)\s*$/)?.[1] || "").matchAll(/D\d+/g)].map((m) => m[0]);
+      const st = stageOf();
+      task = { id: tm.groups.id, stage: st.n, status: TASK_MARKS[tm.groups.mark.toLowerCase()], title, criteria: crit,
+        files: listOf(fields.files, /\s*,\s*/), by: (fields.by || "").trim(), details: [], done: "", placeholder: PLACEHOLDER_RE.test(title), line: i };
+      st.tasks.push(task);
+      out.tasks.push(task);
+      return;
+    }
+    if (task && /^\s{2,}[-*]\s+/.test(line)) {
+      const t = line.trim().replace(/^[-*]\s+/, "");
+      const dm = t.match(/^(?:done|feito)\s*:\s*(.*)$/i);
+      if (dm) task.done = dm[1].trim();
+      else {
+        task.details.push(t);
+        if (PLACEHOLDER_RE.test(t)) task.placeholder = true;
+      }
+      return;
+    }
+    if (stage && !task && /^\s*>\s*/.test(line)) stage.why += (stage.why ? " " : "") + line.replace(/^\s*>\s*/, "").trim();
+    if (line.trim() && !/^\s/.test(line)) task = null;
+  });
+  out.stages = out.stages.filter((s) => s.tasks.length || s.n > 0);
+  return out;
+}

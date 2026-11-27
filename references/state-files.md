@@ -7,7 +7,7 @@
 | `REQUEST.md` | the user's request, **verbatim**, plus attachments/links it refers to | phase 1; never edited — later messages go in `## Addendum <date>` |
 | `SPEC.md` | goal, numbered requirements (R1…), out of scope, assumptions, context, environment, out-of-scope ideas | phase 1; afterwards only with user approval (except adding out-of-scope ideas) |
 | `DONE.md` | done criteria (D1…), each with *how to verify*, status and attempts | criteria: phase 1 (provisional ones may be corrected, see SKILL.md); status: phases 4–5 |
-| `PLAN.md` | milestones and tasks linked to requirements, with checkboxes | phase 2, ticked in phase 3 (skipped in lean mode) |
+| `PLAN.md` | stages (`parallel` / `sequential`) of steps T<n>.<k> linked to criteria, with how / check / done | phase 2 (`plan.mjs draft`, every mode); marks and `done:` lines by `plan.mjs start / done` in phase 3 |
 | `LOG.md` | append-only diary: attempts, failures, root-cause hypotheses, decisions, approach changes | always (append at the end) |
 | `STATE.md` | resume pointer: run, phase, status, round, gate, budget, in progress, next step | before and after every significant step |
 | `REPORT.md` | final report | phase 6 |
@@ -50,6 +50,31 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 `WAITING_USER` only during the gate or an irreversible decision; the stop hook lets the agent stop in that status.
 `gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook).
 `PAUSED` only when the budget ran out (`stop_reason` says which); it is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
+
+## PLAN.md — stages and steps
+
+Drafted by `plan.mjs draft` from the `after:` / `files:` of DONE.md, then detailed by hand. Parsed by `state.mjs` (`parsePlan`) — keep the shapes:
+
+```
+## Stage 1 — Shared contracts · sequential
+> Sequential: D13 alone; waits for nothing.
+- [x] T1.1 Zod schemas for aircraft, flights and maintenance (D13) | files: packages/shared/** | by: main
+  - how: aircraft.ts / flight-log.ts / maintenance.ts with registration normalisation; re-export from index.ts
+  - check: `pnpm --filter @embraer/shared test`
+  - done: 2026-11-27 10:46 — schemas + 12 tests; registration upper-cased and trimmed · files: packages/shared/src/aircraft.ts, …
+
+## Stage 2 — Base UI · parallel
+> Parallel: D3, D12 do not depend on each other and touch different files (after D13) — one subagent per step, all in the same turn.
+- [~] T2.1 Status badges (D3) | files: apps/web/src/components/StatusBadge* | by: subagent
+  - how: …
+- [ ] T2.2 API client with demo fallback (D12) | files: apps/web/src/api/**, apps/web/src/mocks/** | by: subagent
+  - how: …
+```
+
+- Stage header: `## Stage <n> — <name> · parallel | sequential` (also `Etapa`, `paralelo`, `sequencial`). A run mixes both, in the order the dependencies give.
+- Step line: `- [ ] T<stage>.<k> <title> (D…) | files: … | by: main | subagent | <who>`; marks `[ ]` pending · `[~]` in progress · `[x]` done · `[!]` failed. Detail lines are indented `- how:` / `- check:` / anything; `- done:` is written by `plan.mjs done --summary`.
+- Progress = steps done / total. `plan.mjs start` and `done` also rewrite `STATE.md` "In progress" / "Next step" (stage n/m, %, the steps running) and log `step started` / `step done` with what was built and the files (from git, filtered by the step's `files:`).
+- Warnings while the run plans or executes (`status.mjs`, `usage.mjs --check`, stop hook): no plan, template, steps still `<fill…>`, a parallel stage whose steps ran `by: main`, a criterion whose `files:` covers ≥ 3 others, a fully serial schedule.
 
 ## DONE.md — criterion line format
 

@@ -65,7 +65,7 @@ main { max-width: 1440px; margin: 0 auto; padding: 18px 22px 60px; }
 .now .card div:last-child { font-size: 14px; }
 
 /* KPIs */
-.kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
+.kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 18px; }
 .kpi .big { font-size: 24px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .kpi .big small { font-size: 14px; color: var(--muted); font-weight: 500; }
 .kpi .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; min-height: 19px; }
@@ -108,6 +108,24 @@ h2 .pill { text-transform: none; letter-spacing: 0; }
 .warnline { color: var(--bad); font-size: 12.5px; font-weight: 600; margin-top: 5px; }
 .group { padding: 7px 14px; background: var(--panel-2); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 650; border-top: 1px solid var(--line); }
 .group:first-child { border-top: 0; }
+
+/* plan */
+.plan { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; margin-bottom: 16px; }
+.plan .phead { padding: 12px 14px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.plan .pct { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan .pbar { flex: 1 1 200px; height: 8px; border-radius: 99px; background: var(--idle-soft); overflow: hidden; display: flex; }
+.plan .pbar i { display: block; height: 100%; } .plan .pbar .ok { background: var(--ok); } .plan .pbar .info { background: var(--info); }
+.stage { border-top: 1px solid var(--line); } .stage:first-of-type { border-top: 0; }
+.stage .shead { padding: 8px 14px; background: var(--panel-2); display: flex; gap: 8px; align-items: center; font-size: 12.5px; font-weight: 650; }
+.stage.cur .shead { box-shadow: inset 3px 0 0 var(--info); }
+.stage .why { padding: 4px 14px 0; font-size: 12px; color: var(--muted); }
+.stage .tasks { padding: 6px 14px 10px; display: grid; gap: 6px; }
+.stage.parallel .tasks { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.task { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; cursor: pointer; }
+.task.done { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); } .task.active { border-color: var(--info); background: var(--info-soft); }
+.task.failed { border-color: var(--bad); background: var(--bad-soft); }
+.task .tt { font-weight: 600; overflow-wrap: anywhere; } .task .tm { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+.task .tdone { margin-top: 5px; color: var(--ok); font-size: 12px; overflow-wrap: anywhere; } .task ul { margin: 5px 0 0 16px; padding: 0; color: var(--muted); }
 
 pre.tail { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 
@@ -218,7 +236,9 @@ const I18N = {
     status: { IN_PROGRESS: "in progress", WAITING_USER: "waiting for you", DONE: "done", PARTIAL: "partial", BLOCKED: "blocked", PAUSED: "paused" },
     tail: "output tail", taskSpecific: "Criteria", budget: "budget", none: "none",
     waitsFor: "waits for", ready: "ready", nextBatch: "next batch", runAlone: "no files: declared — runs alone", cycle: "cycle in after:",
-    parallelNow: "In parallel now", waiting: "waiting" },
+    parallelNow: "In parallel now", waiting: "waiting",
+    plan: "Plan", steps: "steps", stage: "Stage", parallel: "parallel", sequential: "sequential", blocked: "blocked", progress: "Progress",
+    noPlan: "No PLAN.md with steps yet — run plan.mjs draft and detail the steps.", now: "now", next: "next", notRecorded: "not recorded (plan.mjs done --summary)" },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
@@ -235,7 +255,9 @@ const I18N = {
     status: { IN_PROGRESS: "em andamento", WAITING_USER: "aguardando você", DONE: "concluído", PARTIAL: "parcial", BLOCKED: "bloqueado", PAUSED: "pausado" },
     tail: "fim da saída", taskSpecific: "Critérios", budget: "orçamento", none: "nenhum",
     waitsFor: "aguarda", ready: "pronto", nextBatch: "próxima onda", runAlone: "sem files: declarado — roda sozinho", cycle: "ciclo em after:",
-    parallelNow: "Em paralelo agora", waiting: "aguardando" },
+    parallelNow: "Em paralelo agora", waiting: "aguardando",
+    plan: "Plano", steps: "passos", stage: "Etapa", parallel: "paralelo", sequential: "sequencial", blocked: "bloqueado", progress: "Progresso",
+    noPlan: "Ainda não há PLAN.md com passos — rode plan.mjs draft e detalhe os passos.", now: "agora", next: "próximo", notRecorded: "não registrado (plan.mjs done --summary)" },
 };
 let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
@@ -347,7 +369,7 @@ setInterval(() => { if (!ui.connected) loadRun().catch(() => {}); }, 8000);
 function render() {
   const d = ui.data; const s = d.summary;
   $("#status").innerHTML = `<span class="pill ${statusCls(s.status)}">${esc(T.status[s.status] || s.status)}</span>`;
-  document.title = `${s.run || d.id} · ${s.criteria.passed}/${s.total} · smart-long-run`;
+  document.title = `${s.run || d.id} · ${s.plan?.total ? s.plan.pct + "% · " : ""}${s.criteria.passed}/${s.total} · smart-long-run`;
   const scroll = window.scrollY;
   const feeds = [...document.querySelectorAll(".feed")].map((f) => f.scrollTop);
   $("#app").innerHTML = stepper(d) + nowCards(d) + kpis(d) + tabs(d) + `<div id="view">${view(d)}</div>`;
@@ -382,7 +404,11 @@ function kpis(d) {
   const integ = s.integrity; const blocking = integ?.sealed ? integ.blocking : 0;
   const limT = u?.limits?.time_s, limK = u?.limits?.tokens;
   const wT = u?.window?.active_s, wK = u?.window?.tokens;
+  const pl = s.plan; const pTot = pl?.total || 0;
   return `<section class="kpis">
+  <div class="card kpi"><div class="label">${T.progress}</div><div class="big">${pTot ? `${pl.pct}%` : "—"}</div>
+    <div class="sub">${pTot ? `${pl.done}/${pTot} ${T.steps}${pl.stage ? ` · ${T.stage} ${pl.stage.index}/${pl.stage.of} ${esc(T[pl.stage.mode] || pl.stage.mode)}` : ""}` : esc(T.noPlan)}</div>
+    <div class="bar"><i class="ok" style="width:${pTot ? pl.done / pTot * 100 : 0}%"></i><i class="info" style="width:${pTot ? pl.active / pTot * 100 : 0}%"></i></div></div>
   <div class="card kpi"><div class="label">${T.criteria}</div><div class="big">${c.passed}<small> / ${s.total}</small></div>
     <div class="sub">${c.failed ? `<span class="pill bad">${c.failed} ${T.failed}</span> ` : ""}${c.pending ? `${c.pending} ${T.pending}` : ""}${c.disputed ? ` · ${c.disputed} ${T.disputed}` : ""}</div>
     <div class="bar"><i class="ok" style="width:${c.passed / tot * 100}%"></i><i class="bad" style="width:${c.failed / tot * 100}%"></i><i class="warn" style="width:${c.disputed / tot * 100}%"></i><i class="idle" style="width:${c.pending / tot * 100}%"></i></div></div>
@@ -564,11 +590,36 @@ function contractView(d) {
   return `${findings}<div class="subtabs">${names.map((n) => `<button data-doc="${esc(n)}" class="${n === ui.doc ? "on" : ""}">${esc(n)}</button>`).join("")}</div><div class="card">${md(d.docs[ui.doc] || "")}</div>`;
 }
 
+/* plan */
+function planBoard(d) {
+  const p = d.summary.plan;
+  if (!p || !p.total) return `<div class="plan"><div class="phead muted small">${esc(T.noPlan)}</div></div>`;
+  const cur = p.stage?.n;
+  const stages = p.stages.filter((s) => s.total).map((s) => {
+    const tasks = s.tasks.map((t) => {
+      const open = ui.open.has("t:" + t.id);
+      const icon = { done: "✓", active: "⏳", failed: "✗", pending: "·" }[t.status];
+      return `<div class="task ${t.status}" data-open="t:${esc(t.id)}"><div class="tt">${icon} ${esc(t.id)} ${inline(t.title.replace(/\s*\(D[\d, D]+\)\s*$/, ""))}</div>
+        <div class="tm">${t.criteria.map((c) => `<span class="pill">${esc(c)}</span>`).join(" ")} ${t.by ? `· ${esc(t.by)}` : ""}</div>
+        ${t.done ? `<div class="tdone">✔ ${inline(t.done)}</div>` : t.status === "done" ? `<div class="tm">${esc(T.notRecorded)}</div>` : ""}
+        ${open && t.details.length ? `<ul>${t.details.map((x) => `<li>${inline(x)}</li>`).join("")}</ul>` : ""}</div>`;
+    }).join("");
+    const cls = s.mode === "parallel" ? "info" : s.mode === "blocked" ? "bad" : "";
+    return `<div class="stage ${s.mode}${s.n === cur ? " cur" : ""}"><div class="shead">${s.status === "done" ? "✔" : s.n === cur ? "▶" : "·"} ${T.stage} ${s.n}${s.name ? ` — ${esc(s.name)}` : ""}
+      <span class="pill ${cls}">${s.mode === "parallel" ? "⇉ " : "→ "}${esc(T[s.mode] || s.mode)}</span><span class="muted">${s.done}/${s.total}</span></div>
+      ${s.why ? `<div class="why">${inline(s.why)}</div>` : ""}<div class="tasks">${tasks}</div></div>`;
+  }).join("");
+  return `<div class="plan"><div class="phead"><span class="pct">${p.pct}%</span>
+    <div class="pbar"><i class="ok" style="width:${p.done / p.total * 100}%"></i><i class="info" style="width:${p.active / p.total * 100}%"></i></div>
+    <span class="muted small">${p.done}/${p.total} ${T.steps}${p.activeTasks.length ? ` · ${T.now}: ${p.activeTasks.map((t) => esc(t.id)).join(", ")}` : ""}${p.next.length ? ` · ${T.next}: ${p.next.map((t) => esc(t.id)).join(", ")}` : ""}</span></div>${stages}</div>`;
+}
+
 /* overview */
 function overview(d) {
   const ag = [...d.activity.agents].sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 3);
   const recent = timelineItems(d).slice(0, 12);
-  return `<div class="grid2"><div><h2>${T.criteria} <span class="pill">${d.summary.criteria.passed}/${d.summary.total}</span></h2>${criteriaBoard(d)}</div>
+  const pl = d.summary.plan;
+  return `<h2>${T.plan}${pl?.total ? ` <span class="pill">${pl.done}/${pl.total} · ${pl.pct}%</span>` : ""}</h2>${planBoard(d)}<div class="grid2"><div><h2>${T.criteria} <span class="pill">${d.summary.criteria.passed}/${d.summary.total}</span></h2>${criteriaBoard(d)}</div>
     <div class="stack"><div><h2>${T.agentsNow}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
     <div><h2>${T.recent}</h2>${timelineList(d, recent)}</div></div></div>`;
 }

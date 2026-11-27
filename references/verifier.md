@@ -13,13 +13,15 @@ Read:
 - The criteria: <state dir>/DONE.md  (ignore the [x]/[!] marks and any evidence already written — redo everything)
 - The artifacts: <result folders/files>
 - Integrity check since the contract was agreed (test files changed, skip markers added): <output of guard.mjs check>
+- What the run says it built, step by step, and the files changed since the gate: <output of plan.mjs report> — a claim to check, not evidence
 
 For each criterion D1..Dn:
 1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now. If it is a file, open and read it. If it is a measurement, measure.
 2. Actively look for reasons to fail it.
    - In documents, start with the summary and the conclusion: comparative and superlative claims ("the only one that…", "the cheapest", "always", "none") are the ones most often wrong, because they condense several sources into one sentence. Check each against the document's own data and its sources.
    - In code: edge cases (malformed input right before a valid one, empty, huge, encoding), a criterion met only to the letter, a test that does not test what it says, a mock of the very object under test, a hardcoded value, files changed outside the scope.
-3. Give a verdict: PASSED, FAILED or NOT VERIFIABLE (the method cannot be executed as written).
+3. Open the code or output that delivers the criterion and check that the behaviour the requirement describes is really there. A passing test is not enough: a test that only renders a stub, a page with placeholder data, a button that does nothing — FAILED, whatever the test says. Cite the file:line that delivers it.
+4. Give a verdict: PASSED, FAILED or NOT VERIFIABLE (the method cannot be executed as written).
 
 Also check:
 - Re-read REQUEST.md sentence by sentence: did anything the user asked for not become a requirement in SPEC, or become one but not get met in the result? This is the most valuable finding you can make.
@@ -30,7 +32,7 @@ Also check:
 Answer in this format, with no preamble:
 
 ## Verdict per criterion
-- D1: PASSED — <concrete evidence: command + output excerpt, or file:line>
+- D1: PASSED — <what delivers it (file:line) + concrete evidence: command + output excerpt>
 - D2: FAILED — <what you saw> — <likely cause>
 
 ## Request × result

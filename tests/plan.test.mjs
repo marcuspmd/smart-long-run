@@ -1,0 +1,131 @@
+/** The plan: stages (parallel / sequential) drafted from DONE.md, progress, and what each step delivered. */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { changedFiles, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
+import { parsePlan } from "../scripts/state.mjs";
+import { decide } from "../scripts/stop-hook.mjs";
+import { overlaps, schedule } from "../scripts/waves.mjs";
+import { SCRIPTS, project } from "./helpers.mjs";
+
+let p;
+const done = (text) => fs.writeFileSync(path.join(p.state, "DONE.md"), `# Done criteria\n\n## Task-specific\n${text}`);
+const plan = (...args) => spawnSync(process.execPath, [path.join(SCRIPTS, "plan.mjs"), p.state, ...args], { encoding: "utf8" });
+const read = (n) => fs.readFileSync(path.join(p.state, n), "utf8");
+
+// a shared base, then independent features, then one step that needs two of them
+const DONE = [
+  "- [ ] D1 (R1) — shared schemas | verify: `node -e 0` | files: packages/shared/** | attempts: 0",
+  "- [ ] D2 (R2) — aircraft page | verify: `node -e 0` | after: D1 | files: apps/web/src/features/aircraft* | attempts: 0",
+  "- [ ] D3 (R3) — auth page | verify: `node -e 0` | after: D1 | files: apps/web/src/features/auth* | attempts: 0",
+  "- [ ] D4 (R4) — audit page | verify: `node -e 0` | after: D1 | files: apps/web/src/features/audit/** | attempts: 0",
+  "- [ ] D5 (R5) — status modal | verify: `node -e 0` | after: D2, D3 | files: apps/web/src/features/aircraft/components/Modal* | attempts: 0",
+  "",
+].join("\n");
+
+beforeEach(() => {
+  p = project();
+  p.writeState({ phase: "plan" });
+  fs.writeFileSync(path.join(p.state, "LOG.md"), "# Log\n");
+  done(DONE);
+});
+afterEach(() => p.cleanup());
+
+describe("file overlap", () => {
+  it("a glob inside a name stays in that name (features/aircraft* is not features/auth*)", () => {
+    assert.equal(overlaps("apps/web/src/features/aircraft*", "apps/web/src/features/auth*"), false);
+    assert.equal(overlaps("src/components/Header*", "src/components/StatusBadge*"), false);
+    assert.equal(overlaps("apps/web/src/features/aircraft*", "apps/web/src/features/aircraft/components/X*"), true);
+    assert.equal(overlaps("src/a", "src/ab/**"), false);
+    assert.equal(overlaps("apps/web/**", "apps/web/src/x.ts"), true);
+  });
+});
+
+describe("schedule", () => {
+  it("mixes sequential and parallel stages in dependency order", () => {
+    const s = schedule(p.state, { parallel: 3 });
+    assert.deepEqual(s.stages.map((x) => [x.mode, x.ids]), [
+      ["sequential", ["D1"]],
+      ["parallel", ["D2", "D3", "D4"]],
+      ["sequential", ["D5"]],
+    ]);
+    assert.deepEqual(s.stages[2].after, ["D2", "D3"]);
+  });
+
+  it("splits a level wider than the limit and merges consecutive sequential steps", () => {
+    const s = schedule(p.state, { parallel: 2 });
+    assert.deepEqual(s.stages.map((x) => [x.mode, x.ids]), [
+      ["sequential", ["D1"]],
+      ["parallel", ["D2", "D3"]],
+      ["sequential", ["D4", "D5"]],
+    ]);
+  });
+});
+
+describe("plan.mjs", () => {
+  it("drafts PLAN.md with stages, steps, files, who runs them and placeholders to detail", () => {
+    const r = plan("draft", "--parallel", "3");
+    assert.equal(r.status, 0, r.stderr);
+    const pl = parsePlan(p.state);
+    assert.deepEqual(pl.stages.map((s) => s.mode), ["sequential", "parallel", "sequential"]);
+    assert.deepEqual(pl.stages[1].tasks.map((t) => [t.id, t.criteria[0], t.by]), [["T2.1", "D2", "subagent"], ["T2.2", "D3", "subagent"], ["T2.3", "D4", "subagent"]]);
+    assert.deepEqual(pl.tasks[0].files, ["packages/shared/**"]);
+    assert.ok(pl.tasks.every((t) => t.placeholder), "steps start with <fill…> to be detailed");
+    assert.match(pl.stages[1].why, /one subagent per step/);
+    assert.match(read("LOG.md"), /plan drafted: 3 stage\(s\), 1 parallel/);
+    assert.equal(plan("draft").status, 2, "does not overwrite a real plan without --force");
+  });
+
+  it("start / done keep STATE.md, LOG.md and the percentage on the real step", () => {
+    plan("draft", "--parallel", "3");
+    let r = plan("start", "T1.1");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(read("STATE.md"), /^phase: execution/m);
+    assert.match(read("STATE.md"), /## In progress\nStage 1\/3 \(sequential\) · 0\/5 steps \(0%\)\n- T1\.1/);
+    assert.equal(plan("done", "T1.1").status, 2, "--summary is required");
+    assert.equal(plan("done", "T1.1", "--summary", "ok").status, 2, "a real summary, not a word");
+    r = plan("done", "T1.1", "--summary", "Zod schemas for aircraft and flights exported", "--files", "packages/shared/src/aircraft.ts");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(read("PLAN.md"), /- \[x\] T1\.1[^\n]*\n(?:\s+- [^\n]*\n)*\s+- done: \d{4}-\d\d-\d\d \d\d:\d\d — Zod schemas for aircraft and flights exported · files: packages\/shared\/src\/aircraft\.ts/);
+    assert.match(read("LOG.md"), /step done: T1\.1[^\n]*\n- what: Zod schemas/);
+    const pr = progress(p.state);
+    assert.equal(pr.pct, 20);
+    assert.deepEqual(pr.stage, { n: 2, index: 2, of: 3, name: "D2 + D3 + D4", mode: "parallel" });
+    assert.deepEqual(pr.next.map((t) => t.id), ["T2.1", "T2.2", "T2.3"]);
+    assert.match(read("STATE.md"), /## Next step\n- T2\.1[^\n]*\n- T2\.2[^\n]*\n- T2\.3[^\n]*\n\(in parallel: one subagent per step, same turn\)/);
+    r = plan("start", "T2.1");
+    assert.match(r.stdout, /stage 2 is parallel: start T2\.2, T2\.3 too/);
+    assert.match(progressLine(progress(p.state)), /steps 1\/5 \(20%\) · stage 2\/3 parallel — D2 \+ D3 \+ D4 · now: T2\.1 \(subagent\) · next: T2\.2, T2\.3/);
+  });
+
+  it("the stop hook names the idle steps of a parallel stage", () => {
+    plan("draft", "--parallel", "3");
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), read("PLAN.md").replace(/<fill:[^>]*>/g, "detailed"));
+    plan("start", "T1.1");
+    plan("done", "T1.1", "--summary", "shared schemas exported for the web app");
+    plan("start", "T2.1");
+    const reason = decide(p.state, {}, p.root);
+    assert.match(reason, /Plan: steps 1\/5 \(20%\)/);
+    assert.match(reason, /Stage 2\/3 is parallel: start T2\.2 \+ T2\.3 now — one subagent each/);
+  });
+
+  it("report lists what every step delivered and the files changed since the gate", () => {
+    spawnSync("git", ["init", "-q"], { cwd: p.root });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"], { cwd: p.root });
+    p.write("packages/shared/src/aircraft.ts", "export const a = 1;\nexport const b = 2;\n");
+    plan("draft", "--parallel", "3");
+    plan("start", "T1.1");
+    plan("done", "T1.1", "--summary", "aircraft schema with registration normalisation");
+    assert.match(read("PLAN.md"), /done: .* · files: packages\/shared\/src\/aircraft\.ts/, "files inferred from git and the step's files:");
+    const files = changedFiles(p.state);
+    assert.ok(files.some((f) => f.path === "packages/shared/src/aircraft.ts" && f.status === "A"));
+    assert.ok(!files.some((f) => f.path.startsWith(".longrun/")), "the state folder is not part of the delivery");
+    const md = reportMarkdown(p.state);
+    assert.match(md, /## What was done/);
+    assert.match(md, /✅ T1\.1 .*\| D1 \| main \| .*aircraft schema with registration normalisation/);
+    assert.match(md, /⬜ T2\.1/);
+    assert.match(md, /`A` packages\/shared\/src\/aircraft\.ts \(\+\d+\/−0\)/);
+  });
+});

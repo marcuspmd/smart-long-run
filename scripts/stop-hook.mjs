@@ -38,6 +38,7 @@ import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mj
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
+import { progressLine } from "./plan.mjs";
 import { planWarnings, waves } from "./waves.mjs";
 
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
@@ -159,7 +160,7 @@ export function decide(d, session, base) {
   // IN_PROGRESS (or anything that is not a final status)
   const maxNoProgress = intOr(process.env.LONGRUN_MAX_CONTINUES ?? cfgGet("limits.max_hook_continues", base, null), 30);
   const maxTotal = intOr(process.env.LONGRUN_MAX_CONTINUES_TOTAL ?? cfgGet("limits.max_hook_continues_total", base, null), 200);
-  const sig = `${s.status}|${s.phase}|${s.criteria.passed}|${s.plan_tasks_done}`;
+  const sig = `${s.status}|${s.phase}|${s.criteria.passed}|${s.plan_tasks_done}|${s.plan?.active ?? 0}`;
   if (data.sig !== sig) { // progress since the last forced continuation
     data.sig = sig;
     data.count = 0;
@@ -191,8 +192,10 @@ export function decide(d, session, base) {
     `${openN} open criteria (${s.open.slice(0, 10).map((x) => x.id).join(", ")}). Re-read ${name}/STATE.md and continue from 'Next step'. ` +
     `If you are truly blocked or need the user, set status to BLOCKED or WAITING_USER in ` +
     `STATE.md and write the report. (forced continuation ${data.count}/${maxNoProgress})`;
+  const pl = progressLine(s.plan);
+  if (pl) reason += ` Plan: ${pl}.`;
   if (budget === "WARN") reason += ` Budget almost used (${usage.budgetLine(u)}): ${usage.advice("WARN")}`;
-  else if (["execution", "rework"].includes(s.phase)) {
+  else if (["plan", "execution", "rework"].includes(s.phase)) {
     let w = null;
     try {
       w = waves(d);
@@ -201,7 +204,15 @@ export function decide(d, session, base) {
     }
     const warns = w ? planWarnings(d, w) : [];
     if (warns.length) reason += ` Fix first: ${warns.join("; ")}.`;
-    if (w && w.batch.length > 1) {
+    const plan = s.plan;
+    const idle = plan?.stage?.mode === "parallel" ? plan.next.filter((t) => t.status === "pending") : [];
+    if (idle.length && (idle.length > 1 || plan.activeTasks.length)) {
+      reason += ` Stage ${plan.stage.index}/${plan.stage.of} is parallel: start ${idle.map((t) => t.id).join(" + ")} now — ` +
+        `one subagent each, all in this turn (\`node ${path.join(SCRIPTS_DIR, "plan.mjs")} start ${idle.map((t) => t.id).join(" ")} --by subagent\`), ` +
+        "and record each one with `plan.mjs done <id> --summary \"what was built\"` when it returns.";
+    } else if (plan?.exists && plan.total && plan.next.length && !plan.activeTasks.length) {
+      reason += ` Next step: \`plan.mjs start ${plan.next[0].id}\`, then \`plan.mjs done ${plan.next[0].id} --summary "…"\` when it is built.`;
+    } else if (w && w.batch.length > 1 && !plan?.total) {
       reason += ` Ready and independent now: ${w.batch.join(" + ")} — one subagent each, in parallel ` +
         `(\`node ${path.join(SCRIPTS_DIR, "waves.mjs")}\`).`;
     }
