@@ -573,7 +573,14 @@ async function main(argv) {
     }
   }
   const r = checkpoint(d, session?.id || null, null, { attach: check, provider: session?.provider });
-  if (check) console.log(checkLine(r));
+  if (check) {
+    console.log(checkLine(r));
+    try {
+      for (const x of (await import("./waves.mjs")).planWarnings(d)) console.log(`WARNING: ${x}`);
+    } catch {
+      /* scheduling hints never break the budget check */
+    }
+  }
   else if (argv.includes("--markdown")) console.log(markdown(r));
   else if (argv.includes("--oneline")) console.log(oneline(r));
   else console.log(human(r));

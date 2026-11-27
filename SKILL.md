@@ -88,7 +88,7 @@ Architectural decisions, several valid paths or ambiguous edge cases → recomme
 
 ## Phase 2 — Plan
 
-Full mode: `PLAN.md` with milestones small enough to verify in isolation, each task pointing at its requirements, ordered by risk — first what could invalidate the approach. In code, test first: a test written afterwards confirms what the code does, not what the requirement asks. Mirror the milestones in the interface task list when there is one.
+Full mode: fill `PLAN.md` (the template is no plan: `--check` warns) — milestones small enough to verify in isolation, tasks pointing at their criteria, grouped in the waves of `waves.mjs`, risk first. In code, test first: a test written afterwards confirms what the code does, not what the requirement asks. Mirror them in the interface task list, if any.
 
 ## Phase 3 — Execution loop
 

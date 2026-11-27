@@ -8,7 +8,7 @@ import * as guard from "../scripts/guard.mjs";
 import { parseDone } from "../scripts/state.mjs";
 import { decide } from "../scripts/stop-hook.mjs";
 import { assess } from "../scripts/resources.mjs";
-import { overlaps, waveLine, waves } from "../scripts/waves.mjs";
+import { overlaps, planWarnings, waveLine, waves } from "../scripts/waves.mjs";
 import { SCRIPTS, project } from "./helpers.mjs";
 
 let p;
@@ -144,5 +144,30 @@ describe("waves", () => {
     // under load resources.mjs lowers parallel to 1: then there is no batch to suggest
     if (assess().parallel >= 2) assert.match(reason, /Ready and independent now: D1 \+ D3/);
     else assert.doesNotMatch(reason, /Ready and independent/);
+  });
+
+  it("warns when a full-mode run executes with PLAN.md still the template", () => {
+    const state = path.join(p.state, "STATE.md");
+    fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("mode: lean", "mode: full"));
+    fs.copyFileSync(path.join(SCRIPTS, "..", "assets", "templates", "PLAN.md"), path.join(p.state, "PLAN.md"));
+    assert.match(planWarnings(p.state).join("\n"), /PLAN\.md is still the template/);
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Milestones\n### M1 — wave 1: D1 + D3\n- [ ] T1.1 maintenance-due (D1)\n");
+    assert.doesNotMatch(planWarnings(p.state).join("\n"), /PLAN/);
+    fs.rmSync(path.join(p.state, "PLAN.md"));
+    assert.match(planWarnings(p.state).join("\n"), /PLAN\.md is still the template/);
+  });
+
+  it("warns when open criteria declare no after:/files:, only during execution", () => {
+    assert.deepEqual(planWarnings(p.state), []);
+    done("- [ ] D1 — a | verify: `x` | attempts: 0\n- [ ] D2 — b | verify: `x` | attempts: 0\n");
+    assert.match(planWarnings(p.state).join("\n"), /none declares after: \/ files:/);
+    p.writeState({ phase: "verification" });
+    assert.deepEqual(planWarnings(p.state), []);
+  });
+
+  it("usage.mjs --check prints the warnings", () => {
+    done("- [ ] D1 — a | verify: `x` | attempts: 0\n- [ ] D2 — b | verify: `x` | attempts: 0\n");
+    const r = spawnSync(process.execPath, [path.join(SCRIPTS, "usage.mjs"), p.state, "--check"], { encoding: "utf8", env: { ...process.env, LONGRUN_SESSION: "" } });
+    assert.match(r.stdout, /WARNING: 2 open criteria and none declares/);
   });
 });

@@ -25,10 +25,11 @@
  * Exit code: 0, or 1 when there is a cycle or an unknown dependency.
  * Node.js 18+, built-in modules only.
  */
+import path from "node:path";
 import { latestEvidence } from "./guard.mjs";
-import { isMain, parseArgs } from "./lib.mjs";
+import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { assess } from "./resources.mjs";
-import { parseDone } from "./state.mjs";
+import { parseDone, parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
 
 const CHECK_SECTION = /nothing broken|nada quebrado/i;
@@ -109,6 +110,37 @@ export function waves(d, { parallel = null } = {}) {
   out.batch = out.batch.map((c) => c.id);
   if (!out.batch.length && out.alone.length) out.batch = [out.alone.shift()];
   out.parallel = n;
+  return out;
+}
+
+const WORKING = new Set(["execution", "rework", "execução", "execucao", "retrabalho"]);
+
+/**
+ * What the agent skipped on the way into execution, as warnings for `usage.mjs --check`, status.mjs
+ * and the stop hook: a full-mode run with PLAN.md still the template, open criteria that declare no
+ * `files:` (so nothing can run in parallel), a broken `after:` graph. Empty outside execution / rework.
+ */
+export function planWarnings(d, w = null) {
+  const st = parseState(d);
+  if (!WORKING.has(String(st.phase || "").toLowerCase())) return [];
+  const out = [];
+  if (String(st.mode || "").toLowerCase() === "full") {
+    const f = path.join(d, "PLAN.md");
+    const plan = isFile(f) ? readText(f) : "";
+    const tasks = (plan.match(/^\s*-\s*\[[ xX]\]\s*\S/gm) || []).length;
+    if (!plan || /<(task|name|risk)>/.test(plan) || !tasks) {
+      out.push("PLAN.md is still the template (mode: full): write phase 2 — milestones and tasks pointing at the criteria, in waves — before more execution");
+    }
+  }
+  w = w || waves(d, { parallel: 1 });
+  const open = w.ready.length + w.waiting.length;
+  const crits = parseDone(d).filter((c) => !CHECK_SECTION.test(c.section));
+  if (open >= 2 && !crits.some((c) => c.files.length || c.after.length)) {
+    out.push(`${open} open criteria and none declares after: / files: — nothing can run in parallel. Add them to DONE.md ` +
+      "(scheduling hints, not contract: no re-seal needed), then run waves.mjs (references/parallel.md)");
+  }
+  if (w.cycles.length) out.push(`cycle in after: ${w.cycles.map((c) => c.join(" → ")).join("; ")}`);
+  for (const u of w.unknown) out.push(`${u.id} after ${u.dep}: no such criterion`);
   return out;
 }
 

@@ -38,7 +38,7 @@ import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mj
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
-import { waves } from "./waves.mjs";
+import { planWarnings, waves } from "./waves.mjs";
 
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
 const NUDGES = 2; // forced continuations spent on one closing instruction (pause, finish the report, fix DONE)
@@ -199,6 +199,8 @@ export function decide(d, session, base) {
     } catch {
       /* scheduling hints are optional */
     }
+    const warns = w ? planWarnings(d, w) : [];
+    if (warns.length) reason += ` Fix first: ${warns.join("; ")}.`;
     if (w && w.batch.length > 1) {
       reason += ` Ready and independent now: ${w.batch.join(" + ")} — one subagent each, in parallel ` +
         `(\`node ${path.join(SCRIPTS_DIR, "waves.mjs")}\`).`;

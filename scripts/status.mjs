@@ -21,15 +21,17 @@ import { parseDone, parseState } from "./state.mjs";
 import { findAllStateDirs, findStateDir } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
-import { waveLine, waves } from "./waves.mjs";
+import { planWarnings, waveLine, waves } from "./waves.mjs";
 
 export { parseDone, parseState, summarize };
 
 function withWaves(s) {
   try {
     s.waves = waves(s.dir);
+    s.plan_warnings = planWarnings(s.dir, s.waves);
   } catch {
     s.waves = null; // scheduling hints are optional: never break status
+    s.plan_warnings = [];
   }
   return s;
 }
@@ -53,6 +55,7 @@ function printHuman(s) {
   if (s.provisional.length) console.log("  provisional (no gate): " + s.provisional.join(", "));
   const w = s.waves && waveLine(s.waves);
   if (w) console.log(`  ${w}  (waves.mjs)`);
+  for (const x of s.plan_warnings || []) console.log(`  ⚠ ${x}`);
   if (s.in_progress) console.log(`  in progress: ${s.in_progress.slice(0, 200)}`);
   if (s.next_step) console.log(`  next step: ${s.next_step.slice(0, 200)}`);
   if (s.status === "PAUSED" && !["", "none"].includes(s.stop_reason)) {
