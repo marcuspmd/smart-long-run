@@ -216,7 +216,9 @@ const I18N = {
     exit: "exit", when: "When", cmd: "Command", dur: "Duration", id: "Criterion", requirement: "req.", findings: "Findings", acked: "acknowledged",
     phases: { contract: "Contract", gate: "Gate", plan: "Plan", execution: "Execution", verification: "Verification", rework: "Rework", report: "Report" },
     status: { IN_PROGRESS: "in progress", WAITING_USER: "waiting for you", DONE: "done", PARTIAL: "partial", BLOCKED: "blocked", PAUSED: "paused" },
-    tail: "output tail", taskSpecific: "Criteria", budget: "budget", none: "none" },
+    tail: "output tail", taskSpecific: "Criteria", budget: "budget", none: "none",
+    waitsFor: "waits for", ready: "ready", nextBatch: "next batch", runAlone: "no files: declared — runs alone", cycle: "cycle in after:",
+    parallelNow: "In parallel now", waiting: "waiting" },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
@@ -231,7 +233,9 @@ const I18N = {
     exit: "saída", when: "Quando", cmd: "Comando", dur: "Duração", id: "Critério", requirement: "req.", findings: "Achados", acked: "reconhecido",
     phases: { contract: "Contrato", gate: "Gate", plan: "Plano", execution: "Execução", verification: "Verificação", rework: "Retrabalho", report: "Relatório" },
     status: { IN_PROGRESS: "em andamento", WAITING_USER: "aguardando você", DONE: "concluído", PARTIAL: "parcial", BLOCKED: "bloqueado", PAUSED: "pausado" },
-    tail: "fim da saída", taskSpecific: "Critérios", budget: "orçamento", none: "nenhum" },
+    tail: "fim da saída", taskSpecific: "Critérios", budget: "orçamento", none: "nenhum",
+    waitsFor: "aguarda", ready: "pronto", nextBatch: "próxima onda", runAlone: "sem files: declarado — roda sozinho", cycle: "ciclo em after:",
+    parallelNow: "Em paralelo agora", waiting: "aguardando" },
 };
 let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
@@ -438,12 +442,26 @@ function criterionRow(d, c) {
     <div class="ctext"><div class="t">${inline(text)}${c.provisional ? ' <span class="pill warn">provisional</span>' : ""}</div>
       <div class="chips">${c.command ? `<code title="${esc(c.command)}">${esc(c.command)}</code>` : ""}${ev}</div>
       ${conflict ? `<div class="warnline">⚠ ${T.conflict} ${esc(verdictTxt(v.verdict))}</div>` : ""}</div>
-    <div class="cside">${req ? `<span class="pill accent">${esc(req)}</span>` : ""}${v ? `<span class="pill ${verdictCls(v.verdict)}" title="${T.verifier} r${v.round}">${T.verifier} ${v.verdict === "PASSED" ? "✓" : "✗"}</span>` : ""}${hist}${c.attempts ? `<span class="pill ${c.attempts >= 3 ? "bad" : "warn"}">${c.attempts} ${T.attempts}</span>` : ""}</div>
+    <div class="cside">${wavePill(c)}${req ? `<span class="pill accent">${esc(req)}</span>` : ""}${v ? `<span class="pill ${verdictCls(v.verdict)}" title="${T.verifier} r${v.round}">${T.verifier} ${v.verdict === "PASSED" ? "✓" : "✗"}</span>` : ""}${hist}${c.attempts ? `<span class="pill ${c.attempts >= 3 ? "bad" : "warn"}">${c.attempts} ${T.attempts}</span>` : ""}</div>
     ${more}</div>`;
+}
+function wavePill(c) {
+  const w = c.wave; if (!w) return "";
+  if (w.state === "waiting") return `<span class="pill" title="after: ${esc(c.after.join(", "))}">${w.on.length ? `${T.waitsFor} ${esc(w.on.join(", "))}` : T.cycle}</span>`;
+  if (w.batch) return `<span class="pill info" title="${esc(c.files.join(", ") || T.runAlone)}">${T.nextBatch}</span>`;
+  return `<span class="pill ok"${w.alone ? ` title="${esc(T.runAlone)}"` : ""}>${T.ready}</span>`;
+}
+function wavesLine(d) {
+  const w = d.waves; if (!w) return "";
+  const parts = [];
+  if (w.batch.length > 1) parts.push(`<b>${T.parallelNow}:</b> ${w.batch.map((x) => `<code>${esc(x)}</code>`).join(" + ")}`);
+  if (w.waiting.length) parts.push(`${T.waiting}: ${w.waiting.map((x) => `${esc(x.id)} ← ${esc(x.on.join(", ") || T.cycle)}`).join(" · ")}`);
+  if (w.cycles.length) parts.push(`<span class="pill bad">${T.cycle} ${esc(w.cycles.map((c) => c.join(" → ")).join("; "))}</span>`);
+  return parts.length ? `<div class="muted small" style="margin:0 0 8px">${parts.join(" &nbsp;·&nbsp; ")}</div>` : "";
 }
 function criteriaBoard(d) {
   if (!d.criteria.length) return `<div class="empty">DONE.md —</div>`;
-  return `<div class="crit">${d.criteria.map((c) => criterionRow(d, c)).join("")}</div>`;
+  return `${wavesLine(d)}<div class="crit">${d.criteria.map((c) => criterionRow(d, c)).join("")}</div>`;
 }
 
 /* agents */

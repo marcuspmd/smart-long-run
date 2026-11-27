@@ -22,6 +22,7 @@ On long tasks, agents fail in four predictable ways:
 | Keeps retrying a failed approach                             | 3 failures on one criterion force a logged change of approach; a global round limit ends in an honest BLOCKED report                                                                                                        |
 | Spends without anyone watching                               | Every run has a budget (default 4h and 10M tokens): wrap-up at 80%, a clean, resumable PAUSED at 100%. Time and tokens are logged per phase, model and subagent                                                             |
 | Uses the most expensive model for everything                 | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config; every spawn is logged                                                                                 |
+| Works independent pieces one after another                   | Criteria say what blocks them (`after: D3`) and which files they touch; `waves.mjs` hands the ready, non-overlapping ones to subagents at the same time                                                                    |
 | Freezes the machine                                          | At most N subagents at once (lowered under load by `resources.mjs`), heavy commands one at a time, no leftover background processes                                                                                         |
 | Steps on other work in the same project                      | A run belongs to the sessions attached to it; the hook and the usage log ignore every other session, so runs and unrelated work live side by side                                                                           |
 
@@ -103,10 +104,10 @@ bash scripts/install-commands.sh # Claude Code / Gemini CLI: /long-run and /gril
 
 ```
 0. Load config + memory + environment · resume or new run
-1. Contract: REQUEST (verbatim) → SPEC (R1…) → DONE (D1…, each with how to verify)  →  one gate with the user
+1. Contract: REQUEST (verbatim) → SPEC (R1…) → DONE (D1…, each with how to verify, what it waits for)  →  one gate with the user
    (the contract is sealed here: request, approved criteria, the project's test files)
 2. Plan by milestones (risk first, test-first)
-3. Execution loop (STATE.md updated before/after each step)
+3. Execution loop in waves: what is ready and touches different files runs in parallel subagents (waves.mjs)
 4. Verification: verify.mjs runs the command criteria · independent verifier · re-read of the request · guard.mjs check
 5. Rework with root-cause hypotheses · change of approach after 3 failures · BLOCKED after 5 rounds
 6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · integrity and usage blocks · learnings → project memory
@@ -154,7 +155,7 @@ node scripts/dashboard.mjs --open &      # http://127.0.0.1:4777/ — every run 
 
 One page instead of opening `STATE.md`, `DONE.md`, `LOG.md` and `evidence.jsonl` by hand, refreshed as the files and the agents' transcripts change:
 
-- **Overview:** phase stepper with time and tokens per phase, in progress / next step, budget bars, integrity, and the criteria board. Each criterion shows its `verify.mjs` result, the verdict of the latest verifier round and its history across rounds. An `[x]` the verifier rejected is flagged.
+- **Overview:** phase stepper with time and tokens per phase, in progress / next step, budget bars, integrity, and the criteria board. Each criterion shows its `verify.mjs` result, the verdict of the latest verifier round, its history across rounds and where it stands in the schedule (`waits for D3` / `ready` / `next batch`). An `[x]` the verifier rejected is flagged.
 - **Agents:** the main session and every subagent (the verifier included), each with a live feed of its commands, file reads and edits, messages and spawns, read from the transcripts by `activity.mjs`.
 - **Timeline:** the diary, every `verify.mjs` run (with the output tail), verification rounds, spawns and user messages, filterable and searchable.
 - **Verification:** criteria × rounds matrix, plus each verifier answer in full.
@@ -165,6 +166,20 @@ It is read-only and listens on 127.0.0.1 only. `--snapshot` prints the same data
 ### Verification rounds
 
 The verifier's answer is never left in the chat: `verification.mjs record <state_dir> --file answer.md` keeps it in `verification/round-<n>.md` and applies it. Failed criteria become `[!]` with one more attempt, the round goes under "Independent verification" in `DONE.md`, `STATE.md` moves to `rework`, and `LOG.md` gets the failures. Marking `[x]` again without a new approved round is a blocking `rejected:D<n>` finding, and so is finishing with no round at all (`unreviewed`).
+
+### Parallel work
+
+Each criterion may say what it waits for and which files its work touches:
+
+```
+- [ ] D4 (R2) — GET /aircraft/:id/maintenance-due exposed | verify: `pnpm test src/aircraft/presentation` | after: D3 | files: src/aircraft/presentation/** | attempts: 0
+```
+
+```bash
+node scripts/waves.mjs             # done · ready · waiting (D4 ← D3) · next batch: D3 + D5 + D8
+```
+
+The next batch is up to `parallel: N` (`resources.mjs`) ready criteria whose files do not overlap; each goes to its own subagent at the same time. Shared wiring files (modules, barrels, routers) stay with the main session between waves. `after:` / `files:` are scheduling hints, not contract: they may be corrected after the gate. Details: [`references/parallel.md`](references/parallel.md).
 
 ### Integrity checks
 

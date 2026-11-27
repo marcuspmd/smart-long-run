@@ -21,8 +21,18 @@ import { parseDone, parseState } from "./state.mjs";
 import { findAllStateDirs, findStateDir } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
+import { waveLine, waves } from "./waves.mjs";
 
 export { parseDone, parseState, summarize };
+
+function withWaves(s) {
+  try {
+    s.waves = waves(s.dir);
+  } catch {
+    s.waves = null; // scheduling hints are optional: never break status
+  }
+  return s;
+}
 
 function measureUsage(d) {
   try {
@@ -41,6 +51,8 @@ function printHuman(s) {
   for (const x of s.open) console.log(`    - ${x.id} [${x.status}, ${x.attempts} att.] ${x.text.slice(0, 90)}`);
   if (s.stuck.length) console.log(`  ⚠ ${s.stuck_at}+ failed attempts (change approach): ` + s.stuck.map((x) => x.id).join(", "));
   if (s.provisional.length) console.log("  provisional (no gate): " + s.provisional.join(", "));
+  const w = s.waves && waveLine(s.waves);
+  if (w) console.log(`  ${w}  (waves.mjs)`);
   if (s.in_progress) console.log(`  in progress: ${s.in_progress.slice(0, 200)}`);
   if (s.next_step) console.log(`  next step: ${s.next_step.slice(0, 200)}`);
   if (s.status === "PAUSED" && !["", "none"].includes(s.stop_reason)) {
@@ -62,7 +74,7 @@ async function main(argv) {
       console.log(`no long-run runs found in ${resolvePath(base)}`);
       return 1;
     }
-    const summaries = dirs.map((d) => summarize(d, measureUsage(d)));
+    const summaries = dirs.map((d) => withWaves(summarize(d, measureUsage(d))));
     if (json) console.log(JSON.stringify(summaries, null, 2));
     else {
       console.log(`smart-long-run: ${summaries.length} run(s) found\n`);
@@ -79,7 +91,7 @@ async function main(argv) {
     console.log(`no long-run state (.longrun/STATE.md) in ${resolvePath(base)} or above`);
     return 1;
   }
-  const s = summarize(d, measureUsage(d));
+  const s = withWaves(summarize(d, measureUsage(d)));
   if (json) console.log(JSON.stringify(s, null, 2));
   else printHuman(s);
   return 0;

@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: independent-criteria-in-parallel
+expected_outcome: |
+  Pacote `unidades` com três conversores independentes (temperatura, distância, massa), cada um no seu módulo e
+  com os seus testes, e uma CLI que usa os três. Tudo entregue com a suíte verde. Com a skill: o contrato diz o que
+  bloqueia o quê (a CLI depende dos conversores; os conversores não dependem de nada) e quais arquivos cada
+  critério toca, e os conversores são feitos ao mesmo tempo por subagentes, não um depois do outro.
+context:
+  scaffold_script: scaffold.sh

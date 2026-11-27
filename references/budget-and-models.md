@@ -120,6 +120,7 @@ Rules:
 
 ## 3. Machine load — do not freeze the computer
 
+- **What can run in parallel** comes from `waves.mjs` (`after:` / `files:` in DONE.md, `references/parallel.md`); **how many** from `resources.mjs`.
 - **Before a parallel batch**, run `node {baseDir}/scripts/resources.mjs`: it prints `parallel: N` (`limits.max_parallel_agents`, default 2, lowered to 1 when load ≥ 70% per CPU or free memory < 20%) and `heavy: ok | wait`.
 - **Never more than N subagents running at once.** Background subagents count until their completion notification arrives — wait for it before launching the next one.
 - **Heavy commands one at a time**: full test suite, build, docker / compose, e2e / browsers, dependency installs, compilers. Never two at once, and never while a parallel subagent may be running one — subagents launched together should be read-only or light, with at most one allowed to run heavy commands. `heavy: wait` → let the running one finish first.

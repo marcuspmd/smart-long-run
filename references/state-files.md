@@ -61,6 +61,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 - A criterion written without a gate carries `(provisional)` right after the id: `- [ ] D3 (provisional) (R2) — ...`.
 - `attempts` = number of verification rounds in which the criterion **failed** (passed first time = 0). `status.mjs` flags it as stuck at `limits.max_failures_per_criterion`.
 - A `|` inside the criterion text is fine (e.g. a shell pipe); the fields start at ` | verify:` and ` | attempts:`.
+- Optional scheduling fields, between `verify:` and `attempts:` (which stays last): `| after: D3, D5` (needs their work first) and `| files: src/x/**, src/y.ts` (what its work touches). `scripts/waves.mjs` reads them to say what is ready and what can run in parallel (`references/parallel.md`). They are not part of the contract: changing them after the gate is not a `criterion_changed`.
 - **`verify:` that starts with a backticked command is machine-checkable**: `` verify: `npm test` exits 0 `` — `scripts/verify.mjs` runs exactly that command from the project root and it passes on exit code 0 (write the command so that success is exit 0: `! grep -rq TODO src`, not "prints nothing"). A `[x]` on such a criterion is only accepted by `guard.mjs check` when its latest record passed. A `verify:` that starts with words ("open README.md and run the example", "measure …") is a manual check — yours and the independent verifier's.
 - After the gate the text and the verify method of an **approved** criterion are frozen (`guard.mjs` reports `criterion_changed` / `criterion_removed`); marks, evidence lines and `attempts` are free to change. Provisional criteria may be corrected — it is noted in the report.
 
@@ -73,7 +74,7 @@ Example:
 - [x] D1 (R1) — `calcularParcela(10000, 0.0199, 24)` returns 528.11 ± 0.01 | verify: `npm test -- parcela` | attempts: 0
   - evidence: 12 tests passing in parcela.spec.ts (output in LOG 14:10)
 - [!] D2 (R2) — rejects installments above 35% of net salary | verify: `npm test -- margem` | attempts: 2
-- [ ] D3 (R3, R4) — README explains install and usage with a runnable example | verify: open README.md and run the example | attempts: 0
+- [ ] D3 (R3, R4) — README explains install and usage with a runnable example | verify: open README.md and run the example | after: D1, D2 | files: README.md | attempts: 0
 
 ## Nothing broken
 - [ ] D4 — full suite passes | verify: `npm test` exits 0 | attempts: 0

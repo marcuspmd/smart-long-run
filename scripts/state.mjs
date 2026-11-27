@@ -4,8 +4,9 @@ import path from "node:path";
 import { isFile, readText } from "./lib.mjs";
 
 const CRIT_RE = /^\s*-\s*\[(?<mark>[ xX!?])\]\s*(?<id>D\d+)\b(?<rest>.*)$/;
-const FIELD_RE = /\s\|\s*(?:verify|verificar|attempts|tentativas)\s*:/i;
-const VERIFY_RE = /\s\|\s*(?:verify|verificar)\s*:\s*/i;
+// fields after the criterion text: " | verify: …", " | after: D1, D3", " | files: src/a.ts, src/b/**", " | attempts: N"
+const FIELDS_RE = /\s\|\s*(verify|verificar|after|depois|files|arquivos|attempts|tentativas)\s*:\s*/gi;
+const FIELD_NAMES = { verificar: "verify", depois: "after", arquivos: "files", tentativas: "attempts" };
 const ATTEMPTS_RE = /\|\s*(?:attempts|tentativas)\s*:\s*(\d+)\s*$/i;
 const KV_RE = /^\s*([a-z_]+)\s*:\s*([^#\n]*?)\s*(?:#.*)?$/i;
 
@@ -66,22 +67,45 @@ export function verifyCommand(verify) {
   return m ? m[1].trim() : null;
 }
 
+/**
+ * Split the part of a criterion line after its id into the text and its fields. The text ends at
+ * the first " | <field>:" — a "|" inside the text (a shell pipe) is fine. `after:` and `files:` are
+ * scheduling hints, not contract: they stay out of the hash, so they may change after the gate.
+ */
+function splitFields(rest) {
+  const marks = [...rest.matchAll(FIELDS_RE)];
+  const fields = {};
+  marks.forEach((m, i) => {
+    const name = FIELD_NAMES[m[1].toLowerCase()] || m[1].toLowerCase();
+    const end = i + 1 < marks.length ? marks[i + 1].index : rest.length;
+    if (!(name in fields)) fields[name] = rest.slice(m.index + m[0].length, end).trim();
+  });
+  return { body: marks.length ? rest.slice(0, marks[0].index) : rest, fields };
+}
+
+const listOf = (s, sep = /[,\s]+/) => String(s || "").split(sep).map((x) => x.replace(/^`|`$/g, "").trim())
+  .filter((x) => x && !/^(none|nenhum|-|—)$/i.test(x));
+
 export function parseDone(d) {
   const f = path.join(d, "DONE.md");
   const crits = [];
   if (!isFile(f)) return crits;
   const text = readText(f).replace(/<!--[\s\S]*?-->/g, ""); // ignore commented examples
+  let section = "";
   for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("## ")) section = line.slice(3).trim();
     const m = line.match(CRIT_RE);
     if (!m) continue;
     const rest = m.groups.rest.trimEnd();
     const a = rest.match(ATTEMPTS_RE);
-    const fm = FIELD_RE.exec(rest); // criterion text ends at " | verify:" — a "|" inside the text is fine
-    const vm = VERIFY_RE.exec(rest);
-    const verify = vm ? rest.slice(vm.index + vm[0].length).replace(ATTEMPTS_RE, "").trim() : "";
-    const body = (fm ? rest.slice(0, fm.index) : rest).replace(/^[ —-]+|[ —-]+$/g, "");
+    const { body: raw, fields } = splitFields(rest);
+    const verify = fields.verify || "";
+    const body = raw.replace(/^[ —-]+|[ —-]+$/g, "");
     crits.push({
       id: m.groups.id,
+      section,
+      after: listOf(fields.after).map((x) => x.toUpperCase()).filter((x) => /^D\d+$/.test(x)),
+      files: listOf(fields.files, /\s*,\s*/),
       status: MARKS[m.groups.mark.toLowerCase()],
       attempts: a ? parseInt(a[1], 10) : 0,
       provisional: /\((provisional|provisório|provisorio)\)/i.test(rest),

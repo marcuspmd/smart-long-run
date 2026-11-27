@@ -25,6 +25,7 @@ import { isFile, isMain, parseArgs, readText, SCRIPTS_DIR } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
 import { loadMeta } from "./session.mjs";
 import { parseDone, parseState } from "./state.mjs";
+import { waves } from "./waves.mjs";
 import { findAllStateDirs } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
@@ -98,10 +99,19 @@ export function snapshot(d) {
   for (const e of evidence) latest.set(e.id, e);
   const rounds = readRounds(d).map((r) => ({ ...r, text: roundText(d, r.round) }));
   const last = rounds.at(-1);
+  const w = safe(() => waves(d));
+  const waveOf = (id) => {
+    if (!w) return null;
+    const waiting = w.waiting.find((x) => x.id === id);
+    if (waiting) return { state: "waiting", on: waiting.on };
+    if (w.ready.some((x) => x.id === id)) return { state: "ready", batch: w.batch.includes(id), alone: w.alone.includes(id) };
+    return null;
+  };
   const criteria = parseDone(d).map((c) => {
     const e = latest.get(c.id);
     return {
       ...c,
+      wave: waveOf(c.id),
       evidence: e ? { exit: e.exit, at: e.at, duration_s: e.duration_s, current: e.hash === c.hash } : null,
       verifier: last?.verdicts?.[c.id] ? { round: last.round, verdict: last.verdicts[c.id] } : null,
       history: rounds.map((r) => r.verdicts?.[c.id] || null),
@@ -121,6 +131,7 @@ export function snapshot(d) {
     state,
     sections,
     criteria,
+    waves: w,
     evidence,
     rounds,
     log: parseLog(isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : ""),

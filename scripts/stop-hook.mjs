@@ -38,6 +38,7 @@ import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mj
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
+import { waves } from "./waves.mjs";
 
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
 const NUDGES = 2; // forced continuations spent on one closing instruction (pause, finish the report, fix DONE)
@@ -191,6 +192,18 @@ export function decide(d, session, base) {
     `If you are truly blocked or need the user, set status to BLOCKED or WAITING_USER in ` +
     `STATE.md and write the report. (forced continuation ${data.count}/${maxNoProgress})`;
   if (budget === "WARN") reason += ` Budget almost used (${usage.budgetLine(u)}): ${usage.advice("WARN")}`;
+  else if (["execution", "rework"].includes(s.phase)) {
+    let w = null;
+    try {
+      w = waves(d);
+    } catch {
+      /* scheduling hints are optional */
+    }
+    if (w && w.batch.length > 1) {
+      reason += ` Ready and independent now: ${w.batch.join(" + ")} — one subagent each, in parallel ` +
+        `(\`node ${path.join(SCRIPTS_DIR, "waves.mjs")}\`).`;
+    }
+  }
   return reason;
 }
 
