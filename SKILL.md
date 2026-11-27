@@ -12,9 +12,9 @@ metadata:
 
 Turns a request into a **verifiable contract** and works on it until every done criterion has evidence that it passed — or the work is blocked, and it says exactly why.
 
-A run has a budget and must not swamp the machine.
+A run has a budget; it must not swamp the machine.
 
-Any task — code, research, documents, spreadsheets, 3D parts; "test" means "objective check". Write state files and answers in the configured `language` (default: the user's).
+Any task — code, research, documents, 3D parts; "test" = "objective check". Write state files and answers in the configured `language` (default: the user's).
 
 > `{baseDir}` is this skill's install path. Scripts need `bash` and **Node.js 18+** (no `npm install`). Without `node`: say once how to install it, write the state files by hand from `assets/templates/`, report wall-clock time.
 
@@ -50,7 +50,7 @@ State lives in files, not in the conversation: `REQUEST.md` (verbatim request) �
 
 `bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates a run in its own folder; several live side by side.
 
-**Golden rule:** `plan.mjs start` / `done` around every step (they update `STATE.md`), then `node {baseDir}/scripts/usage.mjs <state_dir> --check`.
+**Golden rule:** `plan.mjs start` / `done` around every step (they update `STATE.md`), then `usage.mjs <state_dir> --check`.
 
 ## What holds the run mechanically
 
@@ -94,7 +94,7 @@ Architectural decisions, several valid paths or ambiguous edge cases → recomme
 
 Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files; keeps `STATE.md`, `LOG.md`, the % and the dashboard true) → commit per stage if enabled
 
-**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`). `by: main` there is refused without `--deviation "why"`; the hook checks real spawns.
+**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`). `by: main` needs `--deviation "why"`; in Claude Code a PreToolUse guard blocks the main session from those files.
 
 **Scope:** needed, not in SPEC → do it, log it; nice to have → `SPEC.md` "Out-of-scope ideas". **Budget:** at `WARN` start no new stage, at `EXCEEDED` pause — never skip verification for one more step.
 

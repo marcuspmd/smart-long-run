@@ -312,7 +312,7 @@ bash scripts/install-hook.sh --uninstall
 | Antigravity | `Stop`       | `.agents/hooks.json`                   | `{"decision":"continue"}` |
 | Codex       | `Stop`       | `.codex/hooks.json` (trusted projects) | `{"decision":"block"}`    |
 
-While the run is `IN_PROGRESS` with open criteria, the session that owns it cannot end its turn — it is told to re-read `STATE.md` and continue. `DONE` is refused while criteria are open or the integrity check has findings; over budget, the agent is told to pause the run cleanly and is then let go. It never touches a session that does not own a run, and gives up after 30 forced continuations without progress or 200 in all. See [`references/environments.md`](references/environments.md).
+In Claude Code a PreToolUse guard (`edit-guard.mjs`) also keeps the main session from writing the files of steps that run in parallel: those go to subagents. While the run is `IN_PROGRESS` with open criteria, the session that owns it cannot end its turn — it is told to re-read `STATE.md` and continue. `DONE` is refused while criteria are open or the integrity check has findings; over budget, the agent is told to pause the run cleanly and is then let go. It never touches a session that does not own a run, and gives up after 30 forced continuations without progress or 200 in all. See [`references/environments.md`](references/environments.md).
 
 Lifecycle hooks that call review skills (`smart-plan-review`, `smart-code-review`), the companion-skills manager and the decision-log helper are optional extras: [`references/optional.md`](references/optional.md).
 

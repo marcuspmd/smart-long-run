@@ -71,10 +71,13 @@ esac
 NODE_BIN="$(command -v node)"
 CMD="f=\"$SCRIPT_REF\"; n=\"$NODE_BIN\"; [ -x \"\$n\" ] || n=node; [ -f \"\$f\" ] && \"\$n\" \"\$f\" --env $ENVNAME || true # smart-long-run"
 
-node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" <<'JS'
+# Claude Code also gets a PreToolUse guard: the main session does not write the files of parallel steps
+GUARD_CMD="${CMD//stop-hook.mjs/edit-guard.mjs}"
+
+node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [target, action, cmd, env] = process.argv.slice(2);
+const [target, action, cmd, env, guardCmd] = process.argv.slice(2);
 const MARK = "smart-long-run";
 // the three agents register hooks differently; `ours` recognises what this script wrote
 const shape = {
@@ -84,8 +87,13 @@ const shape = {
 }[env];
 const antigravity = { Stop: [{ type: "command", command: cmd, timeout: 60 }] }; // seconds; one named hook per key
 
+const extra = env === "claude-code"
+  ? [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } }]
+  : [];
 if (action === "print") {
-  console.log(JSON.stringify(shape ? { hooks: { [shape.event]: [shape.entry] } } : { [MARK]: antigravity }, null, 2));
+  const hooks = {};
+  for (const s of shape ? [shape, ...extra] : []) hooks[s.event] = [s.entry];
+  console.log(JSON.stringify(shape ? { hooks } : { [MARK]: antigravity }, null, 2));
   process.exit(0);
 }
 let data = {};
@@ -100,13 +108,15 @@ if (fs.existsSync(target)) {
 let removed = 0;
 if (shape) {
   data.hooks ??= {};
-  const list = data.hooks[shape.event] ?? [];
   const ours = (g) => (g.hooks || []).some((h) => String(h.command || "").includes(MARK));
-  const kept = list.filter((g) => !ours(g));
-  removed = list.length - kept.length;
-  if (action === "install") kept.push(shape.entry);
-  if (kept.length) data.hooks[shape.event] = kept;
-  else delete data.hooks[shape.event];
+  for (const s of [shape, ...extra]) {
+    const list = data.hooks[s.event] ?? [];
+    const kept = list.filter((g) => !ours(g));
+    if (s === shape) removed = list.length - kept.length;
+    if (action === "install") kept.push(s.entry);
+    if (kept.length) data.hooks[s.event] = kept;
+    else delete data.hooks[s.event];
+  }
   if (!Object.keys(data.hooks).length) delete data.hooks;
 } else {
   removed = MARK in data ? 1 : 0;
@@ -114,7 +124,7 @@ if (shape) {
   else delete data[MARK];
 }
 if (action === "uninstall") console.log(`[install-hook] Removed ${removed} smart-long-run hook(s) from ${target}`);
-else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? shape.event : "Stop"} hook (${env}) in ${target}`);
+else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? [shape, ...extra].map((s) => s.event).join(" + ") : "Stop"} hook (${env}) in ${target}`);
 if (action === "uninstall" && !fs.existsSync(target)) process.exit(0);
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, JSON.stringify(data, null, 2) + "\n", "utf8");
