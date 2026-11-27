@@ -139,6 +139,32 @@ describe("plan.mjs", () => {
   });
 });
 
+describe("plan.mjs without scheduling hints", () => {
+  it("refuses to draft an all-serial plan unless --serial says why", () => {
+    done("- [ ] D1 — a | verify: `node -e 0` | attempts: 0\n- [ ] D2 — b | verify: `node -e 0` | attempts: 0\n");
+    const r = plan("draft");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /none declares files: \/ after:/);
+    assert.ok(!fs.existsSync(path.join(p.state, "PLAN.md")));
+    assert.equal(plan("draft", "--serial", "one file, nothing to split").status, 0);
+    assert.match(read("LOG.md"), /plan: serial by choice\n- why: one file, nothing to split/);
+  });
+
+  it("done records the files touched since the step started when it declares no files:", () => {
+    spawnSync("git", ["init", "-q"], { cwd: p.root });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"], { cwd: p.root });
+    p.write("old.txt", "before\n");
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(path.join(p.root, "old.txt"), past, past);
+    done("- [ ] D1 — a | verify: `node -e 0` | attempts: 0\n- [ ] D2 — b | verify: `node -e 0` | attempts: 0\n");
+    plan("draft", "--serial", "tiny");
+    plan("start", "T1.1");
+    p.write("src/new.py", "x = 1\n");
+    plan("done", "T1.1", "--summary", "new module with the converter");
+    assert.match(read("PLAN.md"), /done: .* · files: src\/new\.py\n/);
+  });
+});
+
 describe("closing gaps (DONE is refused until the run is really closed)", () => {
   const report = (body) => fs.writeFileSync(path.join(p.state, "REPORT.md"), `# Report\n\n## What was done\n\n${body}\n\n## Criteria\n`);
   it("open or unrecorded steps, placeholders and a report without the delivery", () => {

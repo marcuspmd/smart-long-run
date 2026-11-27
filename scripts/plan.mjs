@@ -5,7 +5,9 @@
  *
  * Usage:
  *   node plan.mjs [dir]                                   progress: % of steps, current stage, active steps
- *   node plan.mjs [dir] draft [--force] [--parallel N]    write PLAN.md from DONE.md (stages from waves.mjs)
+ *   node plan.mjs [dir] draft [--force] [--parallel N] [--serial "why"]
+ *                                                         write PLAN.md from DONE.md (stages from waves.mjs); refused
+ *                                                         when no open criterion declares files: / after: unless --serial
  *   node plan.mjs [dir] start T2.1 [T2.2 …] [--by subagent|main|<who>]
  *   node plan.mjs [dir] done T2.1 --summary "what was built" [--files a.ts,b.ts]
  *   node plan.mjs [dir] fail T2.1 --reason "why"
@@ -197,6 +199,31 @@ export function setStateSections(d, sections, keys = {}) {
     lines.splice(i + 1, j - i - 1, body, "");
   }
   fs.writeFileSync(f, lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/\n*$/, "\n"), "utf8");
+}
+
+const STARTS = ".plan-starts.json";
+function starts(d, upd = null) {
+  const f = path.join(d, STARTS);
+  let o = {};
+  try {
+    o = JSON.parse(readText(f));
+  } catch {
+    o = {};
+  }
+  if (upd) fs.writeFileSync(f, JSON.stringify({ ...o, ...upd }), "utf8");
+  return o;
+}
+
+/** Files changed (git, since the gate) and touched after `sinceMs`. */
+function touchedSince(d, changed, sinceMs) {
+  const root = projectRoot(d);
+  return changed.filter((f) => {
+    try {
+      return fs.statSync(path.join(root, f.path)).mtimeMs >= sinceMs - 1000;
+    } catch {
+      return f.status === "D";
+    }
+  });
 }
 
 function editTask(d, id, fn) {
@@ -402,6 +429,7 @@ function main(argv) {
       "--summary": { name: "summary", type: "string" },
       "--files": { name: "files", type: "string" },
       "--reason": { name: "reason", type: "string" },
+      "--serial": { name: "serial", type: "string" },
     }));
   } catch (e) {
     console.error(`plan.mjs: ${e.message}`);
@@ -426,6 +454,15 @@ function main(argv) {
       console.error("plan.mjs: PLAN.md already has steps — pass --force to replace it");
       return 2;
     }
+    const work = parseDone(d).filter((c) => !/nothing broken|nada quebrado/i.test(c.section) && c.status !== "passed");
+    if (work.length >= 2 && !work.some((c) => c.files.length || c.after.length) && !a.serial) {
+      console.error(`plan.mjs draft: ${work.length} open criteria and none declares files: / after: — every step would run one after another.\n` +
+        "Add to each criterion in DONE.md what it touches (`| files: src/x/**`) and what it waits for (`| after: D3`) — " +
+        "scheduling hints, not contract (references/parallel.md) — then draft again.\n" +
+        "Only if the work truly cannot be split: plan.mjs draft --serial \"why\" (logged).");
+      return 3;
+    }
+    if (a.serial) appendLog(d, "plan: serial by choice", `- why: ${a.serial}`);
     const n = a.parallel ? parseInt(a.parallel, 10) : null;
     const { text, schedule: sch } = draft(d, { parallel: Number.isNaN(n) ? null : n });
     fs.writeFileSync(f, text, "utf8");
@@ -465,6 +502,7 @@ function main(argv) {
         const by = a.by || t.by || (stage?.mode === "parallel" ? "subagent" : "main");
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
       }
+      starts(d, Object.fromEntries(ids.map((id) => [id, Date.now()])));
       const st = parseState(d);
       const keys = ["contract", "gate", "plan", "contrato", "plano"].includes(String(st.phase || "").toLowerCase()) ? { phase: "execution" } : {};
       const fresh = parsePlan(d);
@@ -493,14 +531,16 @@ function main(argv) {
       for (const id of ids) {
         const t = parsePlan(d).tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
+        const since = starts(d)[id];
         const files = a.files ? a.files.split(/\s*,\s*/).filter(Boolean)
-          : matching(changed, t.files).map((x) => x.path);
+          : t.files.length ? matching(changed, t.files).map((x) => x.path)
+          : since ? touchedSince(d, changed, since).map((x) => x.path) : [];
         const shown = files.length > 12 ? [...files.slice(0, 12), `… +${files.length - 12}`] : files;
         const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : ""}`;
         editTask(d, id, (block) => [setMark(block[0], "done"), ...block.slice(1).filter((l) => !/^\s+[-*]\s+(done|feito)\s*:/i.test(l)), line]);
         appendLog(d, `step done: ${id} — ${short(t.title, 80)}`,
           [`- what: ${a.summary.trim()}`, `- by: ${t.by || "main"}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
-            `- files: ${files.length ? files.join(", ") : "(none matched the step's files: — pass --files)"}`].join("\n"));
+            `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`].join("\n"));
       }
       const p = syncState(d);
       console.log(`[plan] done ${ids.join(", ")} · ${progressLine(p)}`);

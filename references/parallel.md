@@ -20,7 +20,7 @@ Shared wiring files (a module that registers every feature, a barrel `index.ts`,
 
 ## 2. Run stage by stage (phase 3)
 
-`plan.mjs draft` writes the stages into PLAN.md; `plan.mjs` (no command) shows `steps 4/16 (25%) · stage 2/8 parallel · now: T2.1, T2.2`. For a **parallel stage**:
+`plan.mjs draft` writes the stages into PLAN.md — and refuses when no open criterion declares `files:` / `after:` (every step would be serial): declare them, or pass `--serial "why"` when the work truly cannot be split (logged); `plan.mjs` (no command) shows `steps 4/16 (25%) · stage 2/8 parallel · now: T2.1, T2.2`. For a **parallel stage**:
 
 1. `plan.mjs start T2.1 T2.2 T2.3 --by subagent`, then spawn one subagent per step **in the same turn** (the spawn tool `env.mjs` names — Agent in Claude Code, `invoke_subagent` in Antigravity, `spawn_agent` in Codex). Running them yourself one after another is a deviation: log why (e.g. no subagent tool).
 2. When each returns: review its diff, wire it, `verify.mjs <state_dir> D<n>`, then `plan.mjs done T2.1 --summary "what it built"`.
