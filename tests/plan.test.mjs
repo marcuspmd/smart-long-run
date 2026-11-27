@@ -144,8 +144,10 @@ describe("plan.mjs without scheduling hints", () => {
     done("- [ ] D1 — a | verify: `node -e 0` | attempts: 0\n- [ ] D2 — b | verify: `node -e 0` | attempts: 0\n");
     const r = plan("draft");
     assert.equal(r.status, 3);
-    assert.match(r.stderr, /none declares files: \/ after:/);
+    assert.match(r.stderr, /none declares files:/);
     assert.ok(!fs.existsSync(path.join(p.state, "PLAN.md")));
+    done("- [ ] D1 — a | verify: `node -e 0` | attempts: 0\n- [ ] D2 — b | verify: `node -e 0` | after: D1 | attempts: 0\n");
+    assert.equal(plan("draft").status, 3, "after: alone does not allow anything in parallel");
     assert.equal(plan("draft", "--serial", "one file, nothing to split").status, 0);
     assert.match(read("LOG.md"), /plan: serial by choice\n- why: one file, nothing to split/);
   });

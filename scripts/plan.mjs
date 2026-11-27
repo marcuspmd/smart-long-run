@@ -7,7 +7,7 @@
  *   node plan.mjs [dir]                                   progress: % of steps, current stage, active steps
  *   node plan.mjs [dir] draft [--force] [--parallel N] [--serial "why"]
  *                                                         write PLAN.md from DONE.md (stages from waves.mjs); refused
- *                                                         when no open criterion declares files: / after: unless --serial
+ *                                                         when no open criterion declares files: unless --serial
  *   node plan.mjs [dir] start T2.1 [T2.2 …] [--by subagent|main|<who>]
  *   node plan.mjs [dir] done T2.1 --summary "what was built" [--files a.ts,b.ts]
  *   node plan.mjs [dir] fail T2.1 --reason "why"
@@ -370,6 +370,10 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
     if (open.length) gaps.push(`PLAN.md: ${open.length}/${plan.tasks.length} step(s) not done (${open.slice(0, 8).map((t) => t.id).join(", ")}) — \`plan.mjs done <id> --summary "what was built"\`, or \`plan.mjs fail <id> --reason\` and an honest status`);
     const silent = plan.tasks.filter((t) => t.status === "done" && !t.done);
     if (silent.length) gaps.push(`steps marked done without a record of what they delivered: ${silent.slice(0, 8).map((t) => t.id).join(", ")} — use \`plan.mjs done <id> --summary\``);
+    const fileless = plan.tasks.filter((t) => t.status === "done" && t.done && !/·\s*(files|arquivos):/i.test(t.done));
+    if (fileless.length && fileless.length === plan.tasks.filter((t) => t.status === "done").length && changedFiles(d).length) {
+      gaps.push(`no finished step names the files it built (${fileless.slice(0, 8).map((t) => t.id).join(", ")}) although files changed — re-run \`plan.mjs done <id> --summary "…" --files a,b\``);
+    }
     const vague = plan.tasks.filter((t) => t.placeholder);
     if (vague.length) gaps.push(`PLAN.md still has <fill…> placeholders in ${vague.slice(0, 8).map((t) => t.id).join(", ")} — write how each step was done`);
   }
@@ -455,8 +459,8 @@ function main(argv) {
       return 2;
     }
     const work = parseDone(d).filter((c) => !/nothing broken|nada quebrado/i.test(c.section) && c.status !== "passed");
-    if (work.length >= 2 && !work.some((c) => c.files.length || c.after.length) && !a.serial) {
-      console.error(`plan.mjs draft: ${work.length} open criteria and none declares files: / after: — every step would run one after another.\n` +
+    if (work.length >= 2 && !work.some((c) => c.files.length) && !a.serial) {
+      console.error(`plan.mjs draft: ${work.length} open criteria and none declares files: — nothing can run in parallel, every step would run one after another.\n` +
         "Add to each criterion in DONE.md what it touches (`| files: src/x/**`) and what it waits for (`| after: D3`) — " +
         "scheduling hints, not contract (references/parallel.md) — then draft again.\n" +
         "Only if the work truly cannot be split: plan.mjs draft --serial \"why\" (logged).");
@@ -544,6 +548,7 @@ function main(argv) {
       }
       const p = syncState(d);
       console.log(`[plan] done ${ids.join(", ")} · ${progressLine(p)}`);
+      if (!a.files && !changed.length) console.log("[plan] ⚠ no changed files found (git) — pass --files a,b so the report says what was built");
       if (!p.total || p.done === p.total) console.log("[plan] every step is done: go to phase 4 (verification)");
       return 0;
     }
