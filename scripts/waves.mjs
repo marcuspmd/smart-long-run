@@ -150,14 +150,16 @@ export function waves(d, { parallel = null } = {}) {
  * consecutive single-criterion steps are merged). Real runs mix both: e.g. sequential → parallel →
  * sequential. Criteria on a cycle or after an unknown id end in a last `blocked` stage.
  */
-export function schedule(d, { parallel = null } = {}) {
+export function schedule(d, { parallel = null, all = false } = {}) {
   const w = waves(d, { parallel });
   const n = w.parallel;
   const crits = parseDone(d);
   const ids = new Set(crits.map((c) => c.id));
   const byId = new Map(crits.map((c) => [c.id, c]));
-  const placed = new Set(w.done);
-  let left = [...w.ready.map((x) => x.id), ...w.waiting.map((x) => x.id)].map((id) => byId.get(id));
+  // all: the schedule the contract allows from scratch, whatever is already done (to judge how the run went)
+  const placed = new Set(all ? [] : w.done);
+  let left = (all ? crits.filter((c) => !CHECK_SECTION.test(c.section) && c.status !== "disputed").map((c) => c.id)
+    : [...w.ready.map((x) => x.id), ...w.waiting.map((x) => x.id)]).map((id) => byId.get(id));
   const raw = [];
   while (left.length) {
     const level = left.filter((c) => c.after.every((x) => placed.has(x) || !ids.has(x)));

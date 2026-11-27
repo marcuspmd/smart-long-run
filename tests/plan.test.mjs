@@ -175,7 +175,7 @@ describe("closing gaps (DONE is refused until the run is really closed)", () => 
     assert.match(gaps, /5\/5 step\(s\) not done/);
     assert.match(gaps, /<fill…> placeholders/);
     assert.match(gaps, /no "What was done" section/);
-    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — All · sequential\n- [x] T1.1 everything (D1, D2, D3, D4, D5)\n  - how: x\n");
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — All · sequential\n- [x] T1.1 everything (D1, D2, D3, D4, D5) | by: subagent\n  - how: x\n");
     report("Every step: shared schemas, three pages and the modal, with tests.");
     assert.match(closingGaps(p.state).join("\n"), /marked done without a record of what they delivered: T1\.1/);
     plan("done", "T1.1", "--summary", "shared schemas, three pages and the modal, with tests");
@@ -196,13 +196,19 @@ describe("closing gaps (DONE is refused until the run is really closed)", () => 
     assert.deepEqual(closingGaps(p.state, { u: none, provider: "other" }), [], "no subagent tool: not demanded");
   });
 
-  it("a parallel stage done by the main session needs a logged deviation", () => {
-    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — Pages · parallel\n" +
-      "- [x] T1.1 a (D1) | by: main\n  - how: x\n  - done: built a · files: a.py\n- [x] T1.2 b (D2) | by: main\n  - how: y\n  - done: built b · files: b.py\n");
+  it("criteria DONE.md lets run in parallel, done by the main session, need a real deviation", () => {
+    // the plan was relabelled sequential: the check follows DONE.md, not the label
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — Pages · sequential\n" +
+      "- [x] T1.1 a (D2) | by: main\n  - how: x\n  - done: built a · files: a.py\n- [x] T1.2 b (D3) | by: main\n  - how: y\n  - done: built b · files: b.py\n");
     fs.writeFileSync(path.join(p.state, "REPORT.md"), "# Report\n\n## What was done\n\nBuilt a and b, each with its tests and the files listed below.\n");
-    assert.match(closingGaps(p.state).join("\n"), /parallel stage 1 was done in the main session/);
-    fs.appendFileSync(path.join(p.state, "LOG.md"), "\n## 2026-11-27 10:00 — deviation: stage 1 — no subagent tool in this agent\n");
+    assert.match(closingGaps(p.state).join("\n"), /D2, D3 can run in parallel .* but the main session did them \(T1\.1, T1\.2\)/);
+    fs.appendFileSync(path.join(p.state, "LOG.md"), "\n## 2026-11-27 10:00 — deviation: stage 1 — T1.1, T1.2 in the main session\n- why: subagent overhead exceeds the work\n");
+    const weak = closingGaps(p.state).join("\n");
+    assert.match(weak, /can run in parallel/, "a weak reason does not excuse it");
+    assert.match(weak, /does not justify skipping subagents: "subagent overhead exceeds the work"/);
+    fs.writeFileSync(path.join(p.state, "LOG.md"), "# Log\n\n## 2026-11-27 10:00 — deviation: stage 1 — T1.1, T1.2 in the main session\n- why: this agent has no subagent tool\n");
     assert.deepEqual(closingGaps(p.state), []);
+    assert.deepEqual(closingGaps(p.state, { provider: "other" }), [], "agents without subagents are not asked for them");
   });
 
   it("more steps recorded by: subagent than subagents that really ran", () => {
@@ -232,8 +238,9 @@ describe("starting a parallel stage", () => {
     assert.match(plan("brief", "T2.2").stdout, /Step T2\.2: auth page/);
   });
 
-  it("a logged deviation lets the main session take a parallel step", () => {
+  it("a logged deviation lets the main session take a parallel step — not \"it is small\"", () => {
     plan("draft", "--parallel", "3");
+    assert.equal(plan("start", "T2.1", "--by", "main", "--deviation", "too small, overhead").status, 3);
     const r = plan("start", "T2.1", "--by", "main", "--deviation", "no subagent tool in this agent");
     assert.equal(r.status, 0, r.stderr);
     assert.match(read("LOG.md"), /deviation: stage 2 — T2\.1 in the main session\n- why: no subagent tool in this agent/);

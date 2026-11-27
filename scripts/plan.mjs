@@ -418,6 +418,24 @@ export function subagentBrief(d, t) {
   ].join("\n");
 }
 
+// a deviation from the plan's parallelism is fine when the agent cannot spawn, never because the work looks small
+const WEAK_REASON = /small|tiny|trivial|simple|quick|fast|overhead|not worth|cheaper|pequen|simples|r[aá]pid|trivial|n[aã]o compensa|n[aã]o vale|custo|overhead/i;
+
+/** "deviation: …" entries of LOG.md: [{text, why, valid}]. */
+export function deviations(d) {
+  const f = path.join(d, "LOG.md");
+  if (!isFile(f)) return [];
+  const out = [];
+  const lines = readText(f).split(/\r?\n/);
+  lines.forEach((l, i) => {
+    if (!/^##\s.*\b(deviation|desvio)\b/i.test(l) && !/^\s*-?\s*(deviation|desvio)\s*:/i.test(l)) return;
+    const body = [l, ...lines.slice(i + 1, i + 4).filter((x) => !/^##\s/.test(x))].join("\n");
+    const why = (body.match(/why:\s*(.*)/i) || body.match(/(?:deviation|desvio)\s*:?\s*(.*)/i) || [])[1] || "";
+    out.push({ text: body, why: why.trim(), valid: !!why.trim() && !WEAK_REASON.test(why) });
+  });
+  return out;
+}
+
 // ---------- closing gaps ----------
 
 const SUBAGENT_PROVIDERS = new Set(["claude", "antigravity", "codex"]);
@@ -449,15 +467,27 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
     const loose = readText(path.join(d, "PLAN.md")).replace(/<!--[\s\S]*?-->/g, "").match(/<(?:fill|preencher)[^>]*>/gi) || [];
     if (!vague.length && loose.length) gaps.push(`PLAN.md still has ${loose.length} <fill…> placeholder(s) (verification strategy / risks) — fill them in`);
   }
-  // a parallel stage whose steps the main session did itself, with no logged reason
-  const log = isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : "";
-  for (const st of plan.stages.filter((x) => x.mode === "parallel")) {
-    const inline = st.tasks.filter((t) => t.status === "done" && /^main/i.test(t.by));
-    const excused = new RegExp(`(deviation|desvio)[^\\n]*(stage|etapa)\\s*${st.n}\\b|(stage|etapa)\\s*${st.n}\\b[^\\n]*(deviation|desvio)`, "i").test(log);
-    if (inline.length >= 2 && !excused) {
-      gaps.push(`parallel stage ${st.n} was done in the main session (${inline.map((t) => t.id).join(", ")} by: main) — its steps go to subagents launched together; ` +
-        `if that was impossible, log "deviation: stage ${st.n} — <why>" in LOG.md`);
+  // criteria the contract lets run in parallel (DONE.md files: / after:) that the main session did itself —
+  // judged against the schedule of DONE.md, not against the stage labels the plan ended up with
+  if (!provider || SUBAGENT_PROVIDERS.has(provider)) {
+    let groups = [];
+    try {
+      groups = schedule(d, { parallel: configuredParallel(d), all: true }).stages.filter((st) => st.mode === "parallel");
+    } catch {
+      groups = [];
     }
+    const devs = deviations(d);
+    for (const g of groups) {
+      const inline = plan.tasks.filter((t) => t.status === "done" && /^main/i.test(t.by || "main") && t.criteria.some((c) => g.ids.includes(c)));
+      const covered = new Set(inline.flatMap((t) => t.criteria.filter((c) => g.ids.includes(c))));
+      const excused = devs.some((x) => x.valid && (inline.some((t) => x.text.includes(t.id)) || g.ids.some((id) => new RegExp(`\\b${id}\\b`).test(x.text))));
+      if (covered.size >= 2 && !excused) {
+        gaps.push(`${[...covered].join(", ")} can run in parallel (DONE.md: independent, disjoint files:) but the main session did them (${inline.map((t) => t.id).join(", ")}) — ` +
+          "run them as subagents launched together (plan.mjs start prints the briefs); \"small\" or \"overhead\" is not a reason to skip it");
+      }
+    }
+    const weak = devs.filter((x) => !x.valid);
+    if (weak.length) gaps.push(`deviation(s) with a reason that does not justify skipping subagents: ${weak.map((x) => `"${short(x.why, 60)}"`).join("; ")}`);
   }
   const rf = path.join(d, "REPORT.md");
   const report = isFile(rf) ? readText(rf).replace(/<!--[\s\S]*?-->/g, "") : "";
@@ -604,6 +634,11 @@ function main(argv) {
         const stage = plan.stages.find((s) => s.n === t.stage);
         const parallel = stage?.mode === "parallel" && stage.tasks.length > 1;
         const by = a.by || (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main");
+        if (parallel && /^main/i.test(by) && a.deviation && WEAK_REASON.test(a.deviation)) {
+          console.error(`plan.mjs start: "${a.deviation}" is not a reason to skip subagents — the user asked for the work to run in parallel. ` +
+            "A valid deviation is that this agent cannot spawn subagents. Launch them with the briefs `plan.mjs start` prints.");
+          return 3;
+        }
         if (parallel && /^main/i.test(by) && !a.deviation) {
           console.error(`plan.mjs start: ${id} is in parallel stage ${stage.n} — its steps go to subagents launched in the same turn ` +
             `(\`plan.mjs start ${stage.tasks.filter((x) => x.status !== "done").map((x) => x.id).join(" ")}\` prints each brief). ` +
