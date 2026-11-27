@@ -42,7 +42,7 @@ Any task — code, research, documents, spreadsheets, 3D parts; "test" means "ob
 
 The **only mandatory gate with the user is at the end of phase 1.** After it, work alone: no permission to continue, no progress stops. Exception: an irreversible decision (deleting data, publishing, spending, production) — prepare it, set `WAITING_USER`, stop.
 
-**Right-sizing.** The rigor is fixed: requirements from the request, verifiable criteria, a plan of stages, evidence before "done", an honest status. Config `mode` (lean default, full for work spanning sessions) scales the rest. Tests are proportional — enough to convince a skeptical reviewer.
+**Right-sizing.** Fixed rigor: requirements from the request, verifiable criteria, a staged plan, evidence before "done", an honest status. **An explicit long-run request is never "too small"**: always create the run (`new-run.sh`) and follow every phase — skipping it is not your call.
 
 ## State files — `.longrun/<slug>/`
 
