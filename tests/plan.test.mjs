@@ -204,4 +204,38 @@ describe("closing gaps (DONE is refused until the run is really closed)", () => 
     fs.appendFileSync(path.join(p.state, "LOG.md"), "\n## 2026-11-27 10:00 — deviation: stage 1 — no subagent tool in this agent\n");
     assert.deepEqual(closingGaps(p.state), []);
   });
+
+  it("more steps recorded by: subagent than subagents that really ran", () => {
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — Pages · parallel\n" +
+      "- [x] T1.1 a (D1) | by: subagent\n  - how: x\n  - done: built a · files: a.py\n- [x] T1.2 b (D2) | by: subagent\n  - how: y\n  - done: built b · files: b.py\n");
+    fs.writeFileSync(path.join(p.state, "REPORT.md"), "# Report\n\n## What was done\n\nBuilt a and b, each with its tests and the files listed below.\n");
+    const one = { subagents: [{ id: "v" }], tokens: 1000 };
+    assert.match(closingGaps(p.state, { u: one, provider: "claude" }).join("\n"), /2 step\(s\) are recorded by: subagent but only 1 subagent\(s\) ran/);
+    assert.deepEqual(closingGaps(p.state, { u: { subagents: [{ id: "a" }, { id: "b" }], tokens: 1 }, provider: "claude" }), []);
+  });
+});
+
+describe("starting a parallel stage", () => {
+  it("refuses by: main without a deviation, and prints one brief per subagent", () => {
+    plan("draft", "--parallel", "3");
+    plan("start", "T1.1");
+    plan("done", "T1.1", "--summary", "shared schemas exported for the web app");
+    let r = plan("start", "T2.1", "--by", "main");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /parallel stage 2 — its steps go to subagents/);
+    r = plan("start", "T2.1", "T2.2", "T2.3");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /launch 3 subagent\(s\) NOW, all in this same turn/);
+    for (const id of ["T2.1", "T2.2", "T2.3"]) assert.match(r.stdout, new RegExp(`----- brief ${id.replace(".", "\\.")} `));
+    assert.match(r.stdout, /Files you may create or change — ONLY these: apps\/web\/src\/features\/aircraft\*/);
+    assert.match(r.stdout, /Done criteria it must meet:\n {2}- D2: \(R2\) — aircraft page/);
+    assert.match(plan("brief", "T2.2").stdout, /Step T2\.2: auth page/);
+  });
+
+  it("a logged deviation lets the main session take a parallel step", () => {
+    plan("draft", "--parallel", "3");
+    const r = plan("start", "T2.1", "--by", "main", "--deviation", "no subagent tool in this agent");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(read("LOG.md"), /deviation: stage 2 — T2\.1 in the main session\n- why: no subagent tool in this agent/);
+  });
 });

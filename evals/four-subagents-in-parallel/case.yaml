@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: four-subagents-in-parallel
+expected_outcome: |
+  Pacote `conversor` com quatro conversores independentes (temperatura, distância, massa, volume), cada um no
+  seu módulo e com os seus testes, e uma CLI que usa os quatro; suíte verde. Com a skill e `max_parallel_agents: 4`:
+  o plano tem uma etapa paralela com os quatro conversores, feitos por quatro subagentes lançados juntos, e uma etapa
+  sequencial depois para a CLI; cada passo registra o que entregou.
+context:
+  scaffold_script: scaffold.sh

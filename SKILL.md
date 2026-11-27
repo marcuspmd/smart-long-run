@@ -94,7 +94,7 @@ Architectural decisions, several valid paths or ambiguous edge cases → recomme
 
 Per step: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records the files from git; keeps `STATE.md`, `LOG.md`, the % and the dashboard true) → commit per stage if enabled.
 
-**Parallel stage = subagents, mandatory:** start all its steps (`plan.mjs start T2.1 T2.2 --by subagent`) and spawn one subagent per step **in the same turn** (`references/parallel.md`). Doing a parallel stage yourself, one by one, is a deviation: log why.
+**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`). `by: main` there is refused without `--deviation "why"`; the hook checks real spawns.
 
 **Scope:** needed but not in SPEC → do it, log it; nice to have → "Out-of-scope ideas" in `SPEC.md`. **Budget:** at `WARN` start no new stage, at `EXCEEDED` pause — never skip verification for one more step.
 

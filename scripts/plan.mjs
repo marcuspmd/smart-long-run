@@ -8,7 +8,10 @@
  *   node plan.mjs [dir] draft [--force] [--parallel N] [--serial "why"]
  *                                                         write PLAN.md from DONE.md (stages from waves.mjs); refused
  *                                                         when no open criterion declares files: unless --serial
- *   node plan.mjs [dir] start T2.1 [T2.2 …] [--by subagent|main|<who>]
+ *   node plan.mjs [dir] start T2.1 [T2.2 …] [--by subagent|main|<who>] [--deviation "why"]
+ *                                                         prints, for each subagent step, the brief to hand it; a step of a
+ *                                                         parallel stage is refused `by: main` unless --deviation says why
+ *   node plan.mjs [dir] brief T2.1                        the subagent brief of a step again
  *   node plan.mjs [dir] done T2.1 --summary "what was built" [--files a.ts,b.ts]
  *   node plan.mjs [dir] fail T2.1 --reason "why"
  *   node plan.mjs [dir] report                            "What was done" block for REPORT.md (markdown)
@@ -348,6 +351,31 @@ export function reportMarkdown(d) {
   return out.join("\n") + "\n";
 }
 
+// ---------- subagent brief ----------
+
+/** The prompt to hand a subagent for one step: what to build, the only files it may touch, how it is checked. */
+export function subagentBrief(d, t) {
+  const crit = parseDone(d).filter((c) => t.criteria.includes(c.id));
+  const spec = isFile(path.join(d, "SPEC.md")) ? readText(path.join(d, "SPEC.md")) : "";
+  const reqIds = [...new Set(crit.flatMap((c) => [...c.text.matchAll(/\bR\d+\b/g)].map((m) => m[0])))];
+  const reqs = spec.split(/\r?\n/).filter((l) => reqIds.some((r) => new RegExp(`\\b${r}\\b`).test(l)) && /^\s*[-*]/.test(l));
+  const checks = crit.map((c) => c.command).filter(Boolean);
+  return [
+    `----- brief ${t.id} (subagent, class implement) -----`,
+    `You implement ONE step of a larger run, in parallel with other subagents working on other files of the same checkout.`,
+    `Step ${t.id}: ${t.title}`,
+    ...(t.details.length ? ["Plan for this step:", ...t.details.map((x) => `  - ${x}`)] : []),
+    ...(reqs.length ? ["Requirements:", ...reqs.map((x) => `  ${x.trim()}`)] : []),
+    "Done criteria it must meet:", ...crit.map((c) => `  - ${c.id}: ${c.text}  (verify: ${c.verify})`),
+    `Files you may create or change — ONLY these: ${t.files.length ? t.files.join(", ") : "(none declared: ask the main session before touching anything)"}`,
+    "Anything else you need changed (shared wiring, a barrel/index, another module): do not edit it — say it in your answer.",
+    "Work test-first: write the failing test, implement, make it pass. Follow the project's conventions.",
+    `Run only your own check${checks.length ? `: ${checks.map((x) => `\`${x}\``).join(", ")}` : ""} — no full suite, build or install.`,
+    "Answer with: what you built (behaviour, functions/components), the files you created or changed, and the output of your check.",
+    `----- end brief ${t.id} -----`,
+  ].join("\n");
+}
+
 // ---------- closing gaps ----------
 
 const SUBAGENT_PROVIDERS = new Set(["claude", "antigravity", "codex"]);
@@ -404,6 +432,12 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
     if (!spawned && rounds.some((r) => !/self/i.test(String(r.by || "")))) {
       gaps.push("a verification round is recorded as an independent verifier but no subagent ran in this run's sessions — spawn the verifier (references/verifier.md) and record its answer, or record it honestly with `--by self-check`");
     }
+    const bySub = plan.tasks.filter((t) => t.status === "done" && /subagent/i.test(t.by)).length;
+    const verifier = rounds.some((r) => !/self/i.test(String(r.by || ""))) ? 1 : 0;
+    if (spawned && bySub + verifier > spawned) {
+      gaps.push(`${bySub} step(s) are recorded by: subagent${verifier ? " plus an independent verifier" : ""} but only ${spawned} subagent(s) ran in this run's sessions — ` +
+        "launch the subagents for real (plan.mjs brief <id>), or record who did the work");
+    }
     const par = plan.stages.filter((st) => st.mode === "parallel" && st.tasks.filter((t) => t.status === "done").length >= 2);
     if (!spawned && par.length) {
       gaps.push(`parallel stage(s) ${par.map((st) => st.n).join(", ")} were done without any subagent — log why (deviation) or run them as subagents`);
@@ -444,12 +478,13 @@ function main(argv) {
       "--files": { name: "files", type: "string" },
       "--reason": { name: "reason", type: "string" },
       "--serial": { name: "serial", type: "string" },
+      "--deviation": { name: "deviation", type: "string" },
     }));
   } catch (e) {
     console.error(`plan.mjs: ${e.message}`);
     return 2;
   }
-  const CMDS = new Set(["draft", "start", "done", "fail", "report", "show"]);
+  const CMDS = new Set(["draft", "start", "done", "fail", "report", "show", "brief"]);
   const cmdAt = pos.findIndex((x) => CMDS.has(x));
   const cmd = cmdAt >= 0 ? pos[cmdAt] : "show";
   const rest = pos.filter((_, i) => i !== cmdAt);
@@ -507,14 +542,35 @@ function main(argv) {
     return 2;
   }
   try {
-    if (cmd === "start") {
+    if (cmd === "brief") {
       const plan = parsePlan(d);
       for (const id of ids) {
         const t = plan.tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
+        console.log(subagentBrief(d, t));
+      }
+      return 0;
+    }
+    if (cmd === "start") {
+      const plan = parsePlan(d);
+      const chosen = [];
+      for (const id of ids) {
+        const t = plan.tasks.find((x) => x.id === id);
+        if (!t) throw new Error(`no step ${id} in PLAN.md`);
         const stage = plan.stages.find((s) => s.n === t.stage);
-        const by = a.by || t.by || (stage?.mode === "parallel" ? "subagent" : "main");
+        const parallel = stage?.mode === "parallel" && stage.tasks.length > 1;
+        const by = a.by || (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main");
+        if (parallel && /^main/i.test(by) && !a.deviation) {
+          console.error(`plan.mjs start: ${id} is in parallel stage ${stage.n} — its steps go to subagents launched in the same turn ` +
+            `(\`plan.mjs start ${stage.tasks.filter((x) => x.status !== "done").map((x) => x.id).join(" ")}\` prints each brief). ` +
+            "Only if that is impossible here: --by main --deviation \"why\" (logged, shown in the report).");
+          return 3;
+        }
+        chosen.push([id, by, stage]);
+      }
+      for (const [id, by, stage] of chosen) {
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
+        if (a.deviation && /^main/i.test(by)) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
       }
       starts(d, Object.fromEntries(ids.map((id) => [id, Date.now()])));
       const st = parseState(d);
@@ -525,6 +581,12 @@ function main(argv) {
       if (Object.keys(keys).length) setStateSections(d, {}, keys);
       const p = syncState(d);
       console.log(`[plan] started ${ids.join(", ")} · ${progressLine(p)}`);
+      const subs = started.filter((t) => /subagent/i.test(t.by));
+      if (subs.length) {
+        console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs:`);
+        for (const t of subs) console.log("\n" + subagentBrief(d, t));
+        console.log(`\n[plan] when each returns: review its diff, run its check (verify.mjs <dir> D…), then \`plan.mjs done <id> --summary "…"\`.`);
+      }
       for (const s of fresh.stages.filter((x) => x.mode === "parallel" && started.some((t) => t.stage === x.n))) {
         const idle = s.tasks.filter((t) => t.status === "pending");
         if (idle.length) {
