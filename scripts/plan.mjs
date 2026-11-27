@@ -393,6 +393,18 @@ export function reportMarkdown(d) {
   return out.join("\n") + "\n";
 }
 
+/** Whether DONE.md (files: / after:) lets this step's criteria run alongside another open step's. */
+export function inParallelGroup(d, t) {
+  try {
+    const plan = parsePlan(d);
+    const groups = schedule(d, { parallel: configuredParallel(d), all: true }).stages.filter((st) => st.mode === "parallel");
+    return groups.some((g) => t.criteria.some((c) => g.ids.includes(c)) &&
+      plan.tasks.some((o) => o.id !== t.id && o.criteria.some((c) => g.ids.includes(c) && !t.criteria.includes(c))));
+  } catch {
+    return false;
+  }
+}
+
 // ---------- subagent brief ----------
 
 /** The prompt to hand a subagent for one step: what to build, the only files it may touch, how it is checked. */
@@ -418,8 +430,10 @@ export function subagentBrief(d, t) {
   ].join("\n");
 }
 
-// a deviation from the plan's parallelism is fine when the agent cannot spawn, never because the work looks small
-const WEAK_REASON = /small|tiny|trivial|simple|quick|fast|overhead|not worth|cheaper|pequen|simples|r[aá]pid|trivial|n[aã]o compensa|n[aã]o vale|custo|overhead/i;
+// a deviation from the plan's parallelism is accepted only when subagents cannot be used here — never because
+// the work looks small or a subagent seems to cost more: the user asked for it to run in parallel
+const VALID_REASON = /no (subagent|agent|spawn|delegation)|without (a )?(subagent|spawn)|cannot (spawn|launch|start|use)|can't (spawn|launch|use)|unavailable|not available|disabled|not allowed|denied|n[aã]o (h[aá]|tem|existe|consigo|consegue|pode|est[aá] dispon)[^.;]{0,40}(subagente|agente|spawn|ferramenta)|sem (a )?(ferramenta|subagente|suporte)|indispon[ií]vel|bloquead|permiss[aã]o negada|spawn (failed|falhou)|subagent (failed|crashed|error)|subagente (falhou|caiu|deu erro)/i;
+const WEAK = (why) => !VALID_REASON.test(String(why || ""));
 
 /** "deviation: …" entries of LOG.md: [{text, why, valid}]. */
 export function deviations(d) {
@@ -431,7 +445,7 @@ export function deviations(d) {
     if (!/^##\s.*\b(deviation|desvio)\b/i.test(l) && !/^\s*-?\s*(deviation|desvio)\s*:/i.test(l)) return;
     const body = [l, ...lines.slice(i + 1, i + 4).filter((x) => !/^##\s/.test(x))].join("\n");
     const why = (body.match(/why:\s*(.*)/i) || body.match(/(?:deviation|desvio)\s*:?\s*(.*)/i) || [])[1] || "";
-    out.push({ text: body, why: why.trim(), valid: !!why.trim() && !WEAK_REASON.test(why) });
+    out.push({ text: body, why: why.trim(), valid: !!why.trim() && !WEAK(why) });
   });
   return out;
 }
@@ -632,11 +646,11 @@ function main(argv) {
         const t = plan.tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
         const stage = plan.stages.find((s) => s.n === t.stage);
-        const parallel = stage?.mode === "parallel" && stage.tasks.length > 1;
+        const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
         const by = a.by || (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main");
-        if (parallel && /^main/i.test(by) && a.deviation && WEAK_REASON.test(a.deviation)) {
+        if (parallel && /^main/i.test(by) && a.deviation && WEAK(a.deviation)) {
           console.error(`plan.mjs start: "${a.deviation}" is not a reason to skip subagents — the user asked for the work to run in parallel. ` +
-            "A valid deviation is that this agent cannot spawn subagents. Launch them with the briefs `plan.mjs start` prints.");
+            "The only valid deviation is that subagents cannot be used here (no spawn tool, spawning denied or failing). Launch them with the briefs `plan.mjs start` prints.");
           return 3;
         }
         if (parallel && /^main/i.test(by) && !a.deviation) {
@@ -683,9 +697,19 @@ function main(argv) {
         return 2;
       }
       const changed = changedFiles(d);
+      const devs = deviations(d);
       for (const id of ids) {
         const t = parsePlan(d).tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
+        if (t.status === "pending") {
+          console.error(`plan.mjs done: ${id} was never started — \`plan.mjs start ${id}\` before working on it (a parallel step gets its subagent brief there)`);
+          return 3;
+        }
+        if (/^main/i.test(t.by || "main") && inParallelGroup(d, t) && !devs.some((x) => x.valid && x.text.includes(id))) {
+          console.error(`plan.mjs done: ${id} could run in parallel (DONE.md: independent, disjoint files:) but was done by the main session without a valid deviation. ` +
+            `Redo it through a subagent, or — only if subagents cannot be used here — log it: \`plan.mjs start ${id} --by main --deviation "why"\`.`);
+          return 3;
+        }
         const since = starts(d)[id];
         let files = a.files ? a.files.split(/\s*,\s*/).filter(Boolean) : t.files.length ? matching(changed, t.files).map((x) => x.path) : [];
         if (!a.files && since) {

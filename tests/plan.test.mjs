@@ -269,4 +269,38 @@ describe("delivery records without git", () => {
     fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Verification strategy\n<fill: how>\n\n## Stage 1 — All · sequential\n- [x] T1.1 a (D1)\n  - how: x\n  - done: built a · files: a.py\n");
     assert.match(closingGaps(p.state).join("\n"), /1 <fill…> placeholder\(s\) \(verification strategy \/ risks\)/);
   });
+
+});
+
+describe("the gate is at the step, not only at DONE", () => {
+  it("done refuses a step that was never started", () => {
+    plan("draft", "--parallel", "3");
+    const r = plan("done", "T1.1", "--summary", "shared schemas for the web app");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /never started/);
+  });
+
+  it("a plan relabelled sequential does not let the main session take parallel work", () => {
+    plan("draft", "--parallel", "3");
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), read("PLAN.md").replace(/· parallel/g, "· sequential").replace(/by: subagent/g, "by: main"));
+    let r = plan("start", "T2.1", "--by", "main");
+    assert.equal(r.status, 3, "DONE.md says D2 runs alongside D3/D4");
+    r = plan("start", "T2.2");
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /----- brief T2\.2/, "by: main written in the plan is turned back into a subagent step");
+    r = plan("start", "T2.1", "--by", "main", "--deviation", "arquivos minúsculos; subagente custaria mais que o trabalho");
+    assert.equal(r.status, 3, "a cost argument is not a valid reason");
+    r = plan("start", "T2.1", "--by", "main", "--deviation", "não há ferramenta de subagente neste agente");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(plan("done", "T2.1", "--summary", "aircraft page with table and filters").status, 0);
+  });
+
+  it("done refuses parallel work done by the main session without a valid deviation", () => {
+    plan("draft", "--parallel", "3");
+    // edited by hand to look started by main
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), read("PLAN.md").replace("- [ ] T2.2", "- [~] T2.2").replace(/(T2\.2[^\n]*by: )subagent/, "$1main"));
+    const r = plan("done", "T2.2", "--summary", "auth page with login form");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /could run in parallel .* without a valid deviation/);
+  });
 });
