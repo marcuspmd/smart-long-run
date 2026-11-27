@@ -24,8 +24,8 @@ language: "pt-BR"
 
 # auto  → lean unless the work clearly will not fit in one session or has milestones to verify/commit
 #         separately (the number of criteria does not decide it); new-run.sh defaults to lean
-# lean  → REQUEST, SPEC, DONE, STATE, LOG (no PLAN.md); one verification round unless something fails
-# full  → every file, plan by milestones, commits per milestone (if enabled); new-run.sh defaults to full
+# lean  → every file, PLAN.md in stages (plan.mjs draft); one verification round unless something fails
+# full  → same files, for work spanning sessions; commits per stage (if enabled); new-run.sh defaults to full
 mode: "auto"
 
 # Agent running the skill — decides the default models, the stop hook format and the usage reader.

@@ -21,7 +21,7 @@ import { parseDone, parseState } from "./state.mjs";
 import { findAllStateDirs, findStateDir } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
-import { progressLine } from "./plan.mjs";
+import { closingGaps, progressLine } from "./plan.mjs";
 import { planWarnings, waveLine, waves } from "./waves.mjs";
 
 export { parseDone, parseState, summarize };
@@ -59,6 +59,15 @@ function printHuman(s) {
   const w = s.waves && waveLine(s.waves);
   if (w) console.log(`  ${w}  (waves.mjs)`);
   for (const x of s.plan_warnings || []) console.log(`  ⚠ ${x}`);
+  if (["verification", "report", "verificação", "relatório"].includes(String(s.phase).toLowerCase()) || s.status === "DONE") {
+    let gaps = [];
+    try {
+      gaps = closingGaps(s.dir, { u: s.usage });
+    } catch {
+      gaps = [];
+    }
+    for (const g of gaps) console.log(`  ⚠ not closed: ${g}`);
+  }
   if (s.in_progress) console.log(`  in progress: ${s.in_progress.slice(0, 200)}`);
   if (s.next_step) console.log(`  next step: ${s.next_step.slice(0, 200)}`);
   if (s.status === "PAUSED" && !["", "none"].includes(s.stop_reason)) {

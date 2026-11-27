@@ -57,7 +57,7 @@ State lives in files, not in the conversation: `REQUEST.md` (verbatim request) �
 Mechanics that do not depend on you remembering (`references/environments.md`, `budget-and-models.md`):
 
 - **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another session's run unless the user asks.
-- **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while the run is `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn, and refuses `DONE` with open criteria or integrity findings.
+- **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while the run is `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn, and refuses `DONE` with open criteria, integrity findings, unrecorded plan steps, no "What was done" or no real verifier.
 - **Budget.** 4h active time and 10M tokens unless config or gate say otherwise ("no limit" is an explicit choice). `--check` → `OK`, `WARN` (≥ 80%: finish the current task, start nothing new, verify, report) or `EXCEEDED` (pause at a clean point: `status: PAUSED`, `stop_reason`, "Next step", report).
 - **Integrity** (`guard.mjs`). The gate seals the contract — request, approved criteria, the project's test files. A changed approved criterion, an edited or deleted pre-existing test, an added skip marker, or an `[x]` on a command criterion that `verify.mjs` did not see pass shows up in `guard.mjs check` and in the report, and holds the hook.
 - **Models and load.** Classify every subagent spawn — `explore`, `mechanical`, `implement`, `complex`, `verifier` — pass the model `env.mjs` prints for the class and log `spawn (explore → haiku): <task>`. No more subagents at once than `scripts/resources.mjs` allows; heavy commands one at a time; stop the background processes you started.
@@ -96,18 +96,18 @@ Per step: `plan.mjs start T<n>` → do it (failing test → implementation → p
 
 **Parallel stage = subagents, mandatory:** start all its steps (`plan.mjs start T2.1 T2.2 --by subagent`) and spawn one subagent per step **in the same turn** (`references/parallel.md`). Doing a parallel stage yourself, one by one, is a deviation: log why.
 
-**Scope:** indispensable but not in SPEC → do it, log it; nice to have → "Out-of-scope ideas" in `SPEC.md`. **Budget:** at `WARN` start no new stage, at `EXCEEDED` pause — never skip verification for one more step.
+**Scope:** needed but not in SPEC → do it, log it; nice to have → "Out-of-scope ideas" in `SPEC.md`. **Budget:** at `WARN` start no new stage, at `EXCEEDED` pause — never skip verification for one more step.
 
 ## Phase 4 — Verification
 
-When every task is done, verify **all** criteria, not only the ones you touched last.
+When every step is done, verify **all** criteria, not only the last ones.
 
 1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion; do the manual ones yourself. Evidence goes next to each criterion in `DONE.md`.
 2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report` and `guard.mjs check` — never `LOG.md`. It opens the built code/output: a green test on a stub is not a pass. No subagents: the self-check in that file. **Record every answer in full:** `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer>`; no approved round → the guard holds `DONE`.
 3. Re-read `REQUEST.md` sentence by sentence against the delivered result (not against SPEC).
 4. `node {baseDir}/scripts/guard.mjs check <state_dir>` must be clean. A test that legitimately had to change gets `guard.mjs ack <id> --reason "…"` and stays in the report; everything else gets fixed.
 
-Mark `[x]` with evidence or `[!]`. When the verifier disagrees, the stricter view wins until you have investigated. All `[x]` and a clean guard → phase 6 with DONE.
+Mark `[x]` with evidence or `[!]`. If the verifier disagrees, the stricter view wins until investigated. All `[x]` and a clean guard → phase 6 with DONE.
 
 ## Phase 5 — Rework
 

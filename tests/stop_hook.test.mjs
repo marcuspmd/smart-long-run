@@ -79,6 +79,8 @@ describe("Antigravity (Stop)", () => {
     assert.ok(out.reason.includes("open criteria"));
     p.writeState({ status: "DONE" });
     fs.writeFileSync(path.join(p.state, "DONE.md"), "- [x] D1 — x | verify: by hand | attempts: 0\n");
+    assert.match(JSON.parse(run(["--env", "antigravity"], payload())).reason, /no "What was done" section/);
+    fs.writeFileSync(path.join(p.state, "REPORT.md"), "# Report\n\n## What was done\n\nD1 built: x.ts with the parser and its tests, by hand check.\n");
     assert.equal(run(["--env", "antigravity"], payload()), "{}");
   });
   it("is recognised from the camelCase payload", () => {

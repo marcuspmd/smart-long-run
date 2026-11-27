@@ -43,6 +43,7 @@ describe("Stop hook and budget", () => {
     const now = Date.now();
     p.writeState({ status: "DONE", started: new Date(now - minutes(30)) });
     fs.writeFileSync(path.join(p.state, "DONE.md"), "- [x] D1 — x | verify: by hand | attempts: 0\n");
+    fs.writeFileSync(path.join(p.state, "REPORT.md"), "# Report\n\n## What was done\n\nD1 built: x.ts with the parser and its tests, by hand check.\n");
     fs.writeFileSync(f, "");
     add(user(new Date(now - minutes(20))), assistant(new Date(now - minutes(19)), "work"));
     // the agent sets DONE and runs usage.mjs: the end mark is "now"…

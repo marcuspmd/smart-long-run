@@ -38,7 +38,7 @@ import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mj
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
-import { progressLine } from "./plan.mjs";
+import { closingGaps, progressLine } from "./plan.mjs";
 import { planWarnings, waves } from "./waves.mjs";
 
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
@@ -142,8 +142,16 @@ export function decide(d, session, base) {
     return data[key] <= NUDGES;
   };
 
+  let gaps = [];
+  if (s.status === "DONE" || openN === 0) {
+    try {
+      gaps = closingGaps(d, { u, provider: session.provider });
+    } catch {
+      gaps = []; // never trap the agent on a broken check
+    }
+  }
   if (s.status === "DONE") {
-    if (!openN && !findings.length) {
+    if (!openN && !findings.length && !gaps.length) {
       fs.rmSync(counter, { force: true });
       return null;
     }
@@ -151,6 +159,7 @@ export function decide(d, session, base) {
     const why = [];
     if (openN) why.push(`${openN} criteria are not passed (${s.open.slice(0, 10).map((x) => x.id).join(", ")})`);
     if (findings.length) why.push(`integrity findings: ${findings.slice(0, 8).map((v) => `${v.id} (${v.detail})`).join("; ")}`);
+    if (gaps.length) why.push(`the run is not closed: ${gaps.join("; ")}`);
     return `smart-long-run: ${name}/STATE.md says DONE but ${why.join(" and ")}. DONE needs every criterion [x] and a clean ` +
       `\`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`. Either fix it (run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` for ` +
       `unverified criteria; undo or \`guard.mjs ack\` test changes with a reason) or set the honest status — PARTIAL or BLOCKED — ` +
@@ -184,7 +193,8 @@ export function decide(d, session, base) {
     return `smart-long-run: every criterion in ${name}/DONE.md is marked passed but the run is still ${s.status}. Close it: ` +
       `run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` and \`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`` +
       (findings.length ? ` (now: ${findings.slice(0, 6).map((v) => v.id).join(", ")})` : "") +
-      `, do the independent verification if it has not run, write REPORT.md and set the final status in STATE.md.`;
+      `, do the independent verification if it has not run, write REPORT.md and set the final status in STATE.md.` +
+      (gaps.length ? ` Still missing: ${gaps.join("; ")}.` : "");
   }
 
   let reason =

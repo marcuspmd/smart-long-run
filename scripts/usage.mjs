@@ -427,7 +427,7 @@ export function budgetLine(r) {
 
 export function advice(status) {
   return {
-    WARN: "Wrap up: finish the current task, start no new milestone, verify what exists and write the report.",
+    WARN: "Wrap up: finish the current task, start no new stage, verify what exists and write the report.",
     EXCEEDED: "Stop at the next clean point: status PAUSED + stop_reason in STATE.md, " +
       "REPORT.md with `usage.mjs --markdown`, precise Next step.",
   }[status] || "";

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { changedFiles, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
+import { changedFiles, closingGaps, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
 import { parsePlan } from "../scripts/state.mjs";
 import { decide } from "../scripts/stop-hook.mjs";
 import { overlaps, schedule } from "../scripts/waves.mjs";
@@ -127,5 +127,44 @@ describe("plan.mjs", () => {
     assert.match(md, /✅ T1\.1 .*\| D1 \| main \| .*aircraft schema with registration normalisation/);
     assert.match(md, /⬜ T2\.1/);
     assert.match(md, /`A` packages\/shared\/src\/aircraft\.ts \(\+\d+\/−0\)/);
+  });
+
+  it("folds a criterion that only checks another step's work into that step", () => {
+    done(DONE + "- [ ] D6 (R5) — prints 6.21 | verify: `node -e 0` | after: D5 | attempts: 0\n");
+    plan("draft", "--parallel", "3");
+    const t = parsePlan(p.state).tasks.find((x) => x.criteria.includes("D5"));
+    assert.deepEqual(t.criteria, ["D5", "D6"]);
+    assert.ok(t.details.some((x) => /^check \(D6\)/.test(x)));
+    assert.ok(!parsePlan(p.state).tasks.some((x) => x.criteria[0] === "D6"), "no step of its own");
+  });
+});
+
+describe("closing gaps (DONE is refused until the run is really closed)", () => {
+  const report = (body) => fs.writeFileSync(path.join(p.state, "REPORT.md"), `# Report\n\n## What was done\n\n${body}\n\n## Criteria\n`);
+  it("open or unrecorded steps, placeholders and a report without the delivery", () => {
+    plan("draft", "--parallel", "3");
+    const gaps = closingGaps(p.state).join("\n");
+    assert.match(gaps, /5\/5 step\(s\) not done/);
+    assert.match(gaps, /<fill…> placeholders/);
+    assert.match(gaps, /no "What was done" section/);
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — All · sequential\n- [x] T1.1 everything (D1, D2, D3, D4, D5)\n  - how: x\n");
+    report("Every step: shared schemas, three pages and the modal, with tests.");
+    assert.match(closingGaps(p.state).join("\n"), /marked done without a record of what they delivered: T1\.1/);
+    plan("done", "T1.1", "--summary", "shared schemas, three pages and the modal, with tests");
+    assert.deepEqual(closingGaps(p.state), []);
+  });
+
+  it("an 'independent verifier' or a parallel stage with no subagent in the transcripts", () => {
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — Pages · parallel\n" +
+      "- [x] T1.1 a (D1)\n  - how: x\n  - done: built a\n- [x] T1.2 b (D2)\n  - how: y\n  - done: built b\n");
+    report("Built a and b, each with its tests and the files listed below.");
+    fs.mkdirSync(path.join(p.state, "verification"), { recursive: true });
+    fs.writeFileSync(path.join(p.state, "verification", "rounds.jsonl"), JSON.stringify({ round: 1, by: "verifier", final: "APPROVED" }) + "\n");
+    const none = { subagents: [], tokens: 1000 };
+    const gaps = closingGaps(p.state, { u: none, provider: "claude" }).join("\n");
+    assert.match(gaps, /recorded as an independent verifier but no subagent ran/);
+    assert.match(gaps, /parallel stage\(s\) 1 were done without any subagent/);
+    assert.deepEqual(closingGaps(p.state, { u: { subagents: [{ id: "a" }], tokens: 1000 }, provider: "claude" }), []);
+    assert.deepEqual(closingGaps(p.state, { u: none, provider: "other" }), [], "no subagent tool: not demanded");
   });
 });

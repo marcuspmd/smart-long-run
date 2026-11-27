@@ -118,7 +118,7 @@ These formats are the agents' own and can change with a release. The readers ski
 
 ### Claude app (cloud / desktop), others
 - No stop hook and no transcript: the discipline of not stopping before done comes from the flow itself, and usage is wall clock only.
-- Claude app: mirror the milestones in the task list; `SendUserMessage` for what the user must read when not watching (gate, irreversible decision, report); if the task outlives the session and the user agreed at the gate, schedule a continuation that starts with "read `.longrun/…/STATE.md` and continue with the smart-long-run skill".
+- Claude app: mirror the plan stages in the task list; `SendUserMessage` for what the user must read when not watching (gate, irreversible decision, report); if the task outlives the session and the user agreed at the gate, schedule a continuation that starts with "read `.longrun/…/STATE.md` and continue with the smart-long-run skill".
 - No subagents: the adversarial self-check in `references/verifier.md`. Without model choice, log `model: n/a` on spawns.
 
 **Models:** init writes `inherit` for unknown agents. In Antigravity and Gemini CLI the defaults are Gemini aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). Aliases follow the latest release; pin a full model id only if you need a fixed version.

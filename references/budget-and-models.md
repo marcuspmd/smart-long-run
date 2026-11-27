@@ -35,7 +35,7 @@ Total so far: 1h12 active · 1.3M tok.
 
 ## 2026-11-15 16:40 — BUDGET WARN
 
-active 2h31/3h (84%) · tokens 1.9M/5M (38%). Wrap up: finish the current task, start no new milestone, verify what exists and write the report.
+active 2h31/3h (84%) · tokens 1.9M/5M (38%). Wrap up: finish the current task, start no new stage, verify what exists and write the report.
 ```
 
 So: **change `phase` in STATE.md first, then run the check** — the work that follows is booked to the new phase.
@@ -63,7 +63,7 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 | Status        | Meaning                                 | What to do                                                                                                                                                                                                                                                          |
 | ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NONE` / `OK` | no limit / under `budget_warn_at` (0.8) | continue                                                                                                                                                                                                                                                            |
-| `WARN`        | ≥ 80% of a limit                        | **wrap-up mode**: finish the current task, start no new milestone, run the verification of what exists, prepare the report. Prefer finishing fewer criteria fully over many half-done.                                                                              |
+| `WARN`        | ≥ 80% of a limit                        | **wrap-up mode**: finish the current task, start no new stage, run the verification of what exists, prepare the report. Prefer finishing fewer criteria fully over many half-done.                                                                              |
 | `EXCEEDED`    | ≥ 100%                                  | **pause at the next clean point**: STATE.md `status: PAUSED`, `stop_reason: time_limit` or `token_limit`, a precise "Next step"; REPORT.md with status PAUSED, what is done / open, the Usage block and a suggested budget for the rest. Do not start anything new. |
 
 `PAUSED` is not a final verdict: the stop hook lets the agent stop, `new-run.sh` treats it as unfinished (resume or `--force`), and the report says how to resume.
@@ -124,5 +124,5 @@ Rules:
 - **Before a parallel batch**, run `node {baseDir}/scripts/resources.mjs`: it prints `parallel: N` (`limits.max_parallel_agents`, default 2, lowered to 1 when load ≥ 70% per CPU or free memory < 20%) and `heavy: ok | wait`.
 - **Never more than N subagents running at once.** Background subagents count until their completion notification arrives — wait for it before launching the next one.
 - **Heavy commands one at a time**: full test suite, build, docker / compose, e2e / browsers, dependency installs, compilers. Never two at once, and never while a parallel subagent may be running one — subagents launched together should be read-only or light, with at most one allowed to run heavy commands. `heavy: wait` → let the running one finish first.
-- **Scope during the loop**: run the module's tests while working; the full suite at milestone ends and in verification. Cap test-runner parallelism when the project allows it (`--maxWorkers=50%`, `pytest -n 2`, `--parallel 2`) and record the flag in memory (Project Commands).
+- **Scope during the loop**: run the module's tests while working; the full suite at stage ends and in verification. Cap test-runner parallelism when the project allows it (`--maxWorkers=50%`, `pytest -n 2`, `--parallel 2`) and record the flag in memory (Project Commands).
 - **No watchers** (`--watch`, dev servers left running) unless the task needs them. A background process you start (`… &`): note its PID in `LOG.md`, stop it when the step that needed it ends, and check none are left before the report.

@@ -4,7 +4,7 @@
 # Language for state files, reports and messages ("pt-BR", "en", ...)
 language: "{{LANGUAGE}}"
 
-# auto: lean unless the work clearly spans sessions/milestones · lean: no PLAN.md, 1 verification round · full: milestones
+# auto: lean unless the work clearly spans sessions · every mode has a PLAN.md in stages · lean: 1 verification round · full: work across sessions
 mode: "{{MODE}}"
 
 # Agent running the skill: auto (detected by scripts/env.mjs) | claude-code | antigravity | gemini-cli | codex | other
