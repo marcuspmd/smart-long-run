@@ -377,6 +377,16 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
     const vague = plan.tasks.filter((t) => t.placeholder);
     if (vague.length) gaps.push(`PLAN.md still has <fill…> placeholders in ${vague.slice(0, 8).map((t) => t.id).join(", ")} — write how each step was done`);
   }
+  // a parallel stage whose steps the main session did itself, with no logged reason
+  const log = isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : "";
+  for (const st of plan.stages.filter((x) => x.mode === "parallel")) {
+    const inline = st.tasks.filter((t) => t.status === "done" && /^main/i.test(t.by));
+    const excused = new RegExp(`(deviation|desvio)[^\\n]*(stage|etapa)\\s*${st.n}\\b|(stage|etapa)\\s*${st.n}\\b[^\\n]*(deviation|desvio)`, "i").test(log);
+    if (inline.length >= 2 && !excused) {
+      gaps.push(`parallel stage ${st.n} was done in the main session (${inline.map((t) => t.id).join(", ")} by: main) — its steps go to subagents launched together; ` +
+        `if that was impossible, log "deviation: stage ${st.n} — <why>" in LOG.md`);
+    }
+  }
   const rf = path.join(d, "REPORT.md");
   const report = isFile(rf) ? readText(rf).replace(/<!--[\s\S]*?-->/g, "") : "";
   const sec = report.match(/^##\s+(?:what was done|o que foi feito)\s*\n([\s\S]*?)(?=^##\s(?!#)|$(?![\s\S]))/im);

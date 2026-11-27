@@ -195,4 +195,13 @@ describe("closing gaps (DONE is refused until the run is really closed)", () => 
     assert.deepEqual(closingGaps(p.state, { u: { subagents: [{ id: "a" }], tokens: 1000 }, provider: "claude" }), []);
     assert.deepEqual(closingGaps(p.state, { u: none, provider: "other" }), [], "no subagent tool: not demanded");
   });
+
+  it("a parallel stage done by the main session needs a logged deviation", () => {
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — Pages · parallel\n" +
+      "- [x] T1.1 a (D1) | by: main\n  - how: x\n  - done: built a · files: a.py\n- [x] T1.2 b (D2) | by: main\n  - how: y\n  - done: built b · files: b.py\n");
+    fs.writeFileSync(path.join(p.state, "REPORT.md"), "# Report\n\n## What was done\n\nBuilt a and b, each with its tests and the files listed below.\n");
+    assert.match(closingGaps(p.state).join("\n"), /parallel stage 1 was done in the main session/);
+    fs.appendFileSync(path.join(p.state, "LOG.md"), "\n## 2026-11-27 10:00 — deviation: stage 1 — no subagent tool in this agent\n");
+    assert.deepEqual(closingGaps(p.state), []);
+  });
 });
