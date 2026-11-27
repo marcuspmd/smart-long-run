@@ -26,6 +26,7 @@
  * Node.js 18+, built-in modules only.
  */
 import path from "node:path";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { latestEvidence } from "./guard.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { assess } from "./resources.mjs";
@@ -99,7 +100,9 @@ export function waves(d, { parallel = null } = {}) {
     else out.ready.push({ id: c.id, files: c.files, status: c.status });
   }
 
-  const n = Math.max(1, parallel ?? assess().parallel);
+  // the limit of the run's project (not of the directory this runs from), lowered under load
+  const cfgN = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) || 2, 10);
+  const n = Math.max(1, parallel ?? assess(Number.isNaN(cfgN) ? 2 : cfgN).parallel);
   for (const c of out.ready) {
     if (!c.files.length) {
       out.alone.push(c.id);
