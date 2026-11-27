@@ -229,6 +229,13 @@ function touchedSince(d, changed, sinceMs) {
   });
 }
 
+/** A file outside the declared ones still belongs to the step when its name shares a stem with them (tests). */
+function stem(f, t) {
+  const base = (x) => path.basename(x).replace(/\.[^.]*$/, "").replace(/^test_|_test$|\.(spec|test)$/g, "").toLowerCase();
+  const names = t.files.map((g) => base(g.replace(/[*?{].*$/, ""))).filter((x) => x.length > 2);
+  return names.some((n) => base(f).includes(n));
+}
+
 function editTask(d, id, fn) {
   const f = path.join(d, "PLAN.md");
   const plan = parsePlan(d);
@@ -280,7 +287,7 @@ export function changedFiles(d) {
     head = null;
   }
   if (!head) head = git(root, ["rev-parse", "--verify", "HEAD"])?.trim() || null;
-  if (!head) return [];
+  if (!head) return walkChanged(d, root);
   const real = (x) => {
     try {
       return fs.realpathSync(x);
@@ -309,6 +316,41 @@ export function changedFiles(d) {
     out.set(p, { path: p, status: "A", added: n, deleted: 0 });
   }
   return [...out.values()].filter((f) => !f.path.startsWith(stateRel + "/")).sort((a, b) => a.path.localeCompare(b.path));
+}
+
+const IGNORE = new Set([".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".longrun", ".ai", ".claude", ".agents", ".gemini", ".codex"]);
+
+/** No git: the project's files modified since the run started (mtime), as "M" with their line count. */
+function walkChanged(d, root) {
+  const st = parseState(d);
+  const t0 = Date.parse(String(st.started || "").replace(" ", "T")) || 0;
+  const out = [];
+  const walk = (dir, depth) => {
+    if (depth > 8 || out.length > 2000) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (IGNORE.has(e.name)) continue;
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f, depth + 1);
+      else if (e.isFile()) {
+        try {
+          const s = fs.statSync(f);
+          if (s.mtimeMs >= t0 && s.size < 2_000_000) {
+            out.push({ path: path.relative(root, f).split(path.sep).join("/"), status: "M", added: readText(f).split("\n").length, deleted: 0 });
+          }
+        } catch {
+          /* unreadable: skip */
+        }
+      }
+    }
+  };
+  if (t0) walk(root, 0);
+  return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 const matching = (files, globs) => {
@@ -404,6 +446,8 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
     }
     const vague = plan.tasks.filter((t) => t.placeholder);
     if (vague.length) gaps.push(`PLAN.md still has <fill…> placeholders in ${vague.slice(0, 8).map((t) => t.id).join(", ")} — write how each step was done`);
+    const loose = readText(path.join(d, "PLAN.md")).replace(/<!--[\s\S]*?-->/g, "").match(/<(?:fill|preencher)[^>]*>/gi) || [];
+    if (!vague.length && loose.length) gaps.push(`PLAN.md still has ${loose.length} <fill…> placeholder(s) (verification strategy / risks) — fill them in`);
   }
   // a parallel stage whose steps the main session did itself, with no logged reason
   const log = isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : "";
@@ -608,9 +652,15 @@ function main(argv) {
         const t = parsePlan(d).tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
         const since = starts(d)[id];
-        const files = a.files ? a.files.split(/\s*,\s*/).filter(Boolean)
-          : t.files.length ? matching(changed, t.files).map((x) => x.path)
-          : since ? touchedSince(d, changed, since).map((x) => x.path) : [];
+        let files = a.files ? a.files.split(/\s*,\s*/).filter(Boolean) : t.files.length ? matching(changed, t.files).map((x) => x.path) : [];
+        if (!a.files && since) {
+          // what the step touched since it started and that no other running step declares (its tests, too)
+          const others = parsePlan(d).tasks.filter((x) => x.id !== id && x.status === "active" && x.files.length);
+          const extra = touchedSince(d, changed, since).map((x) => x.path)
+            .filter((f) => !files.includes(f) && !others.some((o) => o.files.some((g) => globRe(g).test(f))))
+            .filter((f) => !t.files.length || stem(f, t));
+          files = [...files, ...extra];
+        }
         const shown = files.length > 12 ? [...files.slice(0, 12), `… +${files.length - 12}`] : files;
         const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : ""}`;
         editTask(d, id, (block) => [setMark(block[0], "done"), ...block.slice(1).filter((l) => !/^\s+[-*]\s+(done|feito)\s*:/i.test(l)), line]);

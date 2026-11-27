@@ -238,4 +238,28 @@ describe("starting a parallel stage", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(read("LOG.md"), /deviation: stage 2 — T2\.1 in the main session\n- why: no subagent tool in this agent/);
   });
+
+});
+
+describe("delivery records without git", () => {
+  it("done names the step's files and its tests, not the files of a step running alongside", () => {
+    p.writeState({ phase: "plan", started: new Date(Date.now() - 60_000) });
+    done("- [ ] D1 — temperature | verify: `node -e 0` | files: conv/temperatura.py | attempts: 0\n" +
+      "- [ ] D2 — distance | verify: `node -e 0` | files: conv/distancia.py | attempts: 0\n");
+    plan("draft", "--parallel", "2");
+    plan("start", "T1.1", "T1.2");
+    p.write("conv/temperatura.py", "x = 1\n");
+    p.write("tests/test_temperatura.py", "y = 1\n");
+    p.write("conv/distancia.py", "z = 1\n");
+    p.write("tests/test_distancia.py", "w = 1\n");
+    plan("done", "T1.1", "--summary", "celsius/fahrenheit converters with validation");
+    const line = read("PLAN.md").match(/done: .*temperatura.*$/m)[0];
+    assert.match(line, /files: conv\/temperatura\.py, tests\/test_temperatura\.py$/);
+    assert.doesNotMatch(line, /distancia/);
+  });
+
+  it("a placeholder left outside the steps still holds DONE", () => {
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Verification strategy\n<fill: how>\n\n## Stage 1 — All · sequential\n- [x] T1.1 a (D1)\n  - how: x\n  - done: built a · files: a.py\n");
+    assert.match(closingGaps(p.state).join("\n"), /1 <fill…> placeholder\(s\) \(verification strategy \/ risks\)/);
+  });
 });
