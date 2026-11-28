@@ -96,8 +96,8 @@ describe("plan.mjs", () => {
     assert.deepEqual(pr.next.map((t) => t.id), ["T2.1", "T2.2", "T2.3"]);
     assert.match(read("STATE.md"), /## Next step\n- T2\.1[^\n]*\n- T2\.2[^\n]*\n- T2\.3[^\n]*\n\(in parallel: one subagent per step, same turn\)/);
     r = plan("start", "T2.1");
-    assert.match(r.stdout, /stage 2 is parallel: start T2\.2, T2\.3 too/);
-    assert.match(progressLine(progress(p.state)), /steps 1\/5 \(20%\) · stage 2\/3 parallel — D2 \+ D3 \+ D4 · now: T2\.1 \(subagent\) · next: T2\.2, T2\.3/);
+    assert.match(r.stdout, /ready too \(their dependencies are done, files disjoint\): start T2\.2, T2\.3 in this same turn/);
+    assert.match(progressLine(progress(p.state)), /steps 1\/5 \(20%\) · stage 2\/3 parallel — D2 \+ D3 \+ D4 · now: T2\.1 \(subagent\) · ready now: T2\.2, T2\.3/);
   });
 
   it("the stop hook names the idle steps of a parallel stage", () => {
@@ -108,7 +108,33 @@ describe("plan.mjs", () => {
     plan("start", "T2.1");
     const reason = decide(p.state, {}, p.root);
     assert.match(reason, /Plan: steps 1\/5 \(20%\)/);
-    assert.match(reason, /Stage 2\/3 is parallel: start T2\.2 \+ T2\.3 now — one subagent each/);
+    assert.match(reason, /Ready now \(dependencies done, files free — do not wait for the rest of the stage\): start T2\.2 \+ T2\.3 — one subagent each/);
+  });
+
+  it("draft asks for each step's context, and the brief tells the subagent to start from it", () => {
+    plan("draft", "--parallel", "3");
+    assert.match(read("PLAN.md"), /- \[ \] T1\.1[^\n]*\n\s+- context: <fill: files to read first/);
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), read("PLAN.md").replace("context: <fill", "context: packages/shared/src/index.ts exports; zod 4 z.uuid() <fill")
+      .replace(/<fill:[^>]*>/g, "detailed"));
+    const r = plan("brief", "T1.1");
+    assert.match(r.stdout, /context: packages\/shared\/src\/index\.ts exports/);
+    assert.match(r.stdout, /start from the files and interfaces under `context:` and do not survey the rest of the repo/);
+  });
+
+  it("a step starts as soon as its own dependencies are done, not when its stage before ends", () => {
+    plan("draft", "--parallel", "3");
+    plan("start", "T1.1");
+    plan("done", "T1.1", "--summary", "shared schemas exported for the web app");
+    plan("start", "T2.1", "T2.2", "T2.3");
+    const steps = () => parsePlan(p.state).tasks;
+    const of = (c) => steps().find((t) => t.criteria.includes(c)).id;
+    plan("done", of("D2"), "--summary", "aircraft page with list and detail");
+    assert.deepEqual(progress(p.state).ready.map((t) => t.id), [], "D5 still waits for D3");
+    const r = plan("done", of("D3"), "--summary", "auth page with login form");
+    // D4 (audit) is still running, but D5 only needs D2 + D3: it goes now
+    assert.match(r.stdout, new RegExp(`ready NOW — their dependencies are done, do not wait for the rest of the stage: ${of("D5").replace(".", "\\.")}`));
+    assert.match(progressLine(progress(p.state)), new RegExp(`ready now: ${of("D5").replace(".", "\\.")}`));
+    assert.equal(plan("start", of("D5")).status, 0);
   });
 
   it("report lists what every step delivered and the files changed since the gate", () => {

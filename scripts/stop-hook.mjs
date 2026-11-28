@@ -215,9 +215,10 @@ export function decide(d, session, base) {
     const warns = w ? planWarnings(d, w) : [];
     if (warns.length) reason += ` Fix first: ${warns.join("; ")}.`;
     const plan = s.plan;
-    const idle = plan?.stage?.mode === "parallel" ? plan.next.filter((t) => t.status === "pending") : [];
+    // what can start now, in any stage: its dependencies are done and its files are free
+    const idle = (plan?.ready || []).filter((t) => t.status === "pending");
     if (idle.length && (idle.length > 1 || plan.activeTasks.length)) {
-      reason += ` Stage ${plan.stage.index}/${plan.stage.of} is parallel: start ${idle.map((t) => t.id).join(" + ")} now — ` +
+      reason += ` Ready now (dependencies done, files free — do not wait for the rest of the stage): start ${idle.map((t) => t.id).join(" + ")} — ` +
         `one subagent each, all in this turn (\`node ${path.join(SCRIPTS_DIR, "plan.mjs")} start ${idle.map((t) => t.id).join(" ")} --by subagent\`), ` +
         "and record each one with `plan.mjs done <id> --summary \"what was built\"` when it returns.";
     } else if (plan?.exists && plan.total && plan.next.length && !plan.activeTasks.length) {

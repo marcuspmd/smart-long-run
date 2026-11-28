@@ -132,6 +132,7 @@ pre.tail { background: var(--panel-2); border: 1px solid var(--line); border-rad
 /* agents */
 .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
 .agent { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+.agent.done { opacity: .62; }
 .agent.active { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
 .ahead { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
 .ahead .nm { font-weight: 650; overflow-wrap: anywhere; }
@@ -230,7 +231,7 @@ const I18N = {
     rounds: "Verification", spawns: "Spawns & user", spawnsShort: "agents", search: "Search…", noRounds: "No verification round recorded yet. After the independent verifier answers, record it:",
     noEvidence: "No command criterion has been run yet:", noAgents: "No transcript of an attached session was found (session.mjs show).",
     noLog: "Nothing logged yet.", byPhase: "By phase", byModel: "By model", phase: "Phase", model: "Model", time: "Time", sessions: "sessions",
-    cache: "cache read", subagent: "subagent", main: "main session", verdict: "Verdict per criterion", showAll: "full answer",
+    cache: "cache read", subagent: "subagent", main: "main session", finished: "finished", finishedAgents: "Finished", finishedShort: "finished", verdict: "Verdict per criterion", showAll: "full answer",
     exit: "exit", when: "When", cmd: "Command", dur: "Duration", id: "Criterion", requirement: "req.", findings: "Findings", acked: "acknowledged",
     phases: { contract: "Contract", gate: "Gate", plan: "Plan", execution: "Execution", verification: "Verification", rework: "Rework", report: "Report" },
     status: { IN_PROGRESS: "in progress", WAITING_USER: "waiting for you", DONE: "done", PARTIAL: "partial", BLOCKED: "blocked", PAUSED: "paused" },
@@ -249,7 +250,7 @@ const I18N = {
     rounds: "Verificação", spawns: "Subagentes e usuário", spawnsShort: "agentes", search: "Buscar…", noRounds: "Nenhuma rodada de verificação registrada ainda. Quando o verificador independente responder, registre:",
     noEvidence: "Nenhum critério de comando rodou ainda:", noAgents: "Nenhum transcript de sessão vinculada encontrado (session.mjs show).",
     noLog: "Nada registrado ainda.", byPhase: "Por fase", byModel: "Por modelo", phase: "Fase", model: "Modelo", time: "Tempo", sessions: "sessões",
-    cache: "cache lido", subagent: "subagente", main: "sessão principal", verdict: "Veredito por critério", showAll: "resposta completa",
+    cache: "cache lido", subagent: "subagente", main: "sessão principal", finished: "concluído", finishedAgents: "Concluídos", finishedShort: "concluídos", verdict: "Veredito por critério", showAll: "resposta completa",
     exit: "saída", when: "Quando", cmd: "Comando", dur: "Duração", id: "Critério", requirement: "req.", findings: "Achados", acked: "reconhecido",
     phases: { contract: "Contrato", gate: "Gate", plan: "Plano", execution: "Execução", verification: "Verificação", rework: "Retrabalho", report: "Relatório" },
     status: { IN_PROGRESS: "em andamento", WAITING_USER: "aguardando você", DONE: "concluído", PARTIAL: "parcial", BLOCKED: "bloqueado", PAUSED: "pausado" },
@@ -423,7 +424,7 @@ function kpis(d) {
   </section>`;
 }
 function tabs(d) {
-  const failed = d.summary.criteria.failed; const agents = d.activity.agents.length;
+  const failed = d.summary.criteria.failed; const agents = d.activity.agents.filter((a) => !isDone(d, a)).length;
   const items = [["overview", T.overview, ""], ["agents", T.agents, agents], ["timeline", T.timeline, ""], ["verification", T.verification, d.rounds.length],
     ["evidence", T.evidence, d.evidence.length], ["contract", T.contract, ""]];
   return `<nav class="tabs" role="tablist">${items.map(([k, l, n]) => `<button data-tab="${k}" class="${ui.tab === k ? "on" : ""}" role="tab">${esc(l)}${n !== "" ? `<span class="n${k === "overview" && failed ? " bad" : ""}">${n}</span>` : ""}</button>`).join("")}</nav>`;
@@ -493,9 +494,11 @@ function criteriaBoard(d) {
 /* agents */
 function agentMeta(d, a) {
   const sub = (d.usage?.subagents || []).find((x) => x.id && x.id === a.id);
-  const active = a.last && Date.now() - a.last < 90_000;
+  // collect() says active | idle | done; older data without it: active = an event in the last 90 s
+  const state = a.state || (a.last && Date.now() - a.last < 90_000 ? "active" : "idle");
+  const active = state === "active";
   const tokens = a.kind === "main" ? d.usage?.main_tokens : sub?.tokens;
-  return { sub, active, tokens, model: sub?.model };
+  return { sub, active, state, tokens, model: sub?.model };
 }
 function feedItem(e, key) {
   const isNew = !ui.firstPaint && !ui.seen.has(key); ui.seen.add(key);
@@ -506,10 +509,10 @@ function feedItem(e, key) {
 function agentCard(d, a, { compact = false, limit = 200 } = {}) {
   const m = agentMeta(d, a);
   const evs = a.events.filter((e) => !ui.q || (e.detail + " " + e.name).toLowerCase().includes(ui.q.toLowerCase())).slice(-limit).reverse();
-  return `<div class="agent${m.active ? " active" : ""}"><div class="ahead"><i class="dot${m.active ? " on" : ""}" style="margin-top:7px"></i>
+  return `<div class="agent${m.active ? " active" : ""}${m.state === "done" ? " done" : ""}"><div class="ahead"><i class="dot${m.active ? " on" : ""}" style="margin-top:7px"></i>
     <div style="min-width:0;flex:1"><div class="nm">${esc(a.kind === "main" ? T.main : a.label)}</div>
     <div class="meta"><span>${esc(a.kind === "main" ? a.provider : (a.type || T.subagent))}</span>${m.model ? `<span>${esc(m.model)}</span>` : ""}${m.tokens != null ? `<span>${fmtTok(m.tokens)} tok</span>` : ""}
-      <span>${a.count} ${T.events}</span>${a.last ? `<span>${m.active ? T.active : T.idle} · <span data-ago="${a.last}">${ago(a.last)}</span></span>` : ""}</div></div></div>
+      <span>${a.count} ${T.events}</span>${a.last ? `<span>${m.state === "done" ? T.finished : m.active ? T.active : T.idle} · <span data-ago="${a.last}">${ago(a.last)}</span></span>` : ""}</div></div></div>
     <ul class="feed${compact ? " compact" : ""}">${evs.map((e, i) => feedItem(e, `${a.key}:${e.ts}:${e.name}:${e.detail.slice(0, 40)}`)).join("") || `<li><span></span><span></span><span class="tx muted">—</span></li>`}</ul></div>`;
 }
 function usageTables(d) {
@@ -520,11 +523,16 @@ function usageTables(d) {
     <div class="card"><h2>${T.byPhase}</h2><table class="ev"><tr><th>${T.phase}</th><th>${T.time}</th><th>${T.tokens}</th></tr>${ph || `<tr><td colspan=3 class="muted">—</td></tr>`}</table></div>
     <div class="card"><h2>${T.byModel}</h2><table class="ev"><tr><th>${T.model}</th><th>${T.tokens}</th><th>${T.cache}</th></tr>${bm || `<tr><td colspan=3 class="muted">—</td></tr>`}</table></div></div>`;
 }
+const isDone = (d, a) => agentMeta(d, a).state === "done";
 function agentsView(d) {
   const ag = d.activity.agents;
   if (!ag.length) return `<div class="empty">${esc(T.noAgents)}</div>`;
   const sorted = [...ag].sort((a, b) => (a.kind === "main" ? -1 : b.kind === "main" ? 1 : (b.last || 0) - (a.last || 0)));
-  return `<div class="filters"><input id="q" placeholder="${esc(T.search)}" value="${esc(ui.q)}"></div><div class="agents">${sorted.map((a) => agentCard(d, a)).join("")}</div>${usageTables(d)}`;
+  const live = sorted.filter((a) => !isDone(d, a)), done = sorted.filter((a) => isDone(d, a));
+  return `<div class="filters"><input id="q" placeholder="${esc(T.search)}" value="${esc(ui.q)}"></div>` +
+    (live.length ? `<div class="agents">${live.map((a) => agentCard(d, a)).join("")}</div>` : "") +
+    (done.length ? `<h2 style="margin-top:18px">${T.finishedAgents} <span class="pill">${done.length}</span></h2><div class="agents">${done.map((a) => agentCard(d, a)).join("")}</div>` : "") +
+    usageTables(d);
 }
 
 /* timeline */
@@ -616,11 +624,13 @@ function planBoard(d) {
 
 /* overview */
 function overview(d) {
-  const ag = [...d.activity.agents].sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 3);
+  // "agents now": the ones still working — a subagent that answered goes to the Agents tab, under finished
+  const ag = [...d.activity.agents].filter((a) => !isDone(d, a)).sort((a, b) => (a.kind === "main" ? -1 : b.kind === "main" ? 1 : (b.last || 0) - (a.last || 0))).slice(0, 4);
+  const nDone = d.activity.agents.filter((a) => isDone(d, a)).length;
   const recent = timelineItems(d).slice(0, 12);
   const pl = d.summary.plan;
   return `<h2>${T.plan}${pl?.total ? ` <span class="pill">${pl.done}/${pl.total} · ${pl.pct}%</span>` : ""}</h2>${planBoard(d)}<div class="grid2"><div><h2>${T.criteria} <span class="pill">${d.summary.criteria.passed}/${d.summary.total}</span></h2>${criteriaBoard(d)}</div>
-    <div class="stack"><div><h2>${T.agentsNow}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
+    <div class="stack"><div><h2>${T.agentsNow}${nDone ? ` <span class="pill">${nDone} ${T.finishedShort}</span>` : ""}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
     <div><h2>${T.recent}</h2>${timelineList(d, recent)}</div></div></div>`;
 }
 

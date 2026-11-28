@@ -59,6 +59,7 @@ Drafted by `plan.mjs draft` from the `after:` / `files:` of DONE.md, then detail
 ## Stage 1 — Shared contracts · sequential
 > Sequential: D13 alone; waits for nothing.
 - [x] T1.1 Zod schemas for aircraft, flights and maintenance (D13) | files: packages/shared/** | by: main
+  - context: copy apps/api/src/modules/aircraft/presentation/aircraft.dto.ts; exposes `AircraftSchema`, `FlightLogSchema` from packages/shared/src/index.ts; zod 4 (`z.uuid()`)
   - how: aircraft.ts / flight-log.ts / maintenance.ts with registration normalisation; re-export from index.ts
   - check: `pnpm --filter @embraer/shared test`
   - done: 2026-11-27 10:46 — schemas + 12 tests; registration upper-cased and trimmed · files: packages/shared/src/aircraft.ts, …
@@ -72,7 +73,8 @@ Drafted by `plan.mjs draft` from the `after:` / `files:` of DONE.md, then detail
 ```
 
 - Stage header: `## Stage <n> — <name> · parallel | sequential` (also `Etapa`, `paralelo`, `sequencial`). A run mixes both, in the order the dependencies give.
-- Step line: `- [ ] T<stage>.<k> <title> (D…) | files: … | by: main | subagent | <who>`; marks `[ ]` pending · `[~]` in progress · `[x]` done · `[!]` failed. Detail lines are indented `- how:` / `- check:` / anything; `- done:` is written by `plan.mjs done --summary`.
+- Step line: `- [ ] T<stage>.<k> <title> (D…) | files: … | by: main | subagent | <who>`; marks `[ ]` pending · `[~]` in progress · `[x]` done · `[!]` failed. Detail lines are indented `- context:` / `- how:` / `- check:` / anything; `context:` is what a subagent reads first instead of exploring the repo — the files to open (the pattern to copy, the code it uses) and the exact interfaces it consumes and exposes (signatures, types, routes, names), so parallel steps agree without talking; `- done:` is written by `plan.mjs done --summary`.
+- A stage is a view, not a barrier: a step may start as soon as every criterion it waits for (`after:`) is delivered and its files are free — `plan.mjs done` prints `ready NOW: …`, `STATE.md` "Next step" and the stop hook list it.
 - Progress = steps done / total. `plan.mjs start` and `done` also rewrite `STATE.md` "In progress" / "Next step" (stage n/m, %, the steps running) and log `step started` / `step done` with what was built and the files (from git, filtered by the step's `files:`).
 - Warnings while the run plans or executes (`status.mjs`, `usage.mjs --check`, stop hook): no plan, template, steps still `<fill…>`, a parallel stage whose steps ran `by: main`, a criterion whose `files:` covers ≥ 3 others, a fully serial schedule.
 

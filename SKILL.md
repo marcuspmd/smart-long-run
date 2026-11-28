@@ -88,13 +88,13 @@ Architectural decisions, several valid paths or ambiguous edge cases → recomme
 
 ## Phase 2 — Plan (every run)
 
-`node {baseDir}/scripts/plan.mjs <state_dir> draft` lays the open criteria out in **stages** from `after:` / `files:`: `parallel` (independent, disjoint files — one subagent per step) or `sequential` (in order), mixed as the dependencies give (e.g. sequential → parallel → sequential). Then make it a real plan: name each stage, split big steps (T2.1, T2.2…), replace every `<fill…>` with **how** (files, components, data, edge cases) and **check**. A serial schedule usually means false `after:` or too-wide `files:` — fix DONE.md and re-draft. In code, test first. Format: `references/state-files.md`.
+`node {baseDir}/scripts/plan.mjs <state_dir> draft` lays the open criteria out in **stages** from `after:` / `files:`: `parallel` (independent, disjoint files — one subagent per step) or `sequential` (in order), mixed as the dependencies give. Then make it a real plan: name each stage, split big steps (T2.1, T2.2…), replace every `<fill…>` with **context** (files to read, exact interfaces), **how** and **check** (subagents start from it). A serial schedule usually means false `after:` or too-wide `files:` — fix DONE.md and re-draft. Format: `references/state-files.md`.
 
 ## Phase 3 — Execution loop
 
 Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files; keeps `STATE.md`, `LOG.md`, the % and the dashboard true) → commit per stage if enabled
 
-**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`). `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
+**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`); start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
 **Scope:** needed, not in SPEC → do it, log it; nice to have → `SPEC.md` "Out-of-scope ideas". **Budget:** at `WARN` start no new stage, at `EXCEEDED` pause — never skip verification for one more step.
 
@@ -132,6 +132,6 @@ An approved criterion that proves wrong or impossible is a legitimate discovery:
 
 ## Scripts
 
-`new-run.sh` · `session.mjs attach|show` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…]` (command criteria) · `plan.mjs draft|start|done|report` (stages, progress %) · `waves.mjs [--stages]` (what can run in parallel) · `verification.mjs record|list|show` (verifier rounds) · `guard.mjs check|seal|ack` · `dashboard.mjs` (live page: criteria, agents, timeline — offer it at the gate, run it in background) · `env.mjs` · `resources.mjs` · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
+`new-run.sh` · `session.mjs attach|show` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…]` (command criteria) · `plan.mjs draft|start|done|report` (stages, progress %) · `waves.mjs [--stages]` · `verification.mjs record|list|show` (verifier rounds) · `guard.mjs check|seal|ack` · `dashboard.mjs` (live page — offer it at the gate, run in background) · `env.mjs` · `resources.mjs` · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
 
 Optional extras (lifecycle hooks, companion skills, decision log): `references/optional.md`.

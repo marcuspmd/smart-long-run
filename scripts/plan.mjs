@@ -38,13 +38,47 @@ import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
-import { configuredParallel, globRe, schedule } from "./waves.mjs";
+import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
 
 const pt = (d) => /^pt/i.test(String(cfgGet("language", projectRoot(d), null) || ""));
 
 // ---------- progress ----------
 
 /** Where the run is: steps done / total, the current stage, what is running and what comes next. */
+/**
+ * Steps that can start now: pending (or failed), every criterion they wait for (DONE.md `after:`) delivered,
+ * and no file overlap with a step still running — whatever stage they sit in. A stage is a view of the
+ * schedule, not a barrier: a step does not wait for the slowest step of the stage before it.
+ */
+export function readySteps(d, plan = parsePlan(d)) {
+  let crit = [];
+  try {
+    crit = parseDone(d);
+  } catch {
+    crit = [];
+  }
+  const owner = new Map();
+  for (const t of plan.tasks) for (const c of t.criteria) owner.set(c, t);
+  const delivered = (id) => {
+    const t = owner.get(id);
+    if (t) return t.status === "done";
+    const c = crit.find((x) => x.id === id);
+    return !c || c.status === "passed";
+  };
+  const running = plan.tasks.filter((t) => t.status === "active");
+  const out = [];
+  for (const t of plan.tasks) {
+    if (t.status !== "pending" && t.status !== "failed") continue;
+    const waits = crit.filter((c) => t.criteria.includes(c.id)).flatMap((c) => c.after).filter((x) => !t.criteria.includes(x));
+    if (!waits.every(delivered)) continue;
+    // a step that declares no files: may touch anything — it waits until nothing else runs
+    const busy = [...running, ...out];
+    if (!t.files.length ? busy.length : busy.some((o) => !o.files.length || o.files.some((g) => t.files.some((h) => overlaps(g, h))))) continue;
+    out.push(t);
+  }
+  return out;
+}
+
 export function progress(d) {
   const plan = parsePlan(d);
   const tasks = plan.tasks;
@@ -60,6 +94,7 @@ export function progress(d) {
     stage: null,
     activeTasks: tasks.filter((t) => t.status === "active").map(brief),
     next: [],
+    ready: [],
     stages: plan.stages.map((s) => ({
       n: s.n, name: s.name, mode: s.mode, why: s.why,
       total: s.tasks.length, done: s.tasks.filter((t) => t.status === "done").length,
@@ -80,6 +115,11 @@ export function progress(d) {
       out.next = (n.mode === "parallel" ? n.tasks.filter((t) => t.status === "pending") : n.tasks.slice(0, 1)).map(brief);
     }
   }
+  try {
+    out.ready = readySteps(d, plan).map(brief);
+  } catch {
+    out.ready = [];
+  }
   return out;
 }
 
@@ -95,7 +135,10 @@ export function progressLine(p) {
   const parts = [`steps ${p.done}/${p.total} (${p.pct}%)`];
   if (p.stage) parts.push(`stage ${p.stage.index}/${p.stage.of} ${p.stage.mode}${p.stage.name ? ` — ${short(p.stage.name, 40)}` : ""}`);
   if (p.activeTasks.length) parts.push(`now: ${p.activeTasks.map((t) => t.id + (t.by ? ` (${t.by})` : "")).join(", ")}`);
-  if (p.next.length) parts.push(`next: ${p.next.map((t) => t.id).join(", ")}`);
+  const ready = p.ready || [];
+  const later = p.next.filter((t) => !ready.some((x) => x.id === t.id));
+  if (ready.length) parts.push(`ready now: ${ready.map((t) => t.id).join(", ")}`);
+  if (later.length) parts.push(`next: ${later.map((t) => t.id).join(", ")}`);
   if (p.failed) parts.push(`${p.failed} failed`);
   return parts.join(" · ");
 }
@@ -112,10 +155,12 @@ export function draft(d, { parallel = null } = {}) {
   const L = P
     ? { title: "Plano", strategy: "Estratégia de verificação", stage: "Etapa", par: "paralelo", seq: "sequencial", blocked: "sequencial",
       risks: "Riscos conhecidos", how: "como: <preencher: passos concretos — arquivos a criar/alterar, componentes, dados, casos de borda>",
+      ctx: "contexto: <preencher: arquivos para ler antes (o padrão a copiar, o que ele usa) e as interfaces exatas que usa e expõe — assinaturas, tipos, rotas, nomes>",
       check: "verificação", strategyFill: "<preencher: como cada tipo de critério será checado; em código, teste primeiro>",
       riskFill: "<preencher: risco → como detectar cedo>" }
     : { title: "Plan", strategy: "Verification strategy", stage: "Stage", par: "parallel", seq: "sequential", blocked: "sequential",
       risks: "Known risks", how: "how: <fill: concrete steps — files to create/change, components, data, edge cases>",
+      ctx: "context: <fill: files to read first (the pattern to copy, what it uses) and the exact interfaces it uses and exposes — signatures, types, routes, names>",
       check: "check", strategyFill: "<fill: how each kind of criterion will be checked; for code, test first>",
       riskFill: "<fill: risk → how we detect it early>" };
   const why = (s, prev) => {
@@ -164,7 +209,7 @@ export function draft(d, { parallel = null } = {}) {
       const more = extra.get(id) || [];
       const ids = [id, ...more.map((x) => x.id)].join(", ");
       const fields = [c.files.length ? ` | files: ${c.files.join(", ")}` : "", ` | by: ${s.mode === "parallel" ? "subagent" : "main"}`].join("");
-      out.push(`- [ ] T${s.n}.${k + 1} ${short(clean(c.text), 110)} (${ids})${fields}`, `  - ${L.how}`, `  - ${L.check}: ${c.verify || "—"}`);
+      out.push(`- [ ] T${s.n}.${k + 1} ${short(clean(c.text), 110)} (${ids})${fields}`, `  - ${L.ctx}`, `  - ${L.how}`, `  - ${L.check}: ${c.verify || "—"}`);
       for (const x of more) out.push(`  - ${L.check} (${x.id}): ${x.verify || "—"} — ${short(clean(x.text), 90)}`);
     });
     out.push("");
@@ -263,9 +308,11 @@ function syncState(d) {
   const line = (t) => `${t.id} ${short(t.title, 90)}${t.by ? ` (${t.by})` : ""}`;
   const head = p.stage ? `${P ? "Etapa" : "Stage"} ${p.stage.index}/${p.stage.of} (${p.stage.mode}) · ${p.done}/${p.total} ${P ? "passos" : "steps"} (${p.pct}%)` : `${p.done}/${p.total} (${p.pct}%)`;
   const now = p.activeTasks.length ? [head, ...p.activeTasks.map((t) => `- ${line(t)}`)].join("\n") : `${head}\n- ${P ? "nenhum passo em andamento" : "no step running"}`;
-  const next = p.next.length
+  const extra = p.ready.filter((t) => !p.next.some((x) => x.id === t.id));
+  const readyNote = extra.length ? `\n${P ? "Prontos agora também (dependências feitas — não espere o resto da etapa)" : "Ready now too (dependencies done — do not wait for the rest of the stage)"}:\n${extra.map((t) => `- ${line(t)}`).join("\n")}` : "";
+  const next = (p.next.length
     ? p.next.map((t) => `- ${line(t)}`).join("\n") + (p.next.length > 1 ? `\n${P ? "(em paralelo: um subagente por passo, no mesmo turno)" : "(in parallel: one subagent per step, same turn)"}` : "")
-    : (P ? "- todos os passos feitos: fase 4 (verificação) — verify.mjs, verificador independente, guard.mjs check" : "- every step done: phase 4 (verification) — verify.mjs, independent verifier, guard.mjs check");
+    : (P ? "- todos os passos feitos: fase 4 (verificação) — verify.mjs, verificador independente, guard.mjs check" : "- every step done: phase 4 (verification) — verify.mjs, independent verifier, guard.mjs check")) + readyNote;
   setStateSections(d, { "In progress": now, "Next step": next }, { updated: fmtLocal() });
   return p;
 }
@@ -423,6 +470,9 @@ export function subagentBrief(d, t) {
     "Done criteria it must meet:", ...crit.map((c) => `  - ${c.id}: ${c.text}  (verify: ${c.verify})`),
     `Files you may create or change — ONLY these: ${t.files.length ? t.files.join(", ") : "(none declared: ask the main session before touching anything)"}`,
     "Anything else you need changed (shared wiring, a barrel/index, another module): do not edit it — say it in your answer.",
+    ...(t.details.some((x) => /^(context|contexto)\s*:/i.test(x))
+      ? ["The main session already explored the code: start from the files and interfaces under `context:` and do not survey the rest of the repo — open anything else only when the step cannot be done without it."]
+      : []),
     "Work test-first: write the failing test, implement, make it pass. Follow the project's conventions.",
     `Run only your own check${checks.length ? `: ${checks.map((x) => `\`${x}\``).join(", ")}` : ""} — no full suite, build or install.`,
     "Answer with: what you built (behaviour, functions/components), the files you created or changed, and the output of your check.",
@@ -686,11 +736,12 @@ function main(argv) {
         for (const t of subs) console.log("\n" + subagentBrief(d, t));
         console.log(`\n[plan] when each returns: review its diff, run its check (verify.mjs <dir> D…), then \`plan.mjs done <id> --summary "…"\`.`);
       }
+      const alsoReady = readySteps(d, fresh);
+      if (alsoReady.length) {
+        console.log(`[plan] ready too (their dependencies are done, files disjoint): start ${alsoReady.map((t) => t.id).join(", ")} in this same turn — ` +
+          `\`plan.mjs start ${alsoReady.map((t) => t.id).join(" ")}\`, one subagent each`);
+      }
       for (const s of fresh.stages.filter((x) => x.mode === "parallel" && started.some((t) => t.stage === x.n))) {
-        const idle = s.tasks.filter((t) => t.status === "pending");
-        if (idle.length) {
-          console.log(`[plan] stage ${s.n} is parallel: start ${idle.map((t) => t.id).join(", ")} too — one subagent each, in this same turn`);
-        }
         if (started.some((t) => t.stage === s.n && /^main/i.test(t.by)) && s.tasks.length > 1) {
           console.log(`[plan] ⚠ a step of parallel stage ${s.n} is marked by: main — hand it to a subagent unless it must run alone (log why)`);
         }
@@ -742,6 +793,11 @@ function main(argv) {
       }
       const p = syncState(d);
       console.log(`[plan] done ${ids.join(", ")} · ${progressLine(p)}`);
+      if (p.ready.length) {
+        const ids2 = p.ready.map((t) => t.id);
+        console.log(`[plan] ready NOW — their dependencies are done, do not wait for the rest of the stage: ${ids2.join(", ")}. ` +
+          `Start them in this turn: \`plan.mjs start ${ids2.join(" ")}\` (one subagent each, launched together; the others keep running).`);
+      }
       if (!a.files && !changed.length) console.log("[plan] ⚠ no changed files found (git) — pass --files a,b so the report says what was built");
       if (!p.total || p.done === p.total) console.log("[plan] every step is done: go to phase 4 (verification)");
       return 0;

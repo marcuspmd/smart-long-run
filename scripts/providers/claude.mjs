@@ -147,7 +147,11 @@ export function activity(file) {
       const k = b?.id || null;
       if (k && seen.has(k)) continue;
       if (k) seen.add(k);
-      if (b?.type === "text" && b.text?.trim()) out.push(sayEvent(ts, b.text));
+      if (b?.type === "text" && b.text?.trim()) {
+        const e = sayEvent(ts, b.text);
+        if (o.message.stop_reason === "end_turn") e.final = true; // the turn ended on this text: a subagent has answered
+        out.push(e);
+      }
       else if (b?.type === "tool_use") out.push(toolEvent(ts, b.name, b.input));
     }
   }
