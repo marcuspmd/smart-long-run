@@ -159,7 +159,9 @@ One page instead of opening `STATE.md`, `DONE.md`, `LOG.md` and `evidence.jsonl`
 - **Agents:** the main session and every subagent (the verifier included), each with a live feed of its commands, file reads and edits, messages and spawns, read from the transcripts by `activity.mjs`. Each card shows how long the agent ran and its **context**: in use now, peak, free, a curve of every request with the compactions marked, and a table of all agents. The window comes from `context_window` in the config, the agent itself (Codex), the Claude Code status line (`scripts/install-statusline.sh`, offered by `init.sh` — Claude Code reports the window nowhere else) or where the session compacted; `context-window.mjs` also learns where each model compacted before on this machine (Claude Code, Antigravity), shown as a hint.
 - **Timeline:** the diary, every `verify.mjs` run (with the output tail), verification rounds, spawns and user messages, filterable and searchable.
 - **Verification:** criteria × rounds matrix, plus each verifier answer in full.
-- **Evidence** and **Contract** (REQUEST, SPEC, PLAN, REPORT and the integrity findings).
+- **Evidence:** a gallery of screenshots, recordings and e2e HTML reports by criterion (click to enlarge, ← →), then every `verify.mjs` run. `verify.mjs` keeps what an e2e command writes (Playwright `test-results/` and `playwright-report/`, Cypress `screenshots/` and `videos/`…); browser screenshots go in with `evidence.mjs attach <state_dir> D17 shot.png --caption "…"`.
+- **Report:** `REPORT.md` as a page — a hero with the status and the numbers, the **How to run it** runbook as numbered steps with a copy button on every command (install, migrations, start, URLs, test accounts, tests), the visual evidence, then the full report; download the `.md`, copy it, or print to PDF.
+- **Contract** (REQUEST, SPEC, PLAN, REPORT and the integrity findings).
 
 It is read-only and listens on 127.0.0.1 only. `--snapshot` prints the same data as JSON.
 

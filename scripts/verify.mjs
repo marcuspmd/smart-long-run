@@ -24,6 +24,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
+import { collect as collectArtifacts } from "./evidence.mjs";
 import { EVIDENCE_FILE } from "./guard.mjs";
 import { fmtLocal, isFile, isMain, isoLocal, parseArgs } from "./lib.mjs";
 import { parseDone } from "./state.mjs";
@@ -47,6 +48,13 @@ export function runCriterion(d, c, { timeoutS = 900 } = {}) {
     at: isoLocal(),
     tail: output.slice(-TAIL),
   };
+  // what an e2e command left behind (screenshots, videos, an HTML report) becomes visual evidence
+  try {
+    const arts = collectArtifacts(d, c.id, t0);
+    if (arts.length) rec.artifacts = arts.map((x) => x.file);
+  } catch {
+    /* evidence is a bonus: never fail the verification over it */
+  }
   fs.appendFileSync(path.join(d, EVIDENCE_FILE), JSON.stringify(rec) + "\n", "utf8");
   return rec;
 }
@@ -119,7 +127,8 @@ function main(argv) {
       continue;
     }
     const e = r.record;
-    console.log(`${r.id}  ${e.exit === 0 ? "PASS" : "FAIL"}     exit ${e.exit}${e.timed_out ? " (timed out)" : ""} in ${e.duration_s}s — \`${e.cmd}\``);
+    console.log(`${r.id}  ${e.exit === 0 ? "PASS" : "FAIL"}     exit ${e.exit}${e.timed_out ? " (timed out)" : ""} in ${e.duration_s}s — \`${e.cmd}\`` +
+      (e.artifacts?.length ? ` · ${e.artifacts.length} evidence file(s) kept` : ""));
     if (e.exit !== 0 && e.tail.trim()) console.log(e.tail.trim().split("\n").slice(-15).map((l) => `      ${l}`).join("\n"));
   }
   const ran = results.filter((r) => r.kind === "command").length;

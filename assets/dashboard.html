@@ -211,6 +211,54 @@ table.ev td code { overflow-wrap: anywhere; }
 .findings { list-style: none; padding: 0; margin: 6px 0 0; font-size: 12.5px; }
 .findings li { padding: 3px 0; overflow-wrap: anywhere; }
 
+/* code blocks with a copy button */
+.codewrap { position: relative; } .codewrap .copy { position: absolute; top: 6px; right: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  border-radius: 6px; font-size: 11.5px; padding: 2px 8px; cursor: pointer; opacity: .85; } .codewrap .copy:hover { color: var(--accent); border-color: var(--accent); }
+.codewrap .copy.done { color: var(--ok); border-color: var(--ok); }
+.md img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; display: block; margin: 8px 0; }
+
+/* evidence gallery + lightbox */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+.shot { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: zoom-in; display: flex; flex-direction: column; transition: transform .15s, box-shadow .15s; }
+.shot:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.shot .th { aspect-ratio: 16 / 10; background: var(--panel-2) center / cover no-repeat; display: grid; place-items: center; font-size: 34px; color: var(--muted); }
+.shot .th video { width: 100%; height: 100%; object-fit: cover; }
+.shot .cap { padding: 7px 10px; font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: baseline; }
+.shot .cap b { color: var(--text); } .shot .cap span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gal-group { margin: 4px 0 18px; } .gal-group h3 { font-size: 13px; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
+#lb { position: fixed; inset: 0; background: rgba(8,10,14,.86); display: none; z-index: 50; padding: 28px; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+#lb.on { display: flex; } #lb img, #lb video { max-width: 96vw; max-height: 84vh; border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,.5); background: #fff; }
+#lb .lbcap { color: #e6e8ec; font-size: 13px; } #lb .lbx { position: absolute; top: 14px; right: 20px; color: #fff; font-size: 26px; background: none; border: 0; cursor: pointer; }
+#lb .lbnav { position: absolute; top: 50%; color: #fff; font-size: 34px; background: none; border: 0; cursor: pointer; padding: 10px; } #lb .prev { left: 10px; } #lb .next { right: 10px; }
+
+/* report */
+.rhero { position: relative; overflow: hidden; border-radius: 16px; padding: 26px 28px 22px; margin-bottom: 16px; color: #fff;
+  background: radial-gradient(1200px 300px at 0% 0%, rgba(255,255,255,.18), transparent 60%), linear-gradient(135deg, #0f9d58 0%, #1a73e8 55%, #6d28d9 100%); }
+.rhero.warn { background: radial-gradient(1200px 300px at 0% 0%, rgba(255,255,255,.18), transparent 60%), linear-gradient(135deg, #b45309, #d97706 60%, #9333ea); }
+.rhero.bad { background: linear-gradient(135deg, #b91c1c, #7f1d1d 70%, #4c1d95); }
+.rhero.info { background: linear-gradient(135deg, #1d4ed8, #4338ca 70%, #6d28d9); }
+.rhero .badge { display: inline-flex; gap: 8px; align-items: center; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 4px 12px; font-weight: 700; font-size: 12.5px; letter-spacing: .04em; }
+.rhero h1 { font-size: 28px; margin: 12px 0 6px; line-height: 1.15; } .rhero p { margin: 0; font-size: 15px; opacity: .95; max-width: 900px; }
+.rhero .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+.rhero .chip { background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); border-radius: 12px; padding: 9px 14px; min-width: 110px; backdrop-filter: blur(4px); }
+.rhero .chip b { display: block; font-size: 22px; line-height: 1.1; color: #fff; } .rhero .chip small { opacity: .85; font-size: 11.5px; color: #fff; }
+.rhero h1, .rhero p, .rhero .badge { color: #fff; }
+.rhero .acts { position: absolute; top: 18px; right: 18px; display: flex; gap: 8px; }
+.rhero .acts button, .rhero .acts a { background: rgba(255,255,255,.95); color: #1b1f24; border: 0; border-radius: 9px; padding: 7px 12px; font-weight: 650; font-size: 12.5px; cursor: pointer; text-decoration: none; }
+.rhero .acts button.ghost { background: rgba(255,255,255,.16); color: #fff; border: 1px solid rgba(255,255,255,.4); }
+.rhero .spark { position: absolute; right: -40px; bottom: -60px; width: 260px; height: 260px; border-radius: 50%; background: rgba(255,255,255,.08); }
+.runbook { display: grid; gap: 12px; counter-reset: rb; margin-bottom: 16px; }
+.rstep { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.rstep::before { counter-increment: rb; content: counter(rb); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 800;
+  background: var(--accent-soft); color: var(--accent); }
+.rstep h3 { margin: 4px 0 6px; font-size: 15px; } .rstep .md p:first-child { margin-top: 0; }
+.rsec { margin: 22px 0 10px; display: flex; align-items: baseline; gap: 10px; } .rsec h2 { margin: 0; font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.rempty { text-align: center; padding: 50px 20px; color: var(--muted); } .rempty b { display: block; font-size: 40px; margin-bottom: 8px; }
+@media print {
+  header.top, .tabs, .kpis, .now, .stepper, .rhero .acts, .codewrap .copy { display: none !important; }
+  body { background: #fff; } main { padding: 0; } .card, .rstep { break-inside: avoid; } .rhero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, 1fr); } .grid2 { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .kpis { grid-template-columns: repeat(2, 1fr); } .now { grid-template-columns: 1fr; } .agents { grid-template-columns: 1fr; }
   .tli { grid-template-columns: 1fr; } .tli .bd { grid-column: 1; } main { padding: 14px; } }
@@ -225,6 +273,7 @@ table.ev td code { overflow-wrap: anywhere; }
   <span class="live" aria-live="polite"><i class="dot" id="dot"></i><span id="live">…</span></span>
 </header>
 <main id="app"><div class="empty">…</div></main>
+<div id="lb" role="dialog" aria-modal="true"><button class="lbx" aria-label="close">×</button><button class="lbnav prev" aria-label="previous">‹</button><button class="lbnav next" aria-label="next">›</button><div id="lbbody"></div><div class="lbcap" id="lbcap"></div></div>
 
 <script>
 "use strict";
@@ -254,7 +303,11 @@ const I18N = {
     ctxNow: "context now", ctxHint: "what the model reads on each request: instructions, history and tool output",
     pastHint: "this model compacted before at", srcSession: "limit = where this session compacted", srcStatus: "window reported by Claude Code (status line)",
     srcAgent: "window recorded by the agent", srcConfig: "window from context_window in .ai/long-run.yml",
-    windowUnknownClaude: "window unknown — bash install-statusline.sh records it, or set context_window in .ai/long-run.yml" },
+    windowUnknownClaude: "window unknown — bash install-statusline.sh records it, or set context_window in .ai/long-run.yml",
+    report: "Report", copy: "Copy", copied: "Copied", download: "Download .md", copyMd: "Copy markdown", print: "Print / PDF",
+    howToRun: "How to run it", gallery: "Visual evidence", noArtifacts: "No screenshot, recording or e2e report yet. verify.mjs keeps what e2e commands write; attach browser screenshots with",
+    reportPending: "The report appears here when the run ends (phase 6).", criteriaOk: "criteria", stepsDone: "steps", activeShort: "active", tokensShort: "tokens",
+    roundsShort: "verifier rounds", evidenceShort: "evidence", restReport: "Full report", open: "open" },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
@@ -280,7 +333,11 @@ const I18N = {
     ctxNow: "contexto agora", ctxHint: "o que o modelo lê a cada chamada: instruções, histórico e saídas de ferramentas",
     pastHint: "este modelo já compactou em", srcSession: "limite = onde esta sessão compactou", srcStatus: "janela informada pelo Claude Code (status line)",
     srcAgent: "janela registrada pelo agente", srcConfig: "janela do context_window no .ai/long-run.yml",
-    windowUnknownClaude: "janela desconhecida — bash install-statusline.sh registra, ou defina context_window no .ai/long-run.yml" },
+    windowUnknownClaude: "janela desconhecida — bash install-statusline.sh registra, ou defina context_window no .ai/long-run.yml",
+    report: "Relatório", copy: "Copiar", copied: "Copiado", download: "Baixar .md", copyMd: "Copiar markdown", print: "Imprimir / PDF",
+    howToRun: "Como rodar", gallery: "Evidências visuais", noArtifacts: "Nenhum print, gravação ou relatório e2e ainda. O verify.mjs guarda o que os comandos e2e geram; prints do navegador entram com",
+    reportPending: "O relatório aparece aqui quando o run terminar (fase 6).", criteriaOk: "critérios", stepsDone: "passos", activeShort: "ativo", tokensShort: "tokens",
+    roundsShort: "rodadas do verificador", evidenceShort: "evidências", restReport: "Relatório completo", open: "abrir" },
 };
 let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
@@ -306,12 +363,15 @@ const TOOL_ICON = [[/bash|run_command|shell|exec/i, "›_"], [/read|view|cat/i, 
 const toolIcon = (n) => (TOOL_ICON.find(([re]) => re.test(n)) || [0, "⚙︎"])[1];
 
 /* ---------- minimal markdown ---------- */
+const fileUrl = (src) => /^(https?:|data:|\/)/.test(src) ? src : `/files/${encodeURIComponent(ui.id || "")}/${String(src).replace(/^\.\//, "").split("/").map(encodeURIComponent).join("/")}`;
 function inline(s) {
   return esc(s)
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => `<img src="${fileUrl(src.replace(/&amp;/g, "&"))}" alt="${alt}" loading="lazy" data-lb="${fileUrl(src.replace(/&amp;/g, "&"))}" data-cap="${alt}">`)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\[([^\]]+)\]\((evidence\/[^)\s]+)\)/g, (_, t, src) => `<a href="${fileUrl(src)}" target="_blank" rel="noopener">${t}</a>`)
     .replace(/\b(PASSED|APPROVED|PASSOU|APROVADO)\b/g, '<span class="ok">$1</span>')
     .replace(/\b(FAILED|REJECTED|FALHOU|REPROVADO)\b/g, '<span class="bad">$1</span>')
     .replace(/\b(NOT VERIFIABLE)\b/g, '<span class="warn">$1</span>');
@@ -321,7 +381,7 @@ function md(src) {
   const out = []; let i = 0;
   while (i < lines.length) {
     const l = lines[i];
-    if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue; }
+    if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<div class="codewrap"><button class="copy" data-copy>${T.copy}</button><pre><code>${esc(buf.join("\n"))}</code></pre></div>`); continue; }
     const h = l.match(/^(#{1,4})\s+(.*)$/); if (h) { const n = Math.min(3, h[1].length); out.push(`<h${n}>${inline(h[2])}</h${n}>`); i++; continue; }
     if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
       const row = (x) => x.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
@@ -448,7 +508,7 @@ function kpis(d) {
 function tabs(d) {
   const failed = d.summary.criteria.failed; const agents = d.activity.agents.filter((a) => !isDone(d, a)).length;
   const items = [["overview", T.overview, ""], ["agents", T.agents, agents], ["timeline", T.timeline, ""], ["verification", T.verification, d.rounds.length],
-    ["evidence", T.evidence, d.evidence.length], ["contract", T.contract, ""]];
+    ["evidence", T.evidence, d.evidence.length + (d.artifacts?.length || 0)], ["report", T.report, d.docs["REPORT.md"] ? "✓" : ""], ["contract", T.contract, ""]];
   return `<nav class="tabs" role="tablist">${items.map(([k, l, n]) => `<button data-tab="${k}" class="${ui.tab === k ? "on" : ""}" role="tab">${esc(l)}${n !== "" ? `<span class="n${k === "overview" && failed ? " bad" : ""}">${n}</span>` : ""}</button>`).join("")}</nav>`;
 }
 function view(d) {
@@ -457,6 +517,7 @@ function view(d) {
     case "timeline": return timelineView(d);
     case "verification": return verificationView(d);
     case "evidence": return evidenceView(d);
+    case "report": return reportView(d);
     case "contract": return contractView(d);
     default: return overview(d);
   }
@@ -639,14 +700,77 @@ function verificationView(d) {
 }
 
 /* evidence */
+function shotCard(a, i) {
+  const url = fileUrl(a.file), cap = a.caption || a.file.split("/").pop();
+  const th = a.kind === "image" ? `<div class="th" style="background-image:url('${url}')"></div>`
+    : a.kind === "video" ? `<div class="th"><video src="${url}" muted preload="metadata"></video></div>`
+    : `<div class="th">${{ report: "📊", trace: "🧭" }[a.kind] || "📎"}</div>`;
+  const attrs = a.kind === "image" || a.kind === "video" ? `data-lb="${url}" data-kind="${a.kind}" data-cap="${esc(a.id + " · " + cap)}" data-i="${i}"` : `data-href="${url}"`;
+  return `<div class="shot" ${attrs}>${th}<div class="cap"><b>${esc(a.id)}</b><span title="${esc(cap)}">${esc(cap)}</span></div></div>`;
+}
+function galleryView(d, { empty = true } = {}) {
+  const arts = d.artifacts || [];
+  if (!arts.length) return empty ? `<div class="card muted small" style="margin-bottom:14px">${esc(T.noArtifacts)} <code>node scripts/evidence.mjs attach ${esc(d.id)} D3 shot.png --caption "…"</code></div>` : "";
+  const by = new Map(); arts.forEach((a, i) => (by.get(a.id) || by.set(a.id, []).get(a.id)).push([a, i]));
+  const crit = (id) => d.criteria.find((c) => c.id === id);
+  return [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([id, list]) =>
+    `<div class="gal-group"><h3>${esc(id)} <span class="muted small">${esc((crit(id)?.text || "").slice(0, 110))}</span></h3><div class="gallery">${list.map(([a, i]) => shotCard(a, i)).join("")}</div></div>`).join("");
+}
 function evidenceView(d) {
-  if (!d.evidence.length) return `<div class="empty">${esc(T.noEvidence)} <code>node scripts/verify.mjs ${esc(d.id)}</code></div>`;
+  const gal = `<div class="rsec"><h2>${T.gallery}</h2><span class="pill">${(d.artifacts || []).length}</span></div>${galleryView(d)}`;
+  if (!d.evidence.length) return gal + `<div class="empty">${esc(T.noEvidence)} <code>node scripts/verify.mjs ${esc(d.id)}</code></div>`;
   const rows = [...d.evidence].map((e, i) => ({ e, i })).reverse().map(({ e, i }) => {
     const key = "e:" + i; const open = ui.open.has(key);
     return `<tr class="r" data-open="${key}"><td>${esc(dayTime(toDate(e.at)))}</td><td><b>${esc(e.id)}</b></td><td><code>${esc(e.cmd)}</code></td><td><span class="pill ${e.exit === 0 ? "ok" : "bad"}">${e.exit}${e.timed_out ? " ⏱" : ""}</span></td><td>${e.duration_s}s</td></tr>` +
       (open ? `<tr><td colspan="5"><pre class="tail">${esc(e.tail || "")}</pre></td></tr>` : "");
   }).join("");
-  return `<div class="crit"><table class="ev"><tr><th>${T.when}</th><th>${T.id}</th><th>${T.cmd}</th><th>${T.exit}</th><th>${T.dur}</th></tr>${rows}</table></div>`;
+  return gal + `<div class="rsec"><h2>${T.verify}</h2></div><div class="crit"><table class="ev"><tr><th>${T.when}</th><th>${T.id}</th><th>${T.cmd}</th><th>${T.exit}</th><th>${T.dur}</th></tr>${rows}</table></div>`;
+}
+
+/* report: a hero, the runbook (how to run it) as numbered cards, the visual evidence, then the full report */
+function splitSections(src) {
+  const out = []; let cur = { head: "", body: [] };
+  for (const l of String(src || "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/)) {
+    const h = l.match(/^##\s+(.*)$/);
+    if (h) { out.push(cur); cur = { head: h[1].trim(), body: [] }; } else cur.body.push(l);
+  }
+  out.push(cur); return out;
+}
+const RUN_RE = /^(how to run|how to use|getting started|run it|como rodar|como usar|como executar|como acessar)/i;
+const EVID_RE = /^(evidence|evidências|evidencias)\b/i;
+function runbook(body) {
+  const parts = []; let cur = null; const intro = [];
+  for (const l of body) {
+    const h = l.match(/^###\s+(.*)$/);
+    if (h) { cur = { title: h[1], lines: [] }; parts.push(cur); } else (cur ? cur.lines : intro).push(l);
+  }
+  return (intro.join("").trim() ? md(intro.join("\n")) : "") +
+    (parts.length ? `<div class="runbook">${parts.map((p) => `<div class="rstep"><div><h3>${inline(p.title)}</h3>${md(p.lines.join("\n"))}</div></div>`.replace('<div class="rstep"><div>', '<div class="rstep"><div style="grid-column:2">')).join("")}</div>` : "");
+}
+function reportView(d) {
+  const src = d.docs["REPORT.md"];
+  const s = d.summary, u = d.usage, pl = s.plan, last = d.rounds.at(-1);
+  if (!src) return `<div class="card rempty"><b>📄</b>${esc(T.reportPending)}</div>` + (d.artifacts?.length ? `<div class="rsec"><h2>${T.gallery}</h2></div>${galleryView(d)}` : "");
+  const secs = splitSections(src);
+  const title = (src.match(/^#\s+(.*)$/m) || [])[1] || s.run || d.id;
+  const statusLine = (src.match(/\*\*Status:[^*]*\*\*\s*[—-]?\s*(.*)$/m) || [])[1] || "";
+  const cls = { DONE: "", PARTIAL: "warn", PAUSED: "warn", BLOCKED: "bad", IN_PROGRESS: "info", WAITING_USER: "info" }[s.status] ?? "";
+  const icon = { DONE: "✓", PARTIAL: "◐", PAUSED: "⏸", BLOCKED: "✖" }[s.status] || "●";
+  const chip = (b, l) => `<div class="chip"><b>${b}</b><small>${esc(l)}</small></div>`;
+  const hero = `<section class="rhero ${cls}"><i class="spark"></i><div class="acts">
+      <button class="ghost" data-copymd>${T.copyMd}</button><button class="ghost" data-print>${T.print}</button>
+      <a href="${fileUrl("REPORT.md")}?download" download="REPORT-${esc(d.id)}.md">⬇ ${T.download}</a></div>
+    <span class="badge">${icon} ${esc(T.status[s.status] || s.status)}</span>
+    <h1>${inline(title.replace(/^(Report|Relatório)\s*[—-]\s*/i, ""))}</h1>${statusLine ? `<p>${inline(statusLine)}</p>` : ""}
+    <div class="chips">${chip(`${s.criteria.passed}/${s.total}`, T.criteriaOk)}${pl?.total ? chip(`${pl.done}/${pl.total}`, T.stepsDone) : ""}
+      ${chip(fmtDur(u?.active_s), T.activeShort)}${chip(fmtTok(u?.tokens), T.tokensShort)}
+      ${last ? chip(`${d.rounds.length} · ${verdictTxt(last.final)}`, T.roundsShort) : ""}${d.artifacts?.length ? chip(d.artifacts.length, T.evidenceShort) : ""}</div></section>`;
+  const run = secs.find((x) => RUN_RE.test(x.head));
+  const rest = secs.filter((x) => x !== run && !EVID_RE.test(x.head) && x.head);
+  return hero +
+    (run ? `<div class="rsec"><h2>🚀 ${inline(run.head)}</h2></div>${runbook(run.body)}` : "") +
+    (d.artifacts?.length ? `<div class="rsec"><h2>📸 ${T.gallery}</h2><span class="pill">${d.artifacts.length}</span></div>${galleryView(d, { empty: false })}` : "") +
+    `<div class="rsec"><h2>📄 ${T.restReport}</h2></div><div class="card">${md(rest.map((x) => `## ${x.head}\n${x.body.join("\n")}`).join("\n"))}</div>`;
 }
 
 /* contract */
@@ -701,8 +825,32 @@ function bind() {
   document.querySelectorAll("[data-filter]").forEach((b) => b.onclick = () => { ui.filter = b.dataset.filter; render(); });
   document.querySelectorAll("[data-round]").forEach((b) => b.onclick = () => { ui.round = +b.dataset.round; render(); });
   document.querySelectorAll("[data-doc]").forEach((b) => b.onclick = () => { ui.doc = b.dataset.doc; render(); });
+  document.querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => {
+    const t = b.parentElement.querySelector("pre").innerText;
+    try { await navigator.clipboard.writeText(t); b.textContent = T.copied; b.classList.add("done"); setTimeout(() => { b.textContent = T.copy; b.classList.remove("done"); }, 1400); } catch {} });
+  document.querySelectorAll("[data-copymd]").forEach((b) => b.onclick = async () => { try { await navigator.clipboard.writeText(ui.data.docs["REPORT.md"] || ""); b.textContent = T.copied; setTimeout(() => b.textContent = T.copyMd, 1400); } catch {} });
+  document.querySelectorAll("[data-print]").forEach((b) => b.onclick = () => window.print());
+  document.querySelectorAll("[data-href]").forEach((el) => el.onclick = () => window.open(el.dataset.href, "_blank", "noopener"));
+  document.querySelectorAll("[data-lb]").forEach((el) => el.onclick = () => lightbox(el));
   const q = $("#q"); if (q) { q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); }; }
 }
+
+/* lightbox over every image / video of the page, with ← → and Esc */
+function lightbox(el) {
+  const items = [...document.querySelectorAll("[data-lb]")]; ui.lbItems = items; ui.lbAt = items.indexOf(el); showLb();
+}
+function showLb() {
+  const el = ui.lbItems[ui.lbAt]; if (!el) return;
+  const url = el.dataset.lb, video = el.dataset.kind === "video";
+  $("#lbbody").innerHTML = video ? `<video src="${url}" controls autoplay></video>` : `<img src="${url}" alt="">`;
+  $("#lbcap").textContent = `${el.dataset.cap || ""}  ·  ${ui.lbAt + 1}/${ui.lbItems.length}`; $("#lb").classList.add("on");
+}
+const closeLb = () => { $("#lb").classList.remove("on"); $("#lbbody").innerHTML = ""; };
+$("#lb").onclick = (e) => { if (e.target.id === "lb" || e.target.classList.contains("lbx")) closeLb(); };
+document.querySelector("#lb .prev").onclick = () => { ui.lbAt = (ui.lbAt - 1 + ui.lbItems.length) % ui.lbItems.length; showLb(); };
+document.querySelector("#lb .next").onclick = () => { ui.lbAt = (ui.lbAt + 1) % ui.lbItems.length; showLb(); };
+document.addEventListener("keydown", (e) => { if (!$("#lb").classList.contains("on")) return;
+  if (e.key === "Escape") closeLb(); else if (e.key === "ArrowLeft") document.querySelector("#lb .prev").click(); else if (e.key === "ArrowRight") document.querySelector("#lb .next").click(); });
 
 (async () => { try { await loadRuns(); await loadRun(); } catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; } connect(); })();
 </script>

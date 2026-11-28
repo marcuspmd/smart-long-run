@@ -20,6 +20,7 @@ import http from "node:http";
 import path from "node:path";
 import { collect } from "./activity.mjs";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
+import { EVIDENCE_DIR, readArtifacts } from "./evidence.mjs";
 import * as guard from "./guard.mjs";
 import { isFile, isMain, parseArgs, readText, SCRIPTS_DIR } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
@@ -133,6 +134,7 @@ export function snapshot(d) {
     criteria,
     waves: w,
     evidence,
+    artifacts: safe(() => readArtifacts(d), []),
     rounds,
     log: parseLog(isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : ""),
     docs,
@@ -149,6 +151,25 @@ function runsOf(start) {
 }
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+  ".svg": "image/svg+xml", ".webm": "video/webm", ".mp4": "video/mp4", ".mov": "video/quicktime", ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".zip": "application/zip", ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2", ".ttf": "font/ttf" };
+
+/** A file of the run that the page may show: only under <state>/evidence/ (or REPORT.md itself); else null. */
+export function servable(d, rel) {
+  const clean = path.normalize(decodeURIComponent(String(rel || ""))).replace(/^([/\\])+/, "");
+  if (clean === "REPORT.md") return path.join(d, clean);
+  const abs = path.resolve(d, clean);
+  const base = path.resolve(d, EVIDENCE_DIR) + path.sep;
+  if (!abs.startsWith(base)) return null;
+  try {
+    const real = fs.realpathSync(abs);
+    return real.startsWith(fs.realpathSync(path.resolve(d, EVIDENCE_DIR)) + path.sep) && fs.statSync(real).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
 
 export function serve(start, { port = 4777, host = "127.0.0.1", onListen = null } = {}) {
   const cache = new Map(); // id → {sig, data}
@@ -206,6 +227,20 @@ export function serve(start, { port = 4777, host = "127.0.0.1", onListen = null 
         const d = dirOf(url.searchParams.get("id") || "");
         if (!d) json(404, { error: "unknown run" });
         else json(200, snap(d));
+      } else if (url.pathname.startsWith("/files/")) {
+        // /files/<run id>/<path inside the state dir> — evidence and REPORT.md only
+        const [, , id, ...rest] = url.pathname.split("/");
+        const d = dirOf(decodeURIComponent(id || ""));
+        const f = d && servable(d, rest.join("/"));
+        if (!f) json(404, { error: "not found" });
+        else {
+          const ext = path.extname(f).toLowerCase();
+          res.writeHead(200, { "content-type": TYPES[ext] || "application/octet-stream", "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            ...(ext === ".html" ? { "content-security-policy": "default-src 'self' 'unsafe-inline' data: blob:" } : {}),
+            ...(url.searchParams.has("download") ? { "content-disposition": `attachment; filename="${path.basename(f).replace(/"/g, "")}"` } : {}) });
+          fs.createReadStream(f).pipe(res);
+        }
       } else if (url.pathname === "/events") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
         res.write(": connected\n\n");

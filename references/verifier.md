@@ -28,6 +28,8 @@ For each criterion D1..Dn:
 
 Time: run independent commands in one shell call, not one call each. In a browser, script what you can — one JavaScript call that fills a form, submits and reads the result, or measures every page at every width — rather than a click or a keystroke per call (each costs seconds); click by hand only what a script cannot show (focus, a real drag, what the screen looks like).
 
+Screenshots: save the ones that prove or disprove a criterion (the screen at each width, the error you found) to a file and keep them — `node <baseDir>/scripts/evidence.mjs attach <state dir> D<n> <file> --caption "what it shows"` — and name them in your verdict line. They are what the developer will look at.
+
 Also check:
 - Re-read REQUEST.md sentence by sentence: did anything the user asked for not become a requirement in SPEC, or become one but not get met in the result? This is the most valuable finding you can make.
 - Any requirement R in SPEC with no criterion covering it?

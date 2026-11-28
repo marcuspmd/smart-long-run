@@ -46,7 +46,7 @@ The **only mandatory gate with the user is at the end of phase 1.** After it, wo
 
 ## State files — `.longrun/<slug>/`
 
-State lives in files, not in the conversation: `REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1…: how to verify, status, attempts) · `PLAN.md` (stages and steps) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer, budget) · `REPORT.md`. Machine-written, never edit: `usage.json`, `contract.lock.json`, `evidence.jsonl`. Formats: `references/state-files.md` — keep the structure exact, the scripts parse it.
+State lives in files, not in the conversation: `REQUEST.md` (verbatim request) · `SPEC.md` (requirements R1…, out of scope, assumptions) · `DONE.md` (criteria D1…: how to verify, status, attempts) · `PLAN.md` (stages and steps) · `LOG.md` (append-only diary) · `STATE.md` (resume pointer, budget) · `REPORT.md`. Machine-written, never edit: `usage.json`, `contract.lock.json`, `evidence*`. Formats: `references/state-files.md` — keep the structure exact, the scripts parse it.
 
 `bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates a run in its own folder; several live side by side.
 
@@ -60,19 +60,19 @@ Mechanics that do not depend on you remembering (`references/environments.md`, `
 - **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while the run is `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn, and refuses `DONE` with open criteria, integrity findings, unrecorded plan steps, no "What was done" or no real verifier.
 - **Budget.** 4h active time and 10M tokens unless config or gate say otherwise ("no limit" is an explicit choice). `--check` → `OK`, `WARN` (≥ 80%: finish the current task, start nothing new, verify, report) or `EXCEEDED` (pause at a clean point: `status: PAUSED`, `stop_reason`, "Next step", report).
 - **Integrity** (`guard.mjs`). The gate seals the contract — request, approved criteria, the project's test files. A changed approved criterion, an edited or deleted pre-existing test, an added skip marker, or an `[x]` on a command criterion that `verify.mjs` did not see pass shows up in `guard.mjs check` and in the report, and holds the hook.
-- **Models and load.** Classify every subagent spawn — `explore`, `mechanical`, `implement`, `complex`, `verifier` — pass the model `env.mjs` prints for the class and log `spawn (explore → haiku): <task>`. No more subagents at once than `scripts/resources.mjs` allows; heavy commands one at a time; stop the background processes you started.
+- **Models and load.** Classify every subagent spawn — `explore`, `mechanical`, `implement`, `complex`, `verifier` — pass the model `env.mjs` prints for the class and log `spawn (explore → haiku): <task>`. Respect `resources.mjs`; heavy commands one at a time; stop the background processes you started.
 
 ## Phase 0 — Load context, then resume or start
 
 1. `bash {baseDir}/scripts/load-config.sh`, `bash {baseDir}/scripts/read-memory.sh`, `node {baseDir}/scripts/env.mjs` (subagent and question tools, models, hook, budget — act on any WARNING). From memory: Project Commands feed "Nothing broken", Conventions are constraints, Standing Decisions are settled (do not ask again), Known Pitfalls are plan risks.
-2. **Resume** — only when the user asks to continue or the request is clearly the unfinished run (`status.mjs --all` lists them). Attach, read `STATE.md`, `DONE.md`, the tail of `LOG.md`, `PLAN.md`. **Re-verify what is already `[x]`** (`verify.mjs` plus the manual ones): an `[x]` says it passed *then*. What fails becomes `[!]`, is logged as a regression (evidence + root-cause hypothesis) and handled first. Then continue from "Next step"; do not redo what is green or the contract. A `PAUSED` run needs a new budget first: confirm it, then `status: IN_PROGRESS`, `stop_reason: none`, `budget_since: <now>`.
+2. **Resume** — only when the user asks to continue or the request is clearly the unfinished run (`status.mjs --all` lists them). Attach, read `STATE.md`, `DONE.md`, the tail of `LOG.md`, `PLAN.md`. **Re-verify what is already `[x]`** (`verify.mjs` plus the manual ones): an `[x]` says it passed *then*. What fails becomes `[!]`, a logged regression handled first. Then continue from "Next step"; do not redo what is green or the contract. A `PAUSED` run needs a new budget first: confirm it, then `status: IN_PROGRESS`, `stop_reason: none`, `budget_since: <now>`.
 3. **New run** — a different task, even with other runs unfinished: leave those alone. Reconnaissance first (code, attached files, conventions, commands). Then `new-run.sh <slug>`.
 
 ## Phase 1 — Contract and gate
 
 Paste the request, verbatim, into `REQUEST.md`; then write `SPEC.md` and `DONE.md`.
 
-**Extract requirements sentence by sentence.** Conversational requests hide requirements. Classify every sentence of `REQUEST.md`: requirement, assumption or context. Read attached files too — they demand things the text never mentions (negatives in parentheses, separators, BOM). A forgotten buried requirement is the most common, most expensive failure.
+**Extract requirements sentence by sentence.** Classify every sentence of `REQUEST.md`: requirement, assumption or context. Read attached files too — they demand things the text never mentions. A forgotten buried requirement is the most common, most expensive failure.
 
 **SPEC** says *what*, not *how*: requirements R1…, what is **out of scope**, the **assumptions** you made.
 
@@ -84,7 +84,7 @@ Architectural decisions, several valid paths or ambiguous edge cases → recomme
 
 **User not present** ("vou sair", no answer): do not stall. Take the most reasonable reading, mark the choices `(assumed, no gate)` in `SPEC.md` and your criteria `(provisional)`, set `gate: assumed`, keep the default budget, go on. The report puts these first.
 
-**Approved vs. provisional.** An approved criterion is contract: only the user changes it. A provisional one is your translation; if it misdescribes its requirement, fix it and log `criterion corrected: before / after / why`. The new text must still demand everything the *request* demands — otherwise it is loosening.
+**Approved vs. provisional.** An approved criterion is contract: only the user changes it. A provisional one is your translation; if it misdescribes its requirement, fix it and log `criterion corrected: before / after / why`. It must still demand all the *request* demands.
 
 ## Phase 2 — Plan (every run)
 
@@ -102,7 +102,7 @@ Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (fa
 
 When every step is done, verify **all** criteria, not only the last ones.
 
-1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion; do the manual ones yourself.
+1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion (and keeps the screenshots/reports e2e commands write); do the manual ones yourself and keep every screenshot: `evidence.mjs attach <state_dir> D<n> <file> --caption "…"`.
 2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report`, `guard.mjs check` and, from round 2, `verification.mjs scope` (only what failed or changed) — never `LOG.md`. It opens the built code/output: a green test on a stub is not a pass. No subagents: the self-check in that file. **Record every answer in full:** `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer>`; no approved round → the guard holds `DONE`.
 3. Re-read `REQUEST.md` sentence by sentence against the delivered result (not against SPEC).
 4. `node {baseDir}/scripts/guard.mjs check <state_dir>` must be clean. A test that legitimately had to change gets `guard.mjs ack <id> --reason "…"` and stays in the report; everything else gets fixed.
@@ -111,10 +111,10 @@ Mark `[x]` with evidence or `[!]`. If the verifier disagrees, the stricter view 
 
 ## Phase 5 — Rework
 
-For each `[!]`: log the evidence and a **root-cause hypothesis** (fixing a symptom produces the next `[!]`) → fix → re-verify it and what it may have affected → increment `attempts` (failed rounds only).
+For each `[!]`: log the evidence and a **root-cause hypothesis** → fix → re-verify it and what it may have affected → increment `attempts` (failed rounds only).
 
 - **3 failures on one criterion** (`limits.max_failures_per_criterion`) → log "CHANGE OF APPROACH": what you tried, why it does not work, the new strategy. Reset the counter; delegated work on it now uses `models.complex`.
-- **5 verification rounds** (`limits.max_verification_rounds`) → stop, status BLOCKED. That is information for the user, not a failure.
+- **5 verification rounds** (`limits.max_verification_rounds`) → stop, status BLOCKED.
 
 **Never valid rework** — "making it pass", not "making it work":
 - loosening, deleting or skipping a test or criterion;
@@ -126,12 +126,12 @@ An approved criterion that proves wrong or impossible is a legitimate discovery:
 
 ## Phase 6 — Report, memory, archive
 
-1. Final status in `STATE.md`, then `REPORT.md` from the template — status line first (PARTIAL = a requirement was not met; PAUSED = budget ran out), the assumptions and corrected provisional criteria, **what was built** (`plan.mjs report`: each step's delivery and the files changed — not just which tests ran), the criteria table, deviations, blocker, where the result is, plus `guard.mjs check --markdown` and `usage.mjs --markdown`. Give it, short, in the chat too.
+1. Final status in `STATE.md`, then `REPORT.md` from the template — status line first (PARTIAL = a requirement was not met; PAUSED = budget ran out), the assumptions and corrected provisional criteria, **what was built** (`plan.mjs report`: each step's delivery and the files changed — not just which tests ran), **How to run it** (the exact commands: install, env, migrations/seed, start, URLs, test accounts, tests — one `###` each), the criteria table, `evidence.mjs markdown`, deviations, blocker, plus `guard.mjs check --markdown` and `usage.mjs --markdown`. Give it, short, in the chat too, with the dashboard's Report tab.
 2. **Memory** (`references/memory-guide.md`): the 0–3 durable learnings and the Run History line (`date · slug · status · passed/total · ` + `usage.mjs --oneline`), which calibrates the next budget. Never record unconfirmed assumptions as Standing Decisions.
 3. Stop every background process you started. The run stays in `.longrun/`; the next `new-run.sh` with the same slug archives it.
 
 ## Scripts
 
-`new-run.sh` · `session.mjs attach|show` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…]` (command criteria) · `plan.mjs draft|start|done|report` (stages, progress %) · `waves.mjs [--stages]` · `verification.mjs record|list|show` (verifier rounds) · `guard.mjs check|seal|ack` · `dashboard.mjs` (live page — offer it at the gate, run in background) · `env.mjs` · `resources.mjs` · `install-hook.sh` / `install-commands.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
+`new-run.sh` · `session.mjs attach|show` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…]` (command criteria) · `plan.mjs draft|start|done|report` (stages, progress %) · `waves.mjs [--stages]` · `verification.mjs record|list|show` (verifier rounds) · `guard.mjs check|seal|ack` · `dashboard.mjs` (live page — offer it at the gate, run in background) · `evidence.mjs attach|markdown` · `env.mjs` · `resources.mjs` · `install-*.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
 
 Optional extras (lifecycle hooks, companion skills, decision log): `references/optional.md`.

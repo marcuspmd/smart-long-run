@@ -14,6 +14,7 @@
 | `usage.json` | the sessions that own the run, phase snapshots, end mark — machine-written by `session.mjs`, `usage.mjs` and the stop hook | every checkpoint; never edit by hand |
 | `contract.lock.json` | the sealed contract: hashes of `REQUEST.md` and of each criterion, the baseline of the project's test files, acknowledged findings — written by `guard.mjs` | at the gate; never edit by hand |
 | `evidence.jsonl` | one record per command `verify.mjs` ran: criterion, command, exit code, time, output tail | every `verify.mjs` run; never edit by hand |
+| `evidence/` | screenshots, recordings, traces and e2e HTML reports by criterion (`evidence/D17/<time>/…`) and their index `evidence/index.jsonl` | `verify.mjs` (what an e2e command wrote) and `evidence.mjs attach` (browser screenshots); shown by the dashboard and in `REPORT.md` via `evidence.mjs markdown` |
 | `verification/round-<n>.md` | the independent verifier's answer for round n, verbatim — written by `verification.mjs record` | every verification round; never edit by hand |
 | `verification/rounds.jsonl` | one record per round: who, model, when, final verdict, verdict per criterion | every verification round; never edit by hand |
 
