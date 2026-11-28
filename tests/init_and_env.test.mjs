@@ -105,10 +105,19 @@ describe("env.mjs", () => {
     assert.equal(env.detect({})[0], "other");
   });
 
-  it("LONGRUN_ENV and config win", () => {
+  it("LONGRUN_ENV forces; the running agent beats the config; the config fills in when nothing is detected", () => {
     assert.equal(env.resolveEnvironment(p.root, { LONGRUN_ENV: "antigravity", CLAUDECODE: "1" })[0], "antigravity");
     p.write(".ai/long-run.yml", 'environment: "antigravity"\n');
-    assert.equal(env.resolveEnvironment(p.root, { CLAUDECODE: "1" })[0], "antigravity");
+    assert.deepEqual(env.resolveEnvironment(p.root, { CLAUDECODE: "1" }), ["claude-code", "CLAUDECODE / CLAUDE_CODE_* set"],
+      "a project set up from Antigravity, run in Claude Code: Claude's hooks");
+    assert.equal(env.resolveEnvironment(p.root, {})[0], "antigravity");
+    assert.equal(env.detect({ CLAUDECODE: "1", ANTIGRAVITY_CONVERSATION_ID: "c-1" })[0], "antigravity", "leaked CLAUDE_* vars");
+  });
+
+  it("a stale hook entry whose script does not exist here is not an installed hook", () => {
+    p.write(".claude/settings.local.json", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command",
+      command: 'f="$CLAUDE_PROJECT_DIR/scripts/status.mjs"; [ -f "$f" ] && node "$f" --hook || true # smart-long-run' }] }] } }));
+    assert.ok(env.describe(p.root, { LONGRUN_ENV: "claude-code" }).continuity.includes("Stop hook NOT installed"));
   });
 
   it("goal mode and grill-me are the skill's own protocol in every agent", () => {

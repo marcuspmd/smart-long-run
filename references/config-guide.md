@@ -30,7 +30,8 @@ mode: "auto"
 
 # Agent running the skill — decides the default models, the stop hook format and the usage reader.
 # auto → detected by scripts/env.mjs (Claude Code, Antigravity, Gemini CLI, Codex).
-# $LONGRUN_ENV overrides this key for one session.
+# Used only when no agent is detected from the process (CLAUDECODE, ANTIGRAVITY_CONVERSATION_ID, …);
+# $LONGRUN_ENV overrides everything for one session.
 environment: "claude-code"        # auto | claude-code | antigravity | gemini-cli | codex | other
 
 # Goal mode and /grill-me: auto / skill → the skill's own protocol (references/goal.md, grill-me.md)

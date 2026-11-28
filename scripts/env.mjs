@@ -9,13 +9,15 @@
  *   node env.mjs --get goal print one capability (environment | goal | grill_me | subagents | questions | continuity | budget)
  *   node env.mjs --detect   only the environment detected from the process variables (ignores config)
  *
- * Environment = $LONGRUN_ENV, else config `environment` (auto | claude-code | antigravity |
- * gemini-cli | codex | other), else — under auto — detected from the process environment:
- *   claude-code  CLAUDECODE=1, CLAUDE_CODE_SESSION_ID or CLAUDE_PROJECT_DIR set
+ * Environment = $LONGRUN_ENV, else the agent detected from the process environment, else config
+ * `environment` (auto | claude-code | antigravity | gemini-cli | codex | other). The running agent beats the
+ * config: a project set up from one agent and run in another must get the hooks of the one running.
  *   antigravity  ANTIGRAVITY_CONVERSATION_ID set (the agent's own shell; ANTIGRAVITY_CLI_ALIAS and
  *                friends are exported by an installed CLI into every shell and prove nothing)
- *   gemini-cli   GEMINI_CLI=1
  *   codex        CODEX_THREAD_ID set (Codex exports it to the shell commands it runs)
+ *   gemini-cli   GEMINI_CLI=1
+ *   claude-code  CLAUDECODE=1, CLAUDE_CODE_SESSION_ID or CLAUDE_PROJECT_DIR set (checked last: they leak
+ *                into the shells of agents started from a Claude Code terminal)
  *   other        none of the above
  *
  * Goal mode and /grill-me: config `adapters.goal` / `adapters.grill_me` (auto | native | skill).
@@ -53,19 +55,24 @@ const GEMINI_ALIASES = new Set(["flash-lite", "flash", "pro"]);
 /** [environment, reason] from the process environment. */
 export function detect(environ = process.env) {
   const e = environ;
-  if (e.CLAUDECODE === "1" || e.CLAUDE_CODE_SESSION_ID || e.CLAUDE_PROJECT_DIR) return ["claude-code", "CLAUDECODE / CLAUDE_CODE_* set"];
+  // The per-session ids first: CLAUDE_* leak into the shells of an agent started from a Claude Code terminal.
   if (e.ANTIGRAVITY_CONVERSATION_ID) return ["antigravity", "ANTIGRAVITY_CONVERSATION_ID set"];
-  if (e.GEMINI_CLI === "1") return ["gemini-cli", "GEMINI_CLI=1"];
   if (e.CODEX_THREAD_ID) return ["codex", "CODEX_THREAD_ID set"];
+  if (e.GEMINI_CLI === "1") return ["gemini-cli", "GEMINI_CLI=1"];
+  if (e.CLAUDECODE === "1" || e.CLAUDE_CODE_SESSION_ID || e.CLAUDE_PROJECT_DIR) return ["claude-code", "CLAUDECODE / CLAUDE_CODE_* set"];
   return ["other", "no known agent variable"];
 }
 
 export function resolveEnvironment(root, environ = process.env) {
   const forced = String(environ.LONGRUN_ENV || "").trim().toLowerCase();
   if (ENVIRONMENTS.includes(forced)) return [forced, "LONGRUN_ENV"];
+  // The agent actually running wins over the config: one project is often driven by several agents, and a
+  // config written by another one would install the wrong hooks (no stop hook, no edit guard here).
+  const seen = detect(environ);
+  if (seen[0] !== "other") return seen;
   const v = String(cfgGet("environment", root, "auto") || "auto").trim().toLowerCase();
   if (ENVIRONMENTS.includes(v)) return [v, "config: environment"];
-  return detect(environ);
+  return seen;
 }
 
 const hasMark = (f) => {
@@ -95,7 +102,39 @@ export function hookFiles(root, env) {
   return [];
 }
 
-const stopHookInstalled = (root, env) => hookFiles(root, env).some(hasMark);
+/**
+ * A hook entry counts only when it would really run here: its command carries the smart-long-run mark and
+ * the script it names (`f="…"`, with $CLAUDE_PROJECT_DIR / $GEMINI_PROJECT_DIR read as this project) exists.
+ * A stale entry — say a global one pointing at `$CLAUDE_PROJECT_DIR/scripts/…` of another project — is a no-op
+ * there, and must not pass for an installed hook.
+ */
+export function liveHookScripts(file, root) {
+  let text;
+  try {
+    if (!isFile(file)) return [];
+    text = readText(file);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const m of text.matchAll(/"command"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
+    let cmd;
+    try {
+      cmd = JSON.parse(`"${m[1]}"`);
+    } catch {
+      continue;
+    }
+    if (!cmd.includes(MARK)) continue;
+    const f = (cmd.match(/\bf="([^"]+)"/) || [])[1];
+    if (!f) continue;
+    const abs = f.replace(/^\$(?:\{)?(?:CLAUDE_PROJECT_DIR|GEMINI_PROJECT_DIR)(?:\})?/, root);
+    if (isFile(abs)) out.push(abs);
+  }
+  return out;
+}
+
+const stopHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /stop-hook\.mjs$/.test(s)));
+
 
 /** key: adapters.<key> · name: protocol file · command: the slash command install-commands.sh writes */
 function adapter(root, env, key, name, command) {
