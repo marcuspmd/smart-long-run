@@ -374,6 +374,13 @@ export function check(d) {
         found.push({ id: `rejected:${c.id}`, kind: "rejected", detail: `marked [x] but verification round ${last.round} said ${v.replace("_", " ")} (${last.file}) — fix it and record a new round` });
       }
     }
+    // early rounds judge part of the work while it runs: the last word belongs to a regular round
+    const unjudged = crits.filter((c) => !last.verdicts?.[c.id]).map((c) => c.id);
+    if (crits.length && crits.every((c) => c.status === "passed") && (last.early || unjudged.length)) {
+      found.push({ id: "unreviewed", kind: "unreviewed", detail: last.early
+        ? `the latest verification round (${last.round}) is an early one — run the final round (\`verification.mjs scope\`, then \`record\`)`
+        : `every criterion is [x] but no verification round judged ${unjudged.slice(0, 8).join(", ")}` });
+    }
   } else if (crits.length && crits.every((c) => c.status === "passed")) {
     found.push({ id: "unreviewed", kind: "unreviewed", detail: "every criterion is [x] but no independent verification round was recorded (`verification.mjs record`)" });
   }

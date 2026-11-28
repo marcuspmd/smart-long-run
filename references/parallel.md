@@ -32,6 +32,8 @@ Shared wiring files (a module that registers every feature, a barrel `index.ts`,
 3. When each returns: review its diff, wire it, `verify.mjs <state_dir> D<n>`, then `plan.mjs done T2.1 --summary "what it built"`.
 4. Do **not** wait for the whole stage: when a step finishes, `plan.mjs done` prints `ready NOW: T4.2` for every step whose own `after:` is now delivered and whose files are free — in any stage. Start those in the same turn, while the rest keep running. (In the web-admin run T4.2 needed only T3.2, but waited 7 min for T3.1.)
 
+**Manual end-to-end checks are steps too.** A browser checklist (D18-style: log in, walk each screen, 375 px, the demo mode) took the main session ~8 min after everything else was done. Give it its own step `by: subagent` (class `implement`, with the URLs, accounts and the checklist in `context:`), started as soon as what it walks is delivered — alongside the docs step and an early verification round, not after them. Its screenshots go to `evidence.mjs attach`. Only the servers it needs: start them once, in the background, and tell the subagent they are up.
+
 **Speed comes from the plan.** A subagent starts cold: without `context:` it spends most of its time and tokens re-reading the repo. Before `start`, write each step's `context:` from what you already explored — the files to open, the pattern to copy, the exact interfaces it uses and exposes (function signatures, types, routes, component props, test helpers) — and a `how:` concrete enough to type from. Split a step that would take a subagent more than ~5 min into steps with disjoint `files:`; the slowest step sets the pace of everything that waits on it.
 
 A **sequential stage** is the same with one step at a time (`--by main`, or one subagent).

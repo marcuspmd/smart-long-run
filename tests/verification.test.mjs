@@ -241,6 +241,63 @@ describe("incremental rounds (scope)", () => {
     assert.match(s.judge.find((j) => j.id === "D3").why, /src\/shared\/router\.ts/);
   });
 
+  it("early rounds judge delivered criteria during execution, never approve, and shrink the final round", async () => {
+    const { scope, readRounds } = await import("../scripts/verification.mjs");
+    const { check, seal } = await import("../scripts/guard.mjs");
+    q.writeState({ phase: "execution" });
+    seal(q.state);
+    fs.writeFileSync(path.join(q.state, "PLAN.md"), "# Plan\n\n## Stage 1 — screens · parallel\n" +
+      "- [x] T1.1 Dashboard (D1) | files: src/dashboard/** | by: subagent\n  - how: x\n" +
+      "- [x] T1.2 Fleet (D2) | files: src/fleet/** | by: subagent\n  - how: x\n" +
+      "- [~] T1.3 Audit (D3) | files: src/audit/** | by: subagent\n  - how: x\n" +
+      "## Stage 2 — e2e · sequential\n- [ ] T2.1 Browser (D4)\n  - how: x\n");
+    const e = scope(q.state, { early: true });
+    assert.equal(e.early, true);
+    assert.deepEqual(e.judge.map((j) => j.id), ["D1", "D2"], "only what is delivered and has files");
+    assert.deepEqual(e.pending, ["D3", "D4", "D5"]);
+    const r = record(q.state, "- D1: PASSED — ok\n- D2: FAILED — broken sort\n", { early: true });
+    assert.equal(r.rec.final, "REJECTED");
+    assert.equal(r.rec.early, true);
+    assert.match(fs.readFileSync(path.join(q.state, "STATE.md"), "utf8"), /phase: execution/, "an early round leaves the phase alone");
+    assert.match(fs.readFileSync(path.join(q.state, "DONE.md"), "utf8"), /\[!\] D2/);
+    // D2 fixed, D3 delivered: the next early round takes D2 and D3, carries D1
+    const f = path.join(q.state, "verification", "rounds.jsonl");
+    fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/"at":"[^"]+"/, `"at":"${ago(600).toISOString()}"`));
+    touch("src/fleet/a.ts");
+    fs.writeFileSync(path.join(q.state, "PLAN.md"), fs.readFileSync(path.join(q.state, "PLAN.md"), "utf8").replace("[~] T1.3", "[x] T1.3"));
+    const e2 = scope(q.state, { early: true });
+    assert.deepEqual(e2.judge.map((j) => j.id), ["D2", "D3"]);
+    assert.deepEqual(e2.carry.map((c) => c.id), ["D1"]);
+    const r2 = record(q.state, "- D2: PASSED — fixed\n- D3: PASSED — ok\n\n## Final verdict\nAPPROVED\n", { early: true });
+    assert.equal(r2.rec.final, "PARTIAL", "an early round never approves");
+    fs.writeFileSync(f, fs.readFileSync(f, "utf8").trim().split("\n").map((l, i) => i ? l.replace(/"at":"[^"]+"/, `"at":"${new Date(Date.now() + 5000).toISOString()}"`) : l).join("\n") + "\n");
+    // every criterion [x], but the last word is an early round: the guard holds DONE
+    fs.writeFileSync(path.join(q.state, "DONE.md"), fs.readFileSync(path.join(q.state, "DONE.md"), "utf8").replace(/\[[ !]\] D/g, "[x] D"));
+    const unrev = check(q.state).violations.find((v) => v.id === "unreviewed");
+    assert.match(unrev?.detail || "", /early one/);
+    // the final round judges only what the early rounds left
+    const fin = scope(q.state);
+    assert.equal(fin.full, false);
+    assert.deepEqual(fin.judge.map((j) => j.id), ["D4", "D5"]);
+    assert.equal(readRounds(q.state).length, 2);
+  });
+
+  it("CLI: scope --early marks when the round began; record --early keeps that time and clears the mark", () => {
+    q.writeState({ phase: "execution" });
+    fs.writeFileSync(path.join(q.state, "PLAN.md"), "# Plan\n\n## Stage 1 — screens · parallel\n- [x] T1.1 Dashboard (D1) | files: src/dashboard/** | by: subagent\n  - how: x\n");
+    const sc = q.run("verification.mjs", ["scope", q.state, "--early"]);
+    assert.match(sc.stdout, /early round 1 judges 3 delivered criteria[\s\S]*left for the final round[^\n]*D4, D5/);
+    const pend = path.join(q.state, "verification", "pending.json");
+    const started = JSON.parse(fs.readFileSync(pend, "utf8")).started;
+    const ans = path.join(q.root, "ans.md");
+    fs.writeFileSync(ans, "- D1: PASSED — ok\n- D2: PASSED — ok\n- D3: PASSED — ok\n");
+    const r = q.run("verification.mjs", ["record", q.state, "--early", "--file", ans]);
+    assert.equal(r.status, 0, r.stderr);
+    const rec = JSON.parse(fs.readFileSync(path.join(q.state, "verification", "rounds.jsonl"), "utf8").trim());
+    assert.deepEqual([rec.early, rec.final, rec.started], [true, "PARTIAL", started]);
+    assert.ok(!fs.existsSync(pend));
+  });
+
   it("warns when a criterion in scope is missing from the answer", async () => {
     assert.ok(record(q.state, round1).ok);
     backdate();

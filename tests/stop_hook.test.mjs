@@ -44,6 +44,15 @@ describe("Claude Code (Stop)", () => {
     fs.appendFileSync(tr, JSON.stringify({ type: "queue-operation", operation: "enqueue", content: "<task-notification>\n<task-id>a1b2c3</task-id>" }) + "\n");
     assert.equal(JSON.parse(run(["--env", "claude-code"], { ...payload(), transcript_path: tr })).decision, "block");
   });
+  it("still keeps the agent going while a subagent runs if another step is ready to start", () => {
+    p.register("s1");
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), "# Plan\n\n## Stage 1 — work · parallel\n" +
+      "- [ ] T1.1 Thing (D1) | by: subagent\n  - how: build it\n");
+    const tr = path.join(p.root, "main.jsonl");
+    fs.writeFileSync(tr, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { content: "Async agent launched successfully. agentId: v1" } }) + "\n");
+    const out = JSON.parse(run(["--env", "claude-code"], { ...payload(), transcript_path: tr }));
+    assert.equal(out.decision, "block");
+  });
   it("a background subagent silent for over an hour no longer holds the turn open", () => {
     const tr = path.join(p.root, "old.jsonl");
     fs.writeFileSync(tr, JSON.stringify({ type: "user", timestamp: "2026-01-01T00:00:00Z", message: { content: "Async agent launched successfully. agentId: zz9" } }) + "\n");

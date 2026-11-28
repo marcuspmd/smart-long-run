@@ -8,7 +8,7 @@
 | `SPEC.md` | goal, numbered requirements (R1…), out of scope, assumptions, context, environment, out-of-scope ideas | phase 1; afterwards only with user approval (except adding out-of-scope ideas) |
 | `DONE.md` | done criteria (D1…), each with *how to verify*, status and attempts | criteria: phase 1 (provisional ones may be corrected, see SKILL.md); status: phases 4–5 |
 | `PLAN.md` | stages (`parallel` / `sequential`) of steps T<n>.<k> linked to criteria, with how / check / done | phase 2 (`plan.mjs draft`, every mode); marks and `done:` lines by `plan.mjs start / done` in phase 3 |
-| `LOG.md` | append-only diary: attempts, failures, root-cause hypotheses, decisions, approach changes | always (append at the end) |
+| `LOG.md` | append-only diary: attempts, failures, root-cause hypotheses, decisions, approach changes | always — your entries with `log.mjs <state_dir> "<title>" "<body>"` (real clock); the scripts write their own |
 | `STATE.md` | resume pointer: run, phase, status, round, gate, budget, in progress, next step | before and after every significant step |
 | `REPORT.md` | final report | phase 6 |
 | `usage.json` | the sessions that own the run, phase snapshots, end mark — machine-written by `session.mjs`, `usage.mjs` and the stop hook | every checkpoint; never edit by hand |
@@ -142,7 +142,7 @@ Some entries are appended by the scripts themselves — do not write them by han
 
 ## REPORT.md
 
-See `assets/templates/REPORT.md`: status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, the `## Integrity` block from `guard.mjs check --markdown` and the `## Usage` block from `usage.mjs --markdown`.
+Write it with `node {baseDir}/scripts/report.mjs <state_dir>` (`--force` to regenerate, `--stdout` to preview): it fills every section the records hold and leaves `<fill…>` only for the summary sentence, "How to run it" and, if the status needs them, the blocker / pause notes — the stop hook does not let the run close while one is left. Layout (`assets/templates/REPORT.md`): status line first, then assumptions without gate / provisional criteria corrected, criteria table with evidence, deviations and disputed criteria, blocker or pause (if any), where the result is and how to verify it, the `## Integrity` block from `guard.mjs check --markdown` and the `## Usage` block from `usage.mjs --markdown`.
 
 ## Integrity — `guard.mjs`
 

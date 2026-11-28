@@ -35,7 +35,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
-import { fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
+import { SCRIPTS_DIR, fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
@@ -557,8 +557,10 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
   const report = isFile(rf) ? readText(rf).replace(/<!--[\s\S]*?-->/g, "") : "";
   const sec = report.match(/^##\s+(?:what was done|o que foi feito)\s*\n([\s\S]*?)(?=^##\s(?!#)|$(?![\s\S]))/im);
   if (!sec || sec[1].replace(/\s+/g, "").length < 40) {
-    gaps.push("REPORT.md has no \"What was done\" section — paste `plan.mjs report` (each step's delivery and the files changed)");
+    gaps.push("REPORT.md has no \"What was done\" section — run `report.mjs` (or paste `plan.mjs report`: each step's delivery and the files changed)");
   }
+  const fills = (report.match(/<fill[^>]*>/g) || []).length;
+  if (fills) gaps.push(`REPORT.md still has ${fills} <fill…> placeholder(s) — write the summary sentence and "How to run it" (the exact commands)`);
   if (u && Array.isArray(u.subagents) && u.tokens != null && SUBAGENT_PROVIDERS.has(provider)) {
     const spawned = u.subagents.length;
     let rounds = [];
@@ -799,6 +801,13 @@ function main(argv) {
           `Start them in this turn: \`plan.mjs start ${ids2.join(" ")}\` (one subagent each, launched together; the others keep running).`);
       }
       if (!a.files && !changed.length) console.log("[plan] ⚠ no changed files found (git) — pass --files a,b so the report says what was built");
+      // a stage just closed with work left: its criteria can be verified now, in the background, while the next stages run
+      const closed = parsePlan(d).stages.filter((st) => st.tasks.length && st.tasks.every((t) => t.status === "done") && st.tasks.some((t) => ids.includes(t.id)));
+      if (closed.length && p.total && p.done < p.total) {
+        const crit = [...new Set(closed.flatMap((st) => st.tasks.flatMap((t) => t.criteria)))];
+        console.log(`[plan] stage ${closed.map((st) => st.n).join(", ")} delivered${crit.length ? ` (${crit.join(", ")})` : ""}: start an early verification round in the background now — ` +
+          `\`node ${path.join(SCRIPTS_DIR, "verification.mjs")} scope ${d} --early\`, spawn the verifier on what it lists, keep executing (references/verifier.md)`);
+      }
       if (!p.total || p.done === p.total) {
         // the phase moves with the plan, so usage and the dashboard time verification from here, not from the report
         if (p.total && ["execution", "execução", "execucao", "rework"].includes(String(parseState(d).phase || "").toLowerCase())) {

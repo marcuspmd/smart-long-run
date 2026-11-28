@@ -355,7 +355,7 @@ const hhmm = (d, sec = false) => d ? d.toLocaleTimeString([], { hour: "2-digit",
 const dayTime = (d) => { if (!d) return ""; const today = new Date().toDateString() === d.toDateString(); return today ? hhmm(d, true) : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + hhmm(d); };
 const ago = (ms) => { const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}min` : `${Math.floor(s / 3600)}h`; };
 const statusCls = (st) => ({ DONE: "ok", IN_PROGRESS: "info", WAITING_USER: "warn", PARTIAL: "warn", BLOCKED: "bad", PAUSED: "warn" }[st] || "");
-const verdictCls = (v) => ({ PASSED: "ok", FAILED: "bad", NOT_VERIFIABLE: "warn", APPROVED: "ok", REJECTED: "bad" }[v] || "");
+const verdictCls = (v) => ({ PASSED: "ok", FAILED: "bad", NOT_VERIFIABLE: "warn", APPROVED: "ok", REJECTED: "bad", PARTIAL: "info" }[v] || "");
 const verdictTxt = (v) => String(v || "").replace("_", " ");
 const MARK = { passed: "✓", failed: "!", pending: "·", disputed: "?" };
 const ICON = { tool: "⚙︎", say: "💬", user: "👤", spawn: "◆" };
@@ -661,7 +661,7 @@ function timelineItems(d) {
   const items = [];
   for (const e of d.log) items.push({ kind: "log", at: toDate(e.at), title: e.title, body: e.body });
   for (const e of d.evidence) items.push({ kind: "verify", at: toDate(e.at), title: `${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} · ${e.duration_s}s — ${e.cmd}`, body: "", tail: e.tail, ok: e.exit === 0 });
-  for (const r of d.rounds) items.push({ kind: "rounds", at: toDate(r.at), title: `${T.round} ${r.round} · ${r.by}${r.model ? " (" + r.model + ")" : ""}: ${r.final}${r.failed.length ? " (" + r.failed.join(", ") + ")" : ""}`, round: r.round, ok: r.final === "APPROVED" });
+  for (const r of d.rounds) items.push({ kind: "rounds", at: toDate(r.at), title: `${T.round} ${r.round}${r.early ? " (early)" : ""} · ${r.by}${r.model ? " (" + r.model + ")" : ""}: ${r.final}${r.failed.length ? " (" + r.failed.join(", ") + ")" : ""}`, round: r.round, ok: r.final === "APPROVED" });
   for (const a of d.activity.agents) for (const e of a.events) if (e.kind === "spawn" || e.kind === "user")
     items.push({ kind: "spawns", at: new Date(e.ts), title: `${e.kind === "user" ? "👤" : "◆ " + e.name + (e.model ? " → " + e.model : "")} ${e.detail}`, body: "" });
   return items.filter((x) => x.at).sort((a, b) => b.at - a.at);
@@ -695,7 +695,7 @@ function verificationView(d) {
   const rows = d.criteria.map((c) => `<tr><th>${esc(c.id)}</th>${c.history.map((h) => `<td class="c ${h || "none"}" title="${esc(c.id)}: ${esc(h || "—")}">${h === "PASSED" ? "✓" : h === "FAILED" ? "✗" : h ? "?" : ""}</td>`).join("")}</tr>`).join("");
   return `<div class="grid2" style="grid-template-columns:auto minmax(0,1fr)">
     <div class="card"><h2>${T.verdict}</h2><table class="matrix">${head}${rows}</table></div>
-    <div class="card"><div class="rounds">${d.rounds.map((r) => `<button data-round="${r.round}" class="${r.round === sel.round ? "on" : ""}">${T.round} ${r.round} · <span class="pill ${verdictCls(r.final)}">${esc(r.final)}</span></button>`).join("")}</div>
+    <div class="card"><div class="rounds">${d.rounds.map((r) => `<button data-round="${r.round}" class="${r.round === sel.round ? "on" : ""}">${T.round} ${r.round}${r.early ? " · early" : ""} · <span class="pill ${verdictCls(r.final)}">${esc(r.final)}</span></button>`).join("")}</div>
       <div class="muted small">${esc(sel.by)}${sel.model ? " · " + esc(sel.model) : ""} · ${esc(dayTime(toDate(sel.at)))} · <code>${esc(sel.file)}</code></div>${md(sel.text || "")}</div></div>`;
 }
 

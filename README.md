@@ -107,10 +107,11 @@ bash scripts/install-commands.sh # Claude Code / Gemini CLI: /long-run and /gril
 1. Contract: REQUEST (verbatim) → SPEC (R1…) → DONE (D1…, each with how to verify, what it waits for)  →  one gate with the user
    (the contract is sealed here: request, approved criteria, the project's test files)
 2. Plan in stages (plan.mjs draft): parallel stages (independent, disjoint files) and sequential ones, mixed in dependency order; every step detailed (how / check)
-3. Execution stage by stage: a parallel stage = one subagent per step, same turn · plan.mjs start / done records each step, what it built and the % done
-4. Verification: verify.mjs runs the command criteria · independent verifier · re-read of the request · guard.mjs check
+3. Execution stage by stage: a parallel stage = one subagent per step, same turn (the turn ends while they run; each completion wakes the agent) · plan.mjs start / done records each step, what it built and the % done
+   · a delivered stage gets an early verification round in the background while the next stages run
+4. Verification: verify.mjs runs the command criteria · independent verifier (final round: only what early rounds left or what changed) · re-read of the request · guard.mjs check
 5. Rework with root-cause hypotheses · change of approach after 3 failures · BLOCKED after 5 rounds
-6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · integrity and usage blocks · learnings → project memory
+6. Report (DONE | PARTIAL | BLOCKED | PAUSED) written by report.mjs from the records · integrity and usage blocks · learnings → project memory
    (after every step: budget check — 80% → wrap up, 100% → PAUSED)
 ```
 
@@ -180,6 +181,8 @@ Each criterion may say what it waits for and which files its work touches:
 ```bash
 node scripts/plan.mjs              # steps 4/16 (25%) · stage 2/8 parallel · now: T2.1, T2.2 · next: T2.3
 node scripts/plan.mjs report       # "What was done": every step's delivery + files changed since the gate
+node scripts/report.mjs            # REPORT.md from the records; leaves <fill…> only for the summary and "How to run it"
+node scripts/log.mjs "decision: X" "why"   # a LOG.md entry stamped with the real clock
 node scripts/waves.mjs --stages    # the whole schedule: 1 sequential D13 · 2 parallel D3 + D12 · …
 node scripts/waves.mjs             # done · ready · waiting (D4 ← D3) · next batch: D3 + D5 + D8
 ```
@@ -190,6 +193,8 @@ The next batch is up to `parallel: N` (`resources.mjs`) ready criteria whose fil
 
 ```bash
 node scripts/verify.mjs            # run every criterion whose verify starts with a `command`; record the result
+node scripts/verify.mjs --lint     # before the gate: every command criterion parses (no backtick inside, quotes balanced)
+node scripts/verification.mjs scope --early   # during execution: delivered criteria an early verifier round can judge now
 node scripts/guard.mjs check       # exit 3 on a blocking finding
 node scripts/guard.mjs ack <id> --reason "R2 changed what this test must assert"
 ```

@@ -148,7 +148,7 @@ const intOr = (v, dflt) => {
 };
 
 /** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
-export function decide(d, session, base) {
+export function decide(d, session, base, { background = 0 } = {}) {
   const meta = loadMeta(d);
   if (addSession(meta, session)) saveMeta(d, meta); // remember where this session's transcript is
   try {
@@ -204,6 +204,8 @@ export function decide(d, session, base) {
   }
 
   // IN_PROGRESS (or anything that is not a final status)
+  // subagents of this session still running and nothing else ready to start: their completion wakes the agent
+  if (background && !(s.plan?.ready || []).some((t) => t.status === "pending")) return null;
   const maxNoProgress = intOr(process.env.LONGRUN_MAX_CONTINUES ?? cfgGet("limits.max_hook_continues", base, null), 30);
   const maxTotal = intOr(process.env.LONGRUN_MAX_CONTINUES_TOTAL ?? cfgGet("limits.max_hook_continues_total", base, null), 200);
   const sig = `${s.status}|${s.phase}|${s.criteria.passed}|${s.plan_tasks_done}|${s.plan?.active ?? 0}`;
@@ -288,11 +290,11 @@ export function main(argv = process.argv.slice(2)) {
   const n = normalize(payload, envFlag);
   let reason = null;
   try {
-    if (n.env === "claude-code" && runningBackgroundAgents(n.transcript).length) n.pass = true;
     if (!n.pass) {
       const session = { id: n.sessionId, provider: n.provider, transcript: n.transcript };
       const d = ownedRun(n.base, session);
-      if (d) reason = decide(d, session, n.base);
+      const background = n.env === "claude-code" ? runningBackgroundAgents(n.transcript).length : 0;
+      if (d) reason = decide(d, session, n.base, { background });
     }
   } catch {
     reason = null; // a broken hook must never trap the agent
