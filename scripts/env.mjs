@@ -135,6 +135,19 @@ export function liveHookScripts(file, root) {
 
 const stopHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /stop-hook\.mjs$/.test(s)));
 
+/** The agents whose PreToolUse hook can tell a subagent's write from the main session's (install-hook.sh installs it). */
+export const GUARD_ENVS = new Set(["claude-code", "antigravity", "codex"]);
+export const editGuardInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /edit-guard\.mjs$/.test(s)));
+
+/**
+ * The hooks this agent should have and does not: a stop hook installed by an older version comes without the
+ * edit guard, and then nothing keeps the main session from doing the parallel steps itself.
+ */
+export function missingHooks(root, env) {
+  if (!stopHookInstalled(root, env)) return [];
+  return GUARD_ENVS.has(env) && !editGuardInstalled(root, env) ? ["edit guard (PreToolUse)"] : [];
+}
+
 
 /** key: adapters.<key> · name: protocol file · command: the slash command install-commands.sh writes */
 function adapter(root, env, key, name, command) {
@@ -203,8 +216,11 @@ export function describe(root = null, environ = process.env) {
     warnings: modelWarnings(env, mdl),
   };
   const hook = stopHookInstalled(root, env);
+  const missing = missingHooks(root, env);
+  if (missing.length) info.warnings.push(`the ${missing.join(", ")} is NOT installed (hooks from an older version): the main session can write the files ` +
+    "of parallel steps itself — run `bash scripts/install-hook.sh` again and start a new session");
   const hooked = (event) => hook
-    ? `${event} hook installed — holds the session that owns the run while it is IN_PROGRESS`
+    ? `${event} hook installed — holds the session that owns the run while it is IN_PROGRESS${missing.length ? `; ${missing.join(", ")} MISSING` : ""}`
     : `${event} hook NOT installed — offer \`bash scripts/install-hook.sh\` for unattended or multi-hour runs`;
   if (env === "claude-code") {
     info.subagents = "Agent tool — pass `model` from models.* (haiku | sonnet | opus | fable); inherit = omit it";

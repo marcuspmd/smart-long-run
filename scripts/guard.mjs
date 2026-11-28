@@ -42,6 +42,7 @@ export const LOCK_FILE = "contract.lock.json";
 export const EVIDENCE_FILE = "evidence.jsonl";
 export const DEFAULT_PROTECTED = ["**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.*", "**/*Test.*", "**/*Tests.*",
   "**/tests/**", "**/test/**", "**/__tests__/**", "**/spec/**"];
+const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\//;
 const IGNORE_DIRS = new Set([".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".longrun"]);
 const SKIP_RE = new RegExp([
   String.raw`\b(?:it|test|describe|context|suite)\.(?:skip|only|todo)\s*\(`,
@@ -119,7 +120,7 @@ function walkProtected(root, isProtected, skipDir) {
     for (const e of entries) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!IGNORE_DIRS.has(e.name) && path.join(dir, e.name) !== skipDir) visit(path.join(dir, e.name), r);
+        if (!IGNORE_DIRS.has(e.name) && !TOOLING.test(`${r}/`) && path.join(dir, e.name) !== skipDir) visit(path.join(dir, e.name), r);
       } else if (e.isFile() && isProtected(r)) out.push(r);
     }
   };
@@ -134,7 +135,7 @@ function baseline(root, stateBase, globs) {
     // files that already differ from HEAD at the gate are not the run's doing: remember their content
     const dirty = {};
     for (const p of lines(git(root, ["ls-files", "-m", "-d", "-o", "--exclude-standard"]).out)) {
-      if (isProtected(p)) dirty[p] = fileSha(path.join(root, p));
+      if (isProtected(p) && !TOOLING.test(p)) dirty[p] = fileSha(path.join(root, p));
     }
     return { kind: "git", head: head.out.trim(), dirty };
   }
@@ -270,7 +271,8 @@ function projectFindings(root, lock, d) {
   const out = [];
   const isProtected = matcher(lock.protected?.length ? lock.protected : DEFAULT_PROTECTED);
   const b = lock.baseline || {};
-  const inState = (p) => resolvePath(path.join(root, p)).startsWith(stateBase(d, root) + path.sep);
+  // the run's state and the agents' own folders (an installed skill and its tests, hooks, memory) are not the project's code
+  const inState = (p) => TOOLING.test(p) || resolvePath(path.join(root, p)).startsWith(stateBase(d, root) + path.sep);
   const changed = (p, how) => out.push({ id: `protected:${p}`, kind: "protected", detail: `test file ${how} since the gate` });
   const skip = (p, { n, sample }, how) => n && out.push({ id: `skip:${p}`, kind: "skip", detail: `${n} skip/only marker(s) ${how}: ${sample}` });
 

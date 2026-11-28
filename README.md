@@ -328,15 +328,37 @@ Lifecycle hooks that call review skills (`smart-plan-review`, `smart-code-review
 
 ## Tests and evals
 
-**Script tests** (Node.js built-in runner, no dependencies) — 261 tests: session ownership, the stop hook's protocol for each agent, the token readers, who really did each step and judged each round (subagents matched from the transcripts), the integrity guard, budgets, installers.
+Three ways to see what a change does, from seconds to minutes — none of them needs an hour-long run.
+
+**Simulated runs** (`evals/simulate.mjs`, ~8 s for all) — a scripted agent drives the real scripts and hooks end to end with no model: `plan.mjs` draft/start/done, file writes through `edit-guard.mjs` in each agent's own PreToolUse payload, subagents and verifiers written as that agent's real transcript files, `verify.mjs`, `verification.mjs`, `report.mjs` and the stop hook in its Stop payload — on Claude Code, Antigravity, Codex and Gemini CLI. Besides the happy path, the scenarios replay what real runs did wrong: the main session doing the parallel steps itself, a self-check at the end, a verifier round with no verifier, repeated `start`/`done`, the contract sealed before the gate, hooks from an older version without the edit guard.
+
+```bash
+node evals/simulate.mjs                       # every scenario × every agent, one line each
+node evals/simulate.mjs self-check-at-the-end --agent antigravity --verbose   # what the skill answered at each step
+node evals/simulate.mjs --list
+SIM_SCRIPTS=/path/to/other/checkout/scripts node evals/simulate.mjs           # the same scenarios against another version
+```
+
+**Audit a real run** (`scripts/audit.mjs`, < 1 s) — applies the current rules to a run already done or still going, from its files and its agent's transcripts: the subagent behind every `by: subagent` step, who judged each verification round, repeated LOG entries, the lock against the gate, and whether the stop hook would accept DONE (and every reason it would not). Read-only. Change a script, audit the same run again.
+
+```bash
+node scripts/audit.mjs .longrun/web-admin     # one run (exit 3 when a DONE run would be held)
+node scripts/audit.mjs --all --json
+```
+
+**Script tests** (Node.js built-in runner, no dependencies) — 262 tests, the simulated runs included: session ownership, the stop hook's protocol for each agent, the token readers, who really did each step and judged each round (subagents matched from the transcripts), the integrity guard, budgets, installers.
 
 ```bash
 node --test tests/*.test.mjs
 ```
 
-**Evals** — `evals/` has 9 cases: the five the skill was developed with (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests) and four about what the name promises — resuming after a session died (and left a test switched off), pausing on the budget, resuming a paused run, and working next to another session's run.
+**Evals** — `evals/` has 12 cases, among them the five the skill was developed with (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests), what the name promises — resuming after a session died (and left a test switched off), pausing on the budget, resuming a paused run, working next to another session's run — and parallel work by subagents (`four-subagents-in-parallel`, `independent-criteria-in-parallel`, the short `parallel-smoke`).
+
+`parallel-smoke` is the short one with a real agent (a few minutes): three tiny independent modules, so a run still goes through every mechanism — a parallel stage by subagents, a verifier round, the report — and graders of `type: audit` check what `audit.mjs` says about it (steps confirmed, an independent closing round, no repeated entries, DONE accepted).
 
 ```bash
+node evals/run.mjs parallel-smoke --agent agy  # Antigravity, ~5 min
+node evals/run.mjs parallel-smoke --arms with  # Claude Code
 node evals/run.mjs
 node evals/run.mjs --runs 3 --model auto
 node evals/run.mjs <case> --agent agy    # Antigravity (with-skill only — it cannot unload an installed skill)

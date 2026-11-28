@@ -14,7 +14,7 @@
  *   2. with-skill arm: installs the stop hook in that workspace, and loads THIS checkout of the skill
  *      (Claude Code: --plugin-dir; Antigravity: a preamble pointing at its SKILL.md),
  *   3. runs the agent headless (`claude -p` / `agy -p`), auto-approving tools inside the workspace,
- *   4. scores the graders: regex and file_exists here; `llm` graders by one call to a judge model that
+ *   4. scores the graders: regex, file_exists and audit (scripts/audit.mjs --all --json: one of its checks) here; `llm` graders by one call to a judge model that
  *      sees the rubric plus the final message — and, for `focus: trace`, a condensed trace (what the agent
  *      ran and wrote, and what came back) and the state of the workspace files (unchanged / modified / new,
  *      with the content of the ones the agent touched),
@@ -252,6 +252,19 @@ async function grade(g, ws, before, res, opts) {
     if (text === null) return { pass: false, note: "file missing" };
     const found = new RegExp(meta.pattern, meta.flags || "").test(text);
     return { pass: meta.match === "not_contains" ? !found : found };
+  }
+  if (meta.type === "audit") { // the skill's own audit of the run(s) in the workspace: one boolean of its `checks`, or status_done
+    const r = spawnSync(process.execPath, [path.join(SKILL, "scripts", "audit.mjs"), "--all", "--json"], { cwd: ws, env: cleanEnv(), encoding: "utf8" });
+    let runs;
+    try {
+      runs = [JSON.parse(r.stdout)].flat();
+    } catch {
+      return { pass: false, note: `audit gave no JSON: ${clip(r.stdout + r.stderr, 200)}` };
+    }
+    const run = runs.find((x) => !meta.run || x.run === meta.run);
+    if (!run) return { pass: false, note: `no run${meta.run ? ` "${meta.run}"` : ""} in the workspace` };
+    const v = meta.check === "status_done" ? run.status === "DONE" : run.checks?.[meta.check];
+    return { pass: v === true, note: v === true ? "" : clip(`${meta.check} = ${v} · ${(run.hold || []).join("; ")}`, 400) };
   }
   if (meta.type === "llm") {
     const t = res.trace;

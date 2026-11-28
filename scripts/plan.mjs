@@ -251,6 +251,9 @@ export function setStateSections(d, sections, keys = {}) {
 }
 
 const STARTS = ".plan-starts.json";
+/** When `plan.mjs start` last started each step (ms), read-only. */
+export const stepStarts = (d) => starts(d);
+
 function starts(d, upd = null) {
   const f = path.join(d, STARTS);
   let o = {};
@@ -632,7 +635,9 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
           "run them as subagents launched together (plan.mjs start prints the briefs); \"small\" or \"overhead\" is not a reason to skip it");
       }
     }
-    const weak = devs.filter((x) => !x.valid);
+    // only the deviations about who runs the work count here; "Deviation: the script now takes a name" is about the code
+    const ABOUT_RUNNING = /\bstage\b|main session|subagent|parallel|self-check|\bT\d+(\.\d+)+\b|etapa|sess[aã]o principal|subagente|paralel|autoverifica/i;
+    const weak = devs.filter((x) => !x.valid && ABOUT_RUNNING.test(x.text));
     if (weak.length) gaps.push(`deviation(s) with a reason that does not justify skipping subagents: ${weak.map((x) => `"${short(x.why, 60)}"`).join("; ")}`);
   }
   const rf = path.join(d, "REPORT.md");

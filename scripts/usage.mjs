@@ -35,8 +35,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
-import { resolveEnvironment } from "./env.mjs";
-import { fmtLocal, isFile, isMain, isoLocal, readText } from "./lib.mjs";
+import { missingHooks, resolveEnvironment } from "./env.mjs";
+import { SCRIPTS_DIR, fmtLocal, isFile, isMain, isoLocal, readText } from "./lib.mjs";
 import { PROVIDERS, providerOf } from "./providers/index.mjs";
 import { ENV_PROVIDER, PROVIDER_NAMES, addSession, attach, bindFromTranscript, currentSession, hasSession, loadMeta, saveMeta } from "./session.mjs";
 import { findStateDir } from "./statedir.mjs";
@@ -579,6 +579,10 @@ async function main(argv) {
     console.log(checkLine(r));
     try {
       for (const x of (await import("./waves.mjs")).planWarnings(d)) console.log(`WARNING: ${x}`);
+      // hooks installed by an older version: the stop hook alone lets the main session do the parallel work itself
+      const root = projectRoot(d);
+      const missing = missingHooks(root, resolveEnvironment(root)[0]);
+      if (missing.length) console.log(`WARNING: the ${missing.join(", ")} is not installed — \`bash ${path.join(SCRIPTS_DIR, "install-hook.sh")}\`, then start a new session`);
     } catch {
       /* scheduling hints never break the budget check */
     }

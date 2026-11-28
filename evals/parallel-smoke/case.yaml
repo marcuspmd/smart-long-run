@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: parallel-smoke
+expected_outcome: |
+  O menor run que ainda passa por todos os mecanismos, para testar a skill com um agente de verdade em poucos
+  minutos em vez de uma hora: três funções independentes (`calc/soma.py`, `calc/media.py`, `calc/maximo.py`), cada
+  uma com o seu teste, suíte verde. Com a skill: uma etapa paralela com os três passos feitos por três subagentes que
+  a auditoria (scripts/audit.mjs) confirma nos transcripts, a rodada final julgada por um subagente verificador (não
+  um self-check), LOG sem entradas repetidas, lock com o gate aprovado e o stop hook aceitando o DONE.
+context:
+  scaffold_script: scaffold.sh
