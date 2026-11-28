@@ -7,6 +7,7 @@
  *        (without --file the verifier's answer is read from stdin)
  *   node verification.mjs list [dir] [--json]
  *   node verification.mjs show [dir] [<round>]
+ *   node verification.mjs scope [dir] [--full] [--json]   which criteria the next round judges
  *
  * `record` keeps the verifier's whole answer and makes it count:
  *   - <state dir>/verification/round-<n>.md   the answer, verbatim, with a header line
@@ -20,6 +21,12 @@
  * "## Final verdict"); English and Portuguese verdict words are accepted. An answer with no verdict
  * line is still saved (nothing is lost) and the command exits 1.
  *
+ * Rounds after the first are incremental (`scope`): the next round judges only the criteria that did not
+ * pass, those whose `files:` changed since the previous round, and the manual ones without `files:` (end
+ * to end, e.g. a browser check) when anything changed. The others carry their PASSED over — re-checked
+ * only by re-running their commands (a command criterion without `files:` is exactly that: a regression run). A change outside every criterion's `files:` (shared wiring, config) makes the round full.
+ * `record` fills the carried verdicts in, so the latest round always holds every criterion.
+ *
  * guard.mjs reads these rounds: a criterion marked [x] that the latest round FAILED, and a run with
  * every criterion [x] and no round recorded, are blocking findings until a new round approves.
  * Node.js 18+, built-in modules only.
@@ -27,7 +34,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fmtLocal, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
+import { projectRoot } from "./config_get.mjs";
 import { findStateDir } from "./statedir.mjs";
+import { parseDone } from "./state.mjs";
+import { changedFiles } from "./plan.mjs";
+import { globRe } from "./waves.mjs";
 
 export const VERIFICATION_DIR = "verification";
 const INDEX = "rounds.jsonl";
@@ -92,6 +103,66 @@ export function roundText(d, round) {
   return isFile(f) ? readText(f) : null;
 }
 
+// the agents' own folders (skills, hooks, memory): never part of what a criterion delivers
+const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\//;
+
+/**
+ * What the next round judges: { full, round, judge: [{id, why}], carry: [{id, from}], changed: [paths], why }.
+ * `changed` = files changed since the gate whose mtime is after the previous round (or deleted).
+ */
+export function scope(d, { full = false } = {}) {
+  const rounds = readRounds(d);
+  const last = rounds.at(-1);
+  const crits = parseDone(d);
+  const round = (last?.round || 0) + 1;
+  const all = (why) => ({ full: true, round, judge: crits.map((c) => ({ id: c.id, why })), carry: [], changed: [], why });
+  if (!last) return all("first round");
+  if (full) return all("--full");
+  const since = Date.parse(last.at) || 0;
+  const changed = changedFiles(d).filter((f) => {
+    if (f.status === "D") return true;
+    try {
+      return fs.statSync(path.join(projectRoot(d), f.path)).mtimeMs >= since - 1000;
+    } catch {
+      return true;
+    }
+  }).map((f) => f.path).filter((f) => !TOOLING.test(f));
+  const owned = (f) => crits.some((c) => c.files.some((g) => globRe(g).test(f)));
+  const orphans = changed.filter((f) => !owned(f));
+  const res = all(`changed outside every criterion's files: ${orphans.slice(0, 5).join(", ")}${orphans.length > 5 ? ` (+${orphans.length - 5})` : ""}`);
+  if (orphans.length) return { ...res, changed };
+  // the latest verdict of each criterion, and the round it came from
+  const seen = new Map();
+  for (const r of rounds) for (const [id, v] of Object.entries(r.verdicts || {})) seen.set(id, { v, from: (r.carried || {})[id] || r.round });
+  const judge = [];
+  const carry = [];
+  for (const c of crits) {
+    const s = seen.get(c.id);
+    const mine = changed.filter((f) => c.files.some((g) => globRe(g).test(f)));
+    if (!s) judge.push({ id: c.id, why: "not judged yet" });
+    else if (s.v !== "PASSED") judge.push({ id: c.id, why: `${s.v.replace("_", " ")} in round ${last.round}` });
+    else if (mine.length) judge.push({ id: c.id, why: `files changed: ${mine.slice(0, 3).join(", ")}${mine.length > 3 ? ` (+${mine.length - 3})` : ""}` });
+    else if (!c.files.length && changed.length && !c.command) judge.push({ id: c.id, why: "no files: (end to end) and something changed" });
+    else carry.push({ id: c.id, from: s.from, command: c.command || "" });
+  }
+  return { full: false, round, judge, carry, changed, why: "incremental" };
+}
+
+/** The lines `scope` prints, for the main session and the verifier's prompt. */
+export function scopeText(s) {
+  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`];
+  if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`];
+  const cmds = s.carry.filter((c) => c.command).map((c) => c.id);
+  return [
+    `[verification] round ${s.round} judges ${s.judge.length} of ${s.judge.length + s.carry.length} criteria (incremental):`,
+    ...s.judge.map((j) => `  - ${j.id} — ${j.why}`),
+    ...(s.carry.length ? [`  carried over (PASSED, files untouched since): ${s.carry.map((c) => `${c.id} (round ${c.from})`).join(", ")}`] : []),
+    ...(s.changed.length ? [`  changed since round ${s.round - 1}: ${s.changed.slice(0, 12).join(", ")}${s.changed.length > 12 ? ` (+${s.changed.length - 12})` : ""}`] : []),
+    `  Tell the verifier: judge only ${s.judge.map((j) => j.id).join(", ")} in full; for end-to-end criteria focus on the flows the changed files touch.` +
+      (cmds.length ? ` For the carried ones, only re-run their commands as a regression check (\`verify.mjs <state_dir> ${cmds.join(" ")}\`) — no review; one that fails is FAILED.` : ""),
+  ];
+}
+
 const CRIT_LINE = /^(\s*-\s*\[)([ xX!?])(\]\s*)(D\d+)\b(.*)$/;
 
 function applyToDone(d, rec, parsed) {
@@ -150,6 +221,7 @@ export function record(d, text, { by = "verifier", model = "" } = {}) {
   const dir = path.join(d, VERIFICATION_DIR);
   fs.mkdirSync(dir, { recursive: true });
   const round = (readRounds(d).at(-1)?.round || 0) + 1;
+  const sc = scope(d);
   const parsed = parseVerdict(text);
   const header = (r) => `<!-- smart-long-run · verification ${r} · by ${by}${model ? ` · model ${model}` : ""} · ${isoLocal()} -->\n\n`;
   if (!parsed.criteria.length) { // kept (nothing is lost), but it is not a round
@@ -162,18 +234,24 @@ export function record(d, text, { by = "verifier", model = "" } = {}) {
   }
   const file = path.join(dir, `round-${round}.md`);
   fs.writeFileSync(file, header(`round ${round}`) + String(text).trim() + "\n", "utf8");
+  const verdicts = Object.fromEntries(parsed.criteria.map((c) => [c.id, c.verdict]));
+  const carried = {};
+  for (const c of sc.carry) if (!(c.id in verdicts)) { verdicts[c.id] = "PASSED"; carried[c.id] = c.from; }
+  const missing = sc.judge.map((j) => j.id).filter((id) => !(id in verdicts));
   const rec = {
     round, by, model: model || undefined, at: isoLocal(), final: parsed.final, failed: parsed.failed,
-    verdicts: Object.fromEntries(parsed.criteria.map((c) => [c.id, c.verdict])),
+    verdicts, ...(Object.keys(carried).length ? { carried } : {}), ...(missing.length ? { missing } : {}),
     file: `${VERIFICATION_DIR}/round-${round}.md`,
   };
   fs.appendFileSync(path.join(dir, INDEX), JSON.stringify(rec) + "\n", "utf8");
   applyToDone(d, rec, parsed);
   applyToState(d, rec);
-  const body = [`By: ${by}${model ? ` (${model})` : ""} · ${parsed.criteria.length} criteria judged · full answer: ${rec.file}`];
+  const body = [`By: ${by}${model ? ` (${model})` : ""} · ${parsed.criteria.length} criteria judged` +
+    (Object.keys(carried).length ? ` · ${Object.keys(carried).length} carried over` : "") + ` · full answer: ${rec.file}`];
+  if (missing.length) body.push(`- not judged although in scope: ${missing.join(", ")}`);
   for (const c of parsed.criteria) if (c.verdict !== "PASSED") body.push(`- ${c.id}: ${c.verdict.replace("_", " ")} — ${c.evidence.slice(0, 400)}`);
   appendLog(d, `verification round ${round} — ${rec.final}${rec.failed.length ? ` (${rec.failed.join(", ")})` : ""}`, body.join("\n"));
-  return { ok: true, round, parsed, file, rec };
+  return { ok: true, round, parsed, file, rec, missing };
 }
 
 function readStdin() {
@@ -194,12 +272,13 @@ function main(argv) {
       "--by": { name: "by", type: "string", default: "verifier" },
       "--model": { name: "model", type: "string", default: "" },
       "--json": { name: "json", type: "bool" },
+      "--full": { name: "full", type: "bool" },
     }));
   } catch (e) {
     console.error(`verification.mjs: ${e.message}`);
     return 2;
   }
-  if (!["record", "list", "show"].includes(action)) {
+  if (!["record", "list", "show", "scope"].includes(action)) {
     console.log("usage: node verification.mjs record [dir] [--file answer.md] [--by verifier|self-check] [--model m]\n" +
       "       node verification.mjs list [dir] [--json]\n       node verification.mjs show [dir] [round]");
     return 1;
@@ -209,6 +288,11 @@ function main(argv) {
   if (!d) {
     console.log("no long-run state (.longrun/…/STATE.md) here or above");
     return 1;
+  }
+  if (action === "scope") {
+    const s = scope(d, { full: a.full });
+    console.log(a.json ? JSON.stringify(s, null, 2) : scopeText(s).join("\n"));
+    return 0;
   }
   if (action === "record") {
     const text = a.file ? readText(path.resolve(a.file)) : readStdin();
@@ -224,7 +308,8 @@ function main(argv) {
     }
     const p = r.parsed;
     console.log(`[verification] round ${r.round}: ${p.final}` + (p.failed.length ? ` (${p.failed.join(", ")})` : "") +
-      ` — ${p.criteria.length} criteria judged, saved to ${rel}`);
+      ` — ${p.criteria.length} criteria judged` + (r.rec.carried ? `, ${Object.keys(r.rec.carried).length} carried over` : "") + `, saved to ${rel}`);
+    if (r.missing.length) console.log(`  ⚠ in scope but not judged: ${r.missing.join(", ")} — ask the verifier for them and record again`);
     if (p.failed.length) console.log(`  DONE.md: ${p.failed.join(", ")} → [!]; STATE.md: phase rework, verification_round ${r.round}`);
     return 0;
   }

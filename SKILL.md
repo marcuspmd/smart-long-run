@@ -102,8 +102,8 @@ Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (fa
 
 When every step is done, verify **all** criteria, not only the last ones.
 
-1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion; do the manual ones yourself. Evidence goes next to each criterion in `DONE.md`.
-2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report` and `guard.mjs check` — never `LOG.md`. It opens the built code/output: a green test on a stub is not a pass. No subagents: the self-check in that file. **Record every answer in full:** `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer>`; no approved round → the guard holds `DONE`.
+1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion; do the manual ones yourself.
+2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report`, `guard.mjs check` and, from round 2, `verification.mjs scope` (only what failed or changed) — never `LOG.md`. It opens the built code/output: a green test on a stub is not a pass. No subagents: the self-check in that file. **Record every answer in full:** `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer>`; no approved round → the guard holds `DONE`.
 3. Re-read `REQUEST.md` sentence by sentence against the delivered result (not against SPEC).
 4. `node {baseDir}/scripts/guard.mjs check <state_dir>` must be clean. A test that legitimately had to change gets `guard.mjs ack <id> --reason "…"` and stays in the report; everything else gets fixed.
 

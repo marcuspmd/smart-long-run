@@ -170,3 +170,70 @@ describe("dashboard.mjs", () => {
     }
   });
 });
+
+describe("incremental rounds (scope)", () => {
+  let q;
+  const ago = (s) => new Date(Date.now() - s * 1000);
+  const touch = (rel, when = new Date()) => { q.write(rel, "x\n"); fs.utimesSync(path.join(q.root, rel), when, when); };
+  beforeEach(async () => {
+    const { spawnSync } = await import("node:child_process");
+    q = project();
+    q.writeState({ phase: "verification" });
+    fs.writeFileSync(path.join(q.state, "LOG.md"), "# Log\n");
+    fs.writeFileSync(path.join(q.state, "DONE.md"), "# Done criteria\n\n## Task-specific\n" +
+      "- [x] D1 — dashboard | verify: `node -e 0` | files: src/dashboard/** | attempts: 0\n" +
+      "- [x] D2 — fleet | verify: `node -e 0` | files: src/fleet/** | attempts: 0\n" +
+      "- [x] D3 — audit | verify: open it | files: src/audit/** | attempts: 0\n" +
+      "- [x] D4 — browser end to end | verify: manual with Chrome | attempts: 0\n" +
+      "- [x] D5 — nothing broken | verify: `node -e 0` | attempts: 0\n\n## Independent verification\n");
+    for (const d of ["dashboard", "fleet", "audit"]) touch(`src/${d}/a.ts`, ago(3600));
+    spawnSync("git", ["init", "-q"], { cwd: q.root });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"], { cwd: q.root });
+  });
+  afterEach(() => q.cleanup());
+
+  const round1 = "- D1: FAILED — wrong total\n- D2: PASSED — ok\n- D3: PASSED — ok\n- D4: PASSED — ok\n- D5: PASSED — ok\n\n## Final verdict\nREJECTED (D1)\n";
+  // rounds are stamped by the second: backdate round 1 so the rework that follows is after it
+  const backdate = () => {
+    const f = path.join(q.state, "verification", "rounds.jsonl");
+    fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/"at":"[^"]+"/, `"at":"${ago(600).toISOString()}"`));
+  };
+
+  it("judges everything in round 1, then only what failed, what the rework touched and the manual end-to-end checks", async () => {
+    const { scope, scopeText } = await import("../scripts/verification.mjs");
+    assert.equal(scope(q.state).full, true);
+    assert.ok(record(q.state, round1).ok);
+    backdate();
+    touch("src/dashboard/a.ts");
+    const s = scope(q.state);
+    assert.equal(s.full, false);
+    assert.deepEqual(s.judge.map((j) => j.id), ["D1", "D4"], "D1 failed and changed; D4 is a manual end-to-end check");
+    assert.deepEqual(s.carry.map((c) => c.id), ["D2", "D3", "D5"]);
+    assert.match(scopeText(s).join("\n"), /judges 2 of 5[\s\S]*verify\.mjs <state_dir> D2 D5/, "carried commands are re-run, not reviewed");
+    const r = record(q.state, "- D1: PASSED — fixed\n- D4: PASSED — ok\n\n## Final verdict\nAPPROVED\n");
+    assert.equal(r.rec.final, "APPROVED");
+    assert.deepEqual(Object.keys(r.rec.verdicts).sort(), ["D1", "D2", "D3", "D4", "D5"], "the latest round holds every criterion");
+    assert.deepEqual(r.rec.carried, { D2: 1, D3: 1, D5: 1 });
+    assert.equal(r.rec.verdicts.D1, "PASSED", "guard.mjs reads the latest round: D1 no longer rejected");
+  });
+
+  it("a change outside every criterion's files makes the round full; --full forces one", async () => {
+    const { scope } = await import("../scripts/verification.mjs");
+    assert.ok(record(q.state, round1).ok);
+    backdate();
+    assert.equal(scope(q.state, { full: true }).full, true);
+    touch("src/shared/router.ts");
+    const s = scope(q.state);
+    assert.equal(s.full, true);
+    assert.match(s.why, /src\/shared\/router\.ts/);
+  });
+
+  it("warns when a criterion in scope is missing from the answer", async () => {
+    assert.ok(record(q.state, round1).ok);
+    backdate();
+    touch("src/fleet/a.ts");
+    const r = record(q.state, "- D1: PASSED — fixed\n\n## Final verdict\nAPPROVED\n");
+    assert.deepEqual(r.missing, ["D2", "D4"]);
+    assert.match(q.read(".longrun/LOG.md"), /not judged although in scope: D2, D4/);
+  });
+});

@@ -2,6 +2,8 @@
 
 Use this prompt when spawning a subagent in phase 4, with the model `env.mjs` prints for `verifier` (never weaker than the model that did the work), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
 
+**From the second round on, pass the scope.** `node {baseDir}/scripts/verification.mjs scope <state_dir>` lists what the round judges: what did not pass, what the rework touched (`files:`), and the manual end-to-end criteria; the rest carry their PASSED over and only have their commands re-run. A change outside every criterion's `files:` makes it a full round on its own; `--full` forces one (say, when the rework was large). `record` fills the carried verdicts in.
+
 ---
 
 ```
@@ -14,6 +16,7 @@ Read:
 - The artifacts: <result folders/files>
 - Integrity check since the contract was agreed (test files changed, skip markers added): <output of guard.mjs check>
 - What the run says it built, step by step, and the files changed since the gate: <output of plan.mjs report> — a claim to check, not evidence
+- This round's scope (from round 2 on): <output of verification.mjs scope> — judge in full only the criteria it lists; for the carried ones only re-run the commands it names (one that fails is FAILED) and list them as PASSED with that output
 
 For each criterion D1..Dn:
 1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now. If it is a file, open and read it. If it is a measurement, measure.
@@ -22,6 +25,8 @@ For each criterion D1..Dn:
    - In code: edge cases (malformed input right before a valid one, empty, huge, encoding), a criterion met only to the letter, a test that does not test what it says, a mock of the very object under test, a hardcoded value, files changed outside the scope.
 3. Open the code or output that delivers the criterion and check that the behaviour the requirement describes is really there. A passing test is not enough: a test that only renders a stub, a page with placeholder data, a button that does nothing — FAILED, whatever the test says. Cite the file:line that delivers it.
 4. Give a verdict: PASSED, FAILED or NOT VERIFIABLE (the method cannot be executed as written).
+
+Time: run independent commands in one shell call, not one call each. In a browser, script what you can — one JavaScript call that fills a form, submits and reads the result, or measures every page at every width — rather than a click or a keystroke per call (each costs seconds); click by hand only what a script cannot show (focus, a real drag, what the screen looks like).
 
 Also check:
 - Re-read REQUEST.md sentence by sentence: did anything the user asked for not become a requirement in SPEC, or become one but not get met in the result? This is the most valuable finding you can make.
