@@ -278,7 +278,8 @@ describe("install-hook.sh", () => {
     for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh", ["--env", "codex"]).status, 0);
     let s = JSON.parse(p.read(".codex/hooks.json"));
     assert.equal(s.hooks.Stop.length, 2);
-    assert.equal(s.hooks.PreToolUse.length, 1);
+    assert.equal(s.hooks.PreToolUse.length, 2, "the foreign PreToolUse hook is kept, edit-guard added once");
+    assert.match(s.hooks.PreToolUse[1].hooks[0].command, /edit-guard\.mjs.*--env codex/);
     const ours = s.hooks.Stop[1].hooks[0];
     assert.deepEqual([ours.type, ours.timeout], ["command", 60]);
     assert.ok(ours.command.includes("--env codex") && !ours.command.includes("$CLAUDE_PROJECT_DIR"));
@@ -286,6 +287,7 @@ describe("install-hook.sh", () => {
     p.run("install-hook.sh", ["--env", "codex", "--uninstall"]);
     s = JSON.parse(p.read(".codex/hooks.json"));
     assert.deepEqual(s.hooks.Stop, [other]);
+    assert.deepEqual(s.hooks.PreToolUse, [{ matcher: "Bash", ...other }]);
     assert.ok(!p.exists(".claude"));
     assert.equal(p.run("install-hook.sh", ["--env", "codex", "--user"]).status, 0);
     assert.ok(fs.existsSync(path.join(p.home, ".codex/hooks.json")));

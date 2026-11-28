@@ -6,12 +6,13 @@
 # up after N forced continuations without progress (limits.max_hook_continues, default 30) or
 # limits.max_hook_continues_total in all (default 200). Details: scripts/stop-hook.mjs.
 #
-#   agent         event        project file                    --user file
-#   claude-code   Stop         .claude/settings.local.json     ~/.claude/settings.json
-#                              (--shared: .claude/settings.json)
-#   gemini-cli    AfterAgent   .gemini/settings.json           ~/.gemini/settings.json
-#   antigravity   Stop         .agents/hooks.json              ~/.gemini/config/hooks.json
-#   codex         Stop         .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
+#   agent         events                  project file                    --user file
+#   claude-code   Stop + PreToolUse       .claude/settings.local.json     ~/.claude/settings.json
+#                                         (--shared: .claude/settings.json)
+#   gemini-cli    AfterAgent              .gemini/settings.json           ~/.gemini/settings.json
+#   antigravity   Stop + PreToolUse       .agents/hooks.json              ~/.gemini/config/hooks.json
+#   codex         Stop + PreToolUse       .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
+# PreToolUse runs edit-guard.mjs: the main session may not write the files of a parallel step.
 #
 # Usage:
 #   bash install-hook.sh                    agent from env.mjs (config or detection), this project
@@ -71,7 +72,8 @@ esac
 NODE_BIN="$(command -v node)"
 CMD="f=\"$SCRIPT_REF\"; n=\"$NODE_BIN\"; [ -x \"\$n\" ] || n=node; [ -f \"\$f\" ] && \"\$n\" \"\$f\" --env $ENVNAME || true # smart-long-run"
 
-# Claude Code also gets a PreToolUse guard: the main session does not write the files of parallel steps
+# Claude Code, Codex and Antigravity also get a PreToolUse guard (edit-guard.mjs): the main session does not
+# write the files of parallel steps. Gemini CLI is left out — its subagents' tool calls look like the main session's.
 GUARD_CMD="${CMD//stop-hook.mjs/edit-guard.mjs}"
 
 node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" <<'JS'
@@ -85,11 +87,16 @@ const shape = {
   "gemini-cli": { event: "AfterAgent", entry: { hooks: [{ name: MARK, type: "command", command: cmd, timeout: 60000 }] } }, // ms
   codex: { event: "Stop", entry: { hooks: [{ type: "command", command: cmd, timeout: 60 }] } }, // seconds
 }[env];
-const antigravity = { Stop: [{ type: "command", command: cmd, timeout: 60 }] }; // seconds; one named hook per key
+const antigravity = { // seconds; one named hook per key
+  Stop: [{ type: "command", command: cmd, timeout: 60 }],
+  PreToolUse: [{ matcher: "write_file|edit_file|multi_edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
+    hooks: [{ type: "command", command: guardCmd, timeout: 20 }] }],
+};
 
-const extra = env === "claude-code"
-  ? [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } }]
-  : [];
+const extra = {
+  "claude-code": [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } }],
+  codex: [{ event: "PreToolUse", entry: { matcher: "apply_patch|Edit|Write|Bash|shell|local_shell|exec_command|unified_exec", hooks: [{ type: "command", command: guardCmd, timeout: 20 }] } }],
+}[env] || [];
 if (action === "print") {
   const hooks = {};
   for (const s of shape ? [shape, ...extra] : []) hooks[s.event] = [s.entry];
@@ -124,7 +131,7 @@ if (shape) {
   else delete data[MARK];
 }
 if (action === "uninstall") console.log(`[install-hook] Removed ${removed} smart-long-run hook(s) from ${target}`);
-else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? [shape, ...extra].map((s) => s.event).join(" + ") : "Stop"} hook (${env}) in ${target}`);
+else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? [shape, ...extra].map((s) => s.event).join(" + ") : Object.keys(antigravity).join(" + ")} hook (${env}) in ${target}`);
 if (action === "uninstall" && !fs.existsSync(target)) process.exit(0);
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, JSON.stringify(data, null, 2) + "\n", "utf8");

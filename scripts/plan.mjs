@@ -718,20 +718,27 @@ function main(argv) {
         }
         const since = starts(d)[id];
         let files = a.files ? a.files.split(/\s*,\s*/).filter(Boolean) : t.files.length ? matching(changed, t.files).map((x) => x.path) : [];
+        // a file another step declares (files:) or already recorded as its delivery is not this step's
+        const rest = parsePlan(d).tasks.filter((x) => x.id !== id);
+        const claimed = (f) => rest.some((o) => o.files.some((g) => globRe(g).test(f)) ||
+          ((o.done || "").split(/\s*·\s*(?:files|arquivos):\s*/i)[1] || "").split(/\s*,\s*/).includes(f));
         if (!a.files && since) {
-          // what the step touched since it started and that no other running step declares (its tests, too)
-          const others = parsePlan(d).tasks.filter((x) => x.id !== id && x.status === "active" && x.files.length);
+          // what the step touched since it started and that no other step claims (its tests, too)
           const extra = touchedSince(d, changed, since).map((x) => x.path)
-            .filter((f) => !files.includes(f) && !others.some((o) => o.files.some((g) => globRe(g).test(f))))
+            .filter((f) => !files.includes(f) && !claimed(f))
             .filter((f) => !t.files.length || stem(f, t));
           files = [...files, ...extra];
         }
+        // a step without files: (wiring, a CLI, a check): what changed since the gate that no other step claims
+        if (!a.files && !files.length && !t.files.length) files = changed.map((x) => x.path).filter((f) => !claimed(f));
         const shown = files.length > 12 ? [...files.slice(0, 12), `… +${files.length - 12}`] : files;
-        const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : ""}`;
+        const none = t.files.length ? "" : ` · files: ${pt(d) ? "nenhum (só verificação)" : "none (check only)"}`;
+        const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : none}`;
         editTask(d, id, (block) => [setMark(block[0], "done"), ...block.slice(1).filter((l) => !/^\s+[-*]\s+(done|feito)\s*:/i.test(l)), line]);
         appendLog(d, `step done: ${id} — ${short(t.title, 80)}`,
           [`- what: ${a.summary.trim()}`, `- by: ${t.by || "main"}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
             `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`].join("\n"));
+        if (!files.length && t.files.length && changed.length) console.log(`[plan] ⚠ ${id}: nothing changed under its files: (${t.files.join(", ")}) — pass --files a,b with what it built`);
       }
       const p = syncState(d);
       console.log(`[plan] done ${ids.join(", ")} · ${progressLine(p)}`);

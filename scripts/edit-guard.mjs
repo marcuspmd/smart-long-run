@@ -1,11 +1,19 @@
 #!/usr/bin/env node
 /**
- * PreToolUse hook (Claude Code): the main session may not write the files of a step that DONE.md lets run
- * in parallel — those belong to the subagents `plan.mjs start` hands them to. A subagent's own tool calls
- * carry `agent_id` in the payload and always pass.
+ * PreToolUse hook: the main session may not write the files of a step that DONE.md lets run in parallel —
+ * those belong to the subagents `plan.mjs start` hands them to. One script, three agents:
  *
- * Usage (installed by install-hook.sh --env claude-code, matcher Write|Edit|MultiEdit|NotebookEdit|Bash):
- *   node edit-guard.mjs --env claude-code   < hook payload on stdin
+ *   agent         tools checked                                   a subagent's call        deny
+ *   Claude Code   Write Edit MultiEdit NotebookEdit Bash          carries agent_id         hookSpecificOutput deny
+ *   Codex         apply_patch (Edit/Write) Bash/shell             carries agent_id, or     hookSpecificOutput deny
+ *                                                                 its own thread id
+ *   Antigravity   write_file edit_file … run_command              its own conversationId   {"decision":"deny"}
+ *
+ * Gemini CLI is left out: its subagents run in the main session's hooks with nothing that tells them apart.
+ * Letting a call through prints nothing (in Antigravity `{}` would deny; "allow" would skip the user's
+ * permission prompts).
+ *
+ * Usage (installed by install-hook.sh):  node edit-guard.mjs --env claude-code | codex | antigravity  < payload
  *
  * It acts only for the session that owns an IN_PROGRESS run (session.mjs), and only on a step that
  *   - shares a parallel group of DONE.md's schedule with another step (inParallelGroup), and
@@ -21,20 +29,64 @@ import { isMain } from "./lib.mjs";
 import { deviations, inParallelGroup } from "./plan.mjs";
 import { projectRoot } from "./config_get.mjs";
 import { parsePlan, parseState, runStatus } from "./state.mjs";
+import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { ownedRun } from "./stop-hook.mjs";
 import { globRe } from "./waves.mjs";
 
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const SHELL_TOOLS = new Set(["Bash", "shell", "local_shell", "exec_command", "unified_exec", "run_command", "run_shell_command"]);
+const PATH_KEYS = ["file_path", "notebook_path", "Path", "TargetFile", "AbsolutePath", "FilePath", "path"];
 
-/** Paths a tool call would write, as given (absolute or relative). */
-export function targets(tool, input = {}) {
-  if (WRITE_TOOLS.has(tool)) return [input.file_path || input.notebook_path].filter(Boolean);
-  if (tool !== "Bash") return [];
-  const cmd = String(input.command || "");
+/** Files named by an apply_patch envelope (Codex), wherever it appears. */
+function patchFiles(text) {
+  return [...String(text || "").matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/gm)].map((m) => m[1]);
+}
+
+/** Files a shell command would write: `> f`, `>> f`, `tee f`, an inline apply_patch — a best effort. */
+function shellFiles(cmd) {
   const out = [];
   for (const m of cmd.matchAll(/(?:^|[^<>&0-9])>{1,2}\s*(['"]?)([^\s'";|&<>()]+)\1/g)) out.push(m[2]);
   for (const m of cmd.matchAll(/\btee\s+(?:-a\s+)?(['"]?)([^\s'";|&<>()]+)\1/g)) out.push(m[2]);
+  out.push(...patchFiles(cmd));
   return out.filter((p) => !/^\/dev\//.test(p) && p !== "&1" && p !== "&2");
+}
+
+/** Paths a tool call would write, as given (absolute or relative). */
+export function targets(tool, input = {}) {
+  const inp = input && typeof input === "object" ? input : {};
+  if (SHELL_TOOLS.has(tool)) {
+    const c = inp.command ?? inp.CommandLine ?? inp.cmd ?? "";
+    return shellFiles(Array.isArray(c) ? c.join(" ") : String(c));
+  }
+  if (tool === "apply_patch" || ((tool === "Edit" || tool === "Write") && !inp.file_path)) {
+    const named = patchFiles(inp.command ?? inp.patch ?? inp.input ?? "");
+    if (named.length) return named;
+  }
+  const known = WRITE_TOOLS.has(tool) || /^(write|edit|multi_edit|create|replace|multi_replace|delete)_/.test(tool || "");
+  if (!known) return [];
+  return [PATH_KEYS.map((k) => inp[k]).find((v) => typeof v === "string" && v)].filter(Boolean);
+}
+
+/** Hook payload → { env, sessionId, transcript, base, cwd, agent, tool, input } in one shape. */
+export function normalize(payload, envFlag = null, environ = process.env) {
+  const p = payload && typeof payload === "object" ? payload : {};
+  const env = envFlag || ("toolCall" in p || "conversationId" in p ? "antigravity" : "turn_id" in p ? "codex" : "claude-code");
+  if (env === "antigravity") {
+    const call = p.toolCall && typeof p.toolCall === "object" ? p.toolCall : {};
+    return { env, sessionId: p.conversationId || null, transcript: p.transcriptPath || null, agent: null,
+      base: (Array.isArray(p.workspacePaths) && p.workspacePaths[0]) || p.cwd || process.cwd(), cwd: p.cwd || null,
+      tool: call.name || "", input: call.args || {} };
+  }
+  const base = env === "claude-code" ? environ.CLAUDE_PROJECT_DIR || p.cwd || process.cwd() : p.cwd || process.cwd();
+  return { env, sessionId: p.session_id || null, transcript: p.transcript_path || null, agent: p.agent_id || null,
+    base, cwd: p.cwd || null, tool: p.tool_name || "", input: p.tool_input || {} };
+}
+
+/** What to print: nothing lets the call through; otherwise the agent's own "deny". */
+export function answer(env, reason) {
+  if (!reason) return "";
+  if (env === "antigravity") return JSON.stringify({ decision: "deny", reason });
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 }
 
 const stemOf = (x) => path.basename(x).replace(/\.[^.]*$/, "").replace(/^test_|_test$|\.(spec|test)$/g, "").toLowerCase();
@@ -55,14 +107,17 @@ export function ownerOf(d, rel) {
 }
 
 /** The deny reason for this payload, or null to let it through. */
-export function decide(payload, environ = process.env) {
-  const p = payload && typeof payload === "object" ? payload : {};
-  if (p.agent_id) return null; // a subagent: exactly who should write these files
-  const files = targets(p.tool_name, p.tool_input);
-  if (!files.length || !p.session_id) return null;
-  const base = environ.CLAUDE_PROJECT_DIR || p.cwd || process.cwd();
-  // same lookup as the stop hook: binds a session whose transcript shows the attach token of a new run
-  const d = ownedRun(base, { id: p.session_id, provider: "claude", transcript: p.transcript_path || null });
+export function decide(payload, environ = process.env, envFlag = null) {
+  const n = normalize(payload, envFlag, environ);
+  if (n.agent) return null; // a subagent: exactly who should write these files
+  const files = targets(n.tool, n.input);
+  if (!files.length || !n.sessionId) return null;
+  // Claude Code: same lookup as the stop hook (binds a session whose transcript shows the attach token).
+  // Codex and Antigravity export the session id to the shell, so attach already registered the main
+  // session — never bind here: a subagent's own thread/conversation must not become an owner.
+  const d = n.env === "claude-code"
+    ? ownedRun(n.base, { id: n.sessionId, provider: "claude", transcript: n.transcript })
+    : runOfSession(findAllStateDirs(n.base), n.sessionId);
   if (!d || runStatus(parseState(d)) !== "IN_PROGRESS") return null;
   const root = projectRoot(d);
   // realpath of the nearest existing ancestor (the file itself may not exist yet; /var vs /private/var on macOS)
@@ -81,7 +136,7 @@ export function decide(payload, environ = process.env) {
     }
   };
   for (const f of files) {
-    const abs = path.isAbsolute(f) ? f : path.join(p.cwd || root, f);
+    const abs = path.isAbsolute(f) ? f : path.join(n.cwd || root, f);
     const rel = path.relative(real(root), real(abs)).split(path.sep).join("/");
     if (rel.startsWith("..") || rel.startsWith(".longrun/")) continue;
     const t = ownerOf(d, rel);
@@ -97,7 +152,9 @@ export function decide(payload, environ = process.env) {
   return null;
 }
 
-export function main() {
+export function main(argv = process.argv.slice(2)) {
+  const i = argv.indexOf("--env");
+  const envFlag = i >= 0 && ["claude-code", "codex", "antigravity"].includes(argv[i + 1]) ? argv[i + 1] : null;
   let payload = {};
   try {
     payload = JSON.parse(fs.readFileSync(0, "utf8")) || {};
@@ -105,14 +162,15 @@ export function main() {
     payload = {};
   }
   let reason = null;
+  let env = envFlag;
   try {
-    reason = decide(payload);
+    env = normalize(payload, envFlag).env;
+    reason = decide(payload, process.env, envFlag);
   } catch {
     reason = null;
   }
-  if (reason) {
-    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
-  }
+  const out = answer(env, reason);
+  if (out) console.log(out);
   return 0;
 }
 

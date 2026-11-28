@@ -166,6 +166,28 @@ describe("plan.mjs without scheduling hints", () => {
     plan("done", "T1.1", "--summary", "new module with the converter");
     assert.match(read("PLAN.md"), /done: .* · files: src\/new\.py\n/);
   });
+
+  it("a step without files: names what changed that no other step claims, or says it only checked", () => {
+    spawnSync("git", ["init", "-q"], { cwd: p.root });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"], { cwd: p.root });
+    done("- [ ] D1 — a | verify: `node -e 0` | files: conv/a.py | attempts: 0\n- [ ] D2 — cli | verify: `node -e 0` | attempts: 0\n");
+    plan("draft", "--serial", "no subagent tool here");
+    const cliId = parsePlan(p.state).tasks.find((t) => t.criteria.includes("D2")).id;
+    p.write("conv/a.py", "x = 1\n");
+    p.write("cli.py", "import conv.a\n"); // written before its step started
+    plan("start", "T1.1");
+    plan("done", "T1.1", "--summary", "converter a with tests");
+    assert.equal(plan("start", cliId).status, 0);
+    plan("done", cliId, "--summary", "CLI wiring the converter");
+    const steps = parsePlan(p.state).tasks;
+    const cli = steps.find((t) => t.criteria.includes("D2"));
+    assert.match(cli.done, /· files: cli\.py$/, "cli.py, not conv/a.py (claimed by T1.1)");
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"], { cwd: p.root });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "work"], { cwd: p.root });
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), read("PLAN.md").replace(`- [x] ${cliId}`, `- [~] ${cliId}`));
+    plan("done", cli.id, "--summary", "re-checked the CLI output");
+    assert.match(parsePlan(p.state).tasks.find((t) => t.id === cli.id).done, /· files: none \(check only\)$/);
+  });
 });
 
 describe("closing gaps (DONE is refused until the run is really closed)", () => {

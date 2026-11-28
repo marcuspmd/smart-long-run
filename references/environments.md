@@ -40,6 +40,15 @@ Optional, recommended for unattended or multi-hour runs. One script, `scripts/st
 | Antigravity `Stop` | `{"decision":"continue","reason":…}` | `{}` |
 | Codex `Stop` | `{"decision":"block","reason":…}` (the reason becomes the next prompt) | `{}` |
 
+**PreToolUse guard** (`scripts/edit-guard.mjs`, installed with it in Claude Code, Codex and Antigravity): while the run is `IN_PROGRESS`, the main session may not write the files of a step DONE.md lets run in parallel — the denial names the `plan.mjs start` line to run. Details in `references/parallel.md`.
+
+| Agent | tools checked | how a subagent is told apart | "deny" | "let through" |
+|---|---|---|---|---|
+| Claude Code | `Write` `Edit` `MultiEdit` `NotebookEdit` `Bash` | `agent_id` in the payload | `hookSpecificOutput.permissionDecision: "deny"` | no output |
+| Codex | `apply_patch` (`Edit`/`Write`) and the shell tools | `agent_id`, or its own thread id (from the 0.162 hook schemas; not run live) | same as Claude Code | no output |
+| Antigravity | `write_file` `edit_file` … `run_command` | its own `conversationId` (checked live, agy 1.5.18) | `{"decision":"deny","reason":…}` | no output — `{}` would deny, `allow` would skip the user's permission prompts |
+| Gemini CLI | — not installed: subagent calls look like the main session's | | | |
+
 What it decides, for the session that owns the run:
 
 - **lets it stop** on `PARTIAL`, `BLOCKED`, `PAUSED`, `WAITING_USER`, on a clean `DONE`, and when there are no criteria yet;
