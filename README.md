@@ -23,6 +23,7 @@ On long tasks, agents fail in four predictable ways:
 | Spends without anyone watching                               | Every run has a budget (default 4h and 10M tokens): wrap-up at 80%, a clean, resumable PAUSED at 100%. Time and tokens are logged per phase, model and subagent                                                             |
 | Uses the most expensive model for everything                 | Each delegated task is classified (explore, mechanical, implement, complex, verifier) and gets its model from config; every spawn is logged                                                                                 |
 | Works independent pieces one after another                   | Criteria say what blocks them (`after: D3`) and which files they touch; `waves.mjs` hands the ready, non-overlapping ones to subagents at the same time                                                                    |
+| Says it worked in parallel, or was checked, when it was not | `plan.mjs done` confirms each `by: subagent` step from the subagents in the agent's own transcripts (Claude Code, Antigravity, Codex, Gemini CLI); a verifier round needs a subagent that ran for it, and a self-check is refused where one can be started, unless a deviation says why |
 | Freezes the machine                                          | At most N subagents at once (lowered under load by `resources.mjs`), heavy commands one at a time, no leftover background processes                                                                                         |
 | Steps on other work in the same project                      | A run belongs to the sessions attached to it; the hook and the usage log ignore every other session, so runs and unrelated work live side by side                                                                           |
 
@@ -327,7 +328,7 @@ Lifecycle hooks that call review skills (`smart-plan-review`, `smart-code-review
 
 ## Tests and evals
 
-**Script tests** (Node.js built-in runner, no dependencies) — 142 tests: session ownership, the stop hook's protocol for each agent, the three token readers, the integrity guard, budgets, installers.
+**Script tests** (Node.js built-in runner, no dependencies) — 261 tests: session ownership, the stop hook's protocol for each agent, the token readers, who really did each step and judged each round (subagents matched from the transcripts), the integrity guard, budgets, installers.
 
 ```bash
 node --test tests/*.test.mjs

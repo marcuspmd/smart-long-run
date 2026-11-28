@@ -261,13 +261,15 @@ export function measure(d, meta = null, now = null) {
     }
     scans.push({ file, provider: provider.name, kind, session, lines, skipped, model_calls: n, untracked });
     if (kind === "main") add(main, acc);
-    else if (n) {
+    else if (n || events.length) { // a transcript without token fields (older agents, the Antigravity IDE) still proves the subagent ran
       const top = Object.entries(perModel).sort((a, b) => b[1] - a[1])[0];
       subagents.push({
         id: info.id || "", description: info.description || "", type: info.type || "",
-        model: top ? top[0] : "?",
+        model: top ? top[0] : "?", provider: provider.name,
         tokens: acc.tokens || 0, cache_read: acc.cache_read || 0,
         duration_s: events.length > 1 ? (hi - lo) / 1000 : 0,
+        // when it ran (ms): plan.mjs and verification.mjs match subagents to the steps and rounds that claim one
+        start: events.length ? lo : null, end: events.length ? hi : null,
       });
     }
   }

@@ -283,7 +283,7 @@ const I18N = {
     tokens: "Tokens", integrity: "Integrity", clean: "clean", blocking: "blocking", round: "round", noRound: "no round recorded",
     of: "of", noLimit: "no limit", overview: "Overview", agents: "Agents", timeline: "Timeline", evidence: "Evidence", contract: "Contract",
     agentsNow: "Agents now", recent: "Recent", passed: "passed", failed: "failed", pending: "pending", disputed: "disputed",
-    attempts: "attempts", verifier: "verifier", manual: "manual check", never: "not run yet", conflict: "marked [x] but the latest verification round said",
+    attempts: "attempts", verifier: "verifier", selfCheck: "self-check", manual: "manual check", never: "not run yet", conflict: "marked [x] but the latest verification round said",
     stale: "record is for an earlier wording", active: "active", idle: "idle", events: "events", all: "All", log: "Diary", verify: "verify.mjs",
     rounds: "Verification", spawns: "Spawns & user", spawnsShort: "agents", search: "Search…", noRounds: "No verification round recorded yet. After the independent verifier answers, record it:",
     noEvidence: "No command criterion has been run yet:", noAgents: "No transcript of an attached session was found (session.mjs show).",
@@ -313,7 +313,7 @@ const I18N = {
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
     of: "de", noLimit: "sem limite", overview: "Visão geral", agents: "Agentes", timeline: "Linha do tempo", evidence: "Evidências", contract: "Contrato",
     agentsNow: "Agentes agora", recent: "Recente", passed: "passaram", failed: "falharam", pending: "pendentes", disputed: "em disputa",
-    attempts: "tentativas", verifier: "verificador", manual: "checagem manual", never: "ainda não rodou", conflict: "marcado [x], mas a última rodada de verificação disse",
+    attempts: "tentativas", verifier: "verificador", selfCheck: "autoverificação", manual: "checagem manual", never: "ainda não rodou", conflict: "marcado [x], mas a última rodada de verificação disse",
     stale: "registro é de uma redação anterior", active: "ativo", idle: "parado", events: "eventos", all: "Tudo", log: "Diário", verify: "verify.mjs",
     rounds: "Verificação", spawns: "Subagentes e usuário", spawnsShort: "agentes", search: "Buscar…", noRounds: "Nenhuma rodada de verificação registrada ainda. Quando o verificador independente responder, registre:",
     noEvidence: "Nenhum critério de comando rodou ainda:", noAgents: "Nenhum transcript de sessão vinculada encontrado (session.mjs show).",
@@ -530,7 +530,7 @@ function verifierLine(d, id, round) {
   const m = r.text.match(re); return m ? m[0].replace(/^\s*[-*+]\s*/, "") : "";
 }
 function criterionRow(d, c) {
-  const e = c.evidence; const v = c.verifier;
+  const e = c.evidence; const v = c.verifier; const judge = v?.self ? T.selfCheck : T.verifier;
   const conflict = c.status === "passed" && v && v.verdict !== "PASSED";
   const open = ui.open.has("c:" + c.id);
   const req = (c.text.match(/^\(([^)]*R\d[^)]*)\)/) || [])[1];
@@ -543,7 +543,7 @@ function criterionRow(d, c) {
   if (open) {
     const tail = [...d.evidence].reverse().find((x) => x.id === c.id);
     const vl = v ? verifierLine(d, c.id, v.round) : "";
-    more = `<div class="cmore">${vl ? `<div class="label" style="margin-top:4px">${T.verifier} · ${T.round} ${v.round}</div>${md(vl)}` : ""}
+    more = `<div class="cmore">${vl ? `<div class="label" style="margin-top:4px">${judge} · ${T.round} ${v.round}</div>${md(vl)}` : ""}
       ${tail ? `<div class="label" style="margin-top:8px">${T.tail} · <code>${esc(tail.cmd)}</code></div><pre class="tail">${esc(tail.tail || "")}</pre>` : ""}
       ${!vl && !tail ? `<div class="muted small">verify: ${inline(c.verify)}</div>` : ""}</div>`;
   }
@@ -552,7 +552,7 @@ function criterionRow(d, c) {
     <div class="ctext"><div class="t">${inline(text)}${c.provisional ? ' <span class="pill warn">provisional</span>' : ""}</div>
       <div class="chips">${c.command ? `<code title="${esc(c.command)}">${esc(c.command)}</code>` : ""}${ev}</div>
       ${conflict ? `<div class="warnline">⚠ ${T.conflict} ${esc(verdictTxt(v.verdict))}</div>` : ""}</div>
-    <div class="cside">${wavePill(c)}${req ? `<span class="pill accent">${esc(req)}</span>` : ""}${v ? `<span class="pill ${verdictCls(v.verdict)}" title="${T.verifier} r${v.round}">${T.verifier} ${v.verdict === "PASSED" ? "✓" : "✗"}</span>` : ""}${hist}${c.attempts ? `<span class="pill ${c.attempts >= 3 ? "bad" : "warn"}">${c.attempts} ${T.attempts}</span>` : ""}</div>
+    <div class="cside">${wavePill(c)}${req ? `<span class="pill accent">${esc(req)}</span>` : ""}${v ? `<span class="pill ${verdictCls(v.verdict)}" title="${judge} r${v.round}">${judge} ${v.verdict === "PASSED" ? "✓" : "✗"}</span>` : ""}${hist}${c.attempts ? `<span class="pill ${c.attempts >= 3 ? "bad" : "warn"}">${c.attempts} ${T.attempts}</span>` : ""}</div>
     ${more}</div>`;
 }
 function wavePill(c) {

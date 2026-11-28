@@ -223,12 +223,12 @@ export function describe(root = null, environ = process.env) {
     info.usage = "time and tokens, from the session recording";
   } else if (env === "codex") {
     info.subagents = "spawn_agent (then wait_agent only when blocked on the result; close_agent when done) — " +
-      "omit `model` unless models.* names one; no multi_agent → adversarial self-check (references/verifier.md)";
+      "omit `model` unless models.* names one; no multi_agent → adversarial self-check, recorded with --deviation (references/verifier.md)";
     info.questions = "request_user_input when the session offers it (not in `codex exec`), else numbered options in the chat (recommended first)";
     info.continuity = hooked("Stop") + "; resume with `codex resume` + 'continua de onde parou'";
     info.usage = "time and tokens, from the session rollout";
   } else {
-    info.subagents = "the environment's delegation tool if any; none → adversarial self-check (references/verifier.md)";
+    info.subagents = "the environment's delegation tool if any (once one runs, the verifier must be a subagent too); none → adversarial self-check (references/verifier.md)";
     info.questions = "numbered options in the chat (recommended first)";
     info.continuity = "state files in .longrun/ + the goal protocol (references/goal.md); no stop hook here";
     info.usage = "wall-clock time only — tokens n/a, so only the time budget is enforceable";

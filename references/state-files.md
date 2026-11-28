@@ -49,7 +49,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 ```
 
 `WAITING_USER` only during the gate or an irreversible decision; the stop hook lets the agent stop in that status.
-`gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook).
+`gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook). A manual `guard.mjs seal` before that is refused (exit 3): record the approval first. A lock sealed early by an older version gets `gate`, `gate_was` and `gate_at` filled in when the gate closes.
 `PAUSED` only when the budget ran out (`stop_reason` says which); it is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
 
 ## PLAN.md — stages and steps
@@ -110,7 +110,7 @@ Example:
 
 ## Independent verification
 - round 1: 2026-11-15 15:05 — verifier (subagent): REJECTED (D2) — margin computed on gross salary
-- round 2: 2026-11-15 15:40 — self-check (no subagent): APPROVED
+- round 2: 2026-11-15 15:40 — self-check (no subagent tool in this session — deviation logged): APPROVED
 ```
 
 ## LOG.md — entry examples

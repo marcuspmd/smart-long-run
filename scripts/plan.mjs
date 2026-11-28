@@ -38,6 +38,7 @@ import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { SCRIPTS_DIR, fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
+import { measure } from "./usage.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
 
 const pt = (d) => /^pt/i.test(String(cfgGet("language", projectRoot(d), null) || ""));
@@ -440,6 +441,12 @@ export function reportMarkdown(d) {
   return out.join("\n") + "\n";
 }
 
+/** A step that runs beside others: its stage is parallel, or DONE.md lets its criteria run in parallel (what `start` uses). */
+export function parallelStep(d, t, plan = parsePlan(d)) {
+  const stage = plan.stages.find((s) => s.n === t.stage);
+  return (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
+}
+
 /** Whether DONE.md (files: / after:) lets this step's criteria run alongside another open step's. */
 export function inParallelGroup(d, t) {
   try {
@@ -462,7 +469,7 @@ export function subagentBrief(d, t) {
   const reqs = spec.split(/\r?\n/).filter((l) => reqIds.some((r) => new RegExp(`\\b${r}\\b`).test(l)) && /^\s*[-*]/.test(l));
   const checks = crit.map((c) => c.command).filter(Boolean);
   return [
-    `----- brief ${t.id} (subagent, class implement) -----`,
+    `----- brief ${t.id} (subagent, class implement · name it "${t.id} ${short(t.title, 40)}") -----`,
     `You implement ONE step of a larger run, in parallel with other subagents working on other files of the same checkout.`,
     `Step ${t.id}: ${t.title}`,
     ...(t.details.length ? ["Plan for this step:", ...t.details.map((x) => `  - ${x}`)] : []),
@@ -500,8 +507,83 @@ export function deviations(d) {
   return out;
 }
 
+export const validReason = (why) => !!String(why || "").trim() && !WEAK(why);
+
+// ---------- who really did it: subagents seen in the transcripts ----------
+
+const SLACK_MS = 10_000; // clock and write delays between `plan.mjs start` and the subagent's first transcript line
+
+/** Every recorded verification round (rounds.jsonl), oldest first — read here to keep plan.mjs free of verification.mjs. */
+function roundsOf(d) {
+  try {
+    return readText(path.join(d, "verification", "rounds.jsonl")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+}
+
+/** The transcripts of the run were read, so "no subagent" there is a fact, not a gap in the data. */
+export const transcriptsReadable = (u) => !!u && Array.isArray(u.subagents) && (u.source === "transcripts" || u.tokens != null);
+
+/**
+ * Match the subagents that ran (usage.measure().subagents, with start/end in ms) to what claims one:
+ * the steps recorded `by: subagent` (from the time `plan.mjs start` marked them) and the verification rounds
+ * recorded by an independent verifier (from the time `verification.mjs scope` opened them). A subagent whose
+ * description names the step (or "verif…" for a round) is preferred; otherwise the earliest free one that started
+ * after the claim. A subagent without timestamps (older data) matches any claim. Each subagent counts once.
+ * Returns { steps: Map<id, run|null>, rounds: Map<round, run|null> }.
+ */
+export function attribute(d, u, { plan = parsePlan(d), rounds = roundsOf(d), startsAt = starts(d) } = {}) {
+  const runs = (u?.subagents || []).map((r, i) => ({ ...r, key: i })).sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  const used = new Set();
+  const label = (r) => `${r.description || ""} ${r.type || ""}`;
+  const VERIF = /verif/i;
+  const take = (since, until, name, avoid = null) => {
+    const fits = (r) => !used.has(r.key) && (r.start == null || since == null || r.start >= since - SLACK_MS) &&
+      (r.start == null || until == null || r.start <= until + SLACK_MS);
+    const pick = runs.find((r) => fits(r) && name && name.test(label(r))) ||
+      runs.find((r) => fits(r) && !(avoid && avoid.test(label(r))));
+    if (pick) used.add(pick.key);
+    return pick || null;
+  };
+  const steps = new Map();
+  const claims = plan.tasks.filter((t) => /subagent/i.test(t.by || "") && t.status !== "pending")
+    .sort((a, b) => (startsAt[a.id] ?? 0) - (startsAt[b.id] ?? 0));
+  // first the subagents that name their step, then the earliest free one for the rest — never one described as
+  // a verifier (an early round may run beside the next stage) or one that names another step
+  const idRe = (id) => new RegExp(`\\b${id.replace(/\./g, "\\.")}\\b`);
+  for (const t of claims) {
+    const named = runs.find((r) => !used.has(r.key) && idRe(t.id).test(label(r)) &&
+      (r.start == null || startsAt[t.id] == null || r.start >= startsAt[t.id] - SLACK_MS));
+    if (named) {
+      used.add(named.key);
+      steps.set(t.id, named);
+    }
+  }
+  const others = new RegExp(`${VERIF.source}|${claims.map((t) => idRe(t.id).source).join("|") || "$^"}`, "i");
+  for (const t of claims) if (!steps.has(t.id)) steps.set(t.id, take(startsAt[t.id] ?? null, null, null, others));
+  const out = new Map();
+  // a regular round opened without `scope` starts after the last step did: an explorer from the planning is not its verifier
+  const lastStart = Math.max(0, ...Object.values(startsAt).filter(Number.isFinite)) || null;
+  let prev = null;
+  for (const r of rounds) {
+    const at = Date.parse(r.at) || null;
+    const floor = Date.parse(r.started || "") || prev || (r.early ? null : lastStart);
+    if (!/self/i.test(String(r.by || ""))) out.set(r.round, take(floor, at, VERIF));
+    prev = at;
+  }
+  return { steps, rounds: out };
+}
+
+/** The agent can start subagents here: its spawn tool is known, or this run's transcripts already show one. */
+export function canSpawn(provider, u = null) {
+  return SUBAGENT_PROVIDERS.has(provider) || (Array.isArray(u?.subagents) && u.subagents.length > 0);
+}
+
 // ---------- closing gaps ----------
 
+// the agents with a spawn tool (Agent, invoke_subagent, spawn_agent — Codex: with multi_agent on, else a deviation
+// says so); Gemini CLI and the others count once a subagent shows up in the run's transcripts
 const SUBAGENT_PROVIDERS = new Set(["claude", "antigravity", "codex"]);
 
 /**
@@ -561,29 +643,41 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
   }
   const fills = (report.match(/<fill[^>]*>/g) || []).length;
   if (fills) gaps.push(`REPORT.md still has ${fills} <fill…> placeholder(s) — write the summary sentence and "How to run it" (the exact commands)`);
-  if (u && Array.isArray(u.subagents) && u.tokens != null && SUBAGENT_PROVIDERS.has(provider)) {
+  const rounds = roundsOf(d);
+  // the run's own transcripts say who did the work: each claimed subagent must be one that really ran
+  if (transcriptsReadable(u) && (SUBAGENT_PROVIDERS.has(provider) || u.subagents.length)) {
     const spawned = u.subagents.length;
-    let rounds = [];
-    try {
-      rounds = readText(path.join(d, "verification", "rounds.jsonl")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    } catch {
-      rounds = [];
+    const who = attribute(d, u, { plan, rounds });
+    const lostRounds = [...who.rounds].filter(([, run]) => !run).map(([n]) => n);
+    if (lostRounds.length) {
+      gaps.push(`verification round(s) ${lostRounds.join(", ")} are recorded as an independent verifier but no subagent ran for them in this run's sessions — ` +
+        "spawn the verifier (references/verifier.md) and record its answer; a self-check is accepted only with `--deviation` when subagents cannot be used here");
     }
-    if (!spawned && rounds.some((r) => !/self/i.test(String(r.by || "")))) {
-      gaps.push("a verification round is recorded as an independent verifier but no subagent ran in this run's sessions — spawn the verifier (references/verifier.md) and record its answer, or record it honestly with `--by self-check`");
-    }
-    const bySub = plan.tasks.filter((t) => t.status === "done" && /subagent/i.test(t.by)).length;
-    const verifier = rounds.some((r) => !/self/i.test(String(r.by || ""))) ? 1 : 0;
-    if (spawned && bySub + verifier > spawned) {
-      gaps.push(`${bySub} step(s) are recorded by: subagent${verifier ? " plus an independent verifier" : ""} but only ${spawned} subagent(s) ran in this run's sessions — ` +
-        "launch the subagents for real (plan.mjs brief <id>), or record who did the work");
+    const bySub = plan.tasks.filter((t) => t.status === "done" && /subagent/i.test(t.by));
+    const lost = bySub.filter((t) => !who.steps.get(t.id));
+    if (spawned && lost.length) {
+      const verifier = who.rounds.size ? 1 : 0;
+      gaps.push(`${bySub.length} step(s) are recorded by: subagent${verifier ? " plus an independent verifier" : ""} but only ${bySub.length - lost.length} subagent(s) ran for them in this run's sessions ` +
+        `(none for ${lost.slice(0, 8).map((t) => t.id).join(", ")}) — launch the subagents for real (plan.mjs brief <id>), or record who did the work`);
     }
     const par = plan.stages.filter((st) => st.mode === "parallel" && st.tasks.filter((t) => t.status === "done").length >= 2);
     if (!spawned && par.length) {
       gaps.push(`parallel stage(s) ${par.map((st) => st.n).join(", ")} were done without any subagent — log why (deviation) or run them as subagents`);
     }
   }
+  // the round that closes the run judged by the main session itself, although this agent can start a verifier
+  const closing = rounds.filter((r) => !r.early).at(-1);
+  if (closing && /self/i.test(String(closing.by || "")) && !closing.deviation && canSpawn(provider, u) && independentVerifier(d)) {
+    gaps.push(`verification round ${closing.round} is a self-check, but this agent can start subagents — the closing round needs the independent verifier ` +
+      "(references/verifier.md): spawn it, then `verification.mjs record --file <answer>`. Only if spawning is impossible here: `--by self-check --deviation \"why\"`");
+  }
   return gaps;
+}
+
+/** config verification.independent_verifier (default true): false lets the main session judge its own work. */
+export function independentVerifier(d) {
+  const v = String(cfgGet("verification.independent_verifier", projectRoot(d), true)).trim().toLowerCase();
+  return !["false", "no", "off", "0", "nao", "não"].includes(v);
 }
 
 // ---------- CLI ----------
@@ -700,9 +794,15 @@ function main(argv) {
     if (cmd === "start") {
       const plan = parsePlan(d);
       const chosen = [];
+      const again = [];
       for (const id of ids) {
         const t = plan.tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
+        // already running: a repeated command must not reset its start time or log it twice
+        if (t.status === "active" && !a.force && (!a.by || a.by === t.by)) {
+          again.push(t);
+          continue;
+        }
         const stage = plan.stages.find((s) => s.n === t.stage);
         const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
         const by = a.by || (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main");
@@ -719,22 +819,26 @@ function main(argv) {
         }
         chosen.push([id, by, stage]);
       }
+      for (const t of again) console.log(`[plan] ${t.id} is already started (by: ${t.by || "main"}) — nothing logged again; when it is finished: \`plan.mjs done ${t.id} --summary "…"\``);
+      if (!chosen.length) return 0;
+      const newIds = chosen.map(([id]) => id);
       for (const [id, by, stage] of chosen) {
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
         if (a.deviation && /^main/i.test(by)) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
       }
-      starts(d, Object.fromEntries(ids.map((id) => [id, Date.now()])));
+      starts(d, Object.fromEntries(newIds.map((id) => [id, Date.now()])));
       const st = parseState(d);
       const keys = ["contract", "gate", "plan", "contrato", "plano"].includes(String(st.phase || "").toLowerCase()) ? { phase: "execution" } : {};
       const fresh = parsePlan(d);
-      const started = fresh.tasks.filter((t) => ids.includes(t.id));
-      appendLog(d, `step started: ${ids.join(" + ")}`, started.map((t) => `- ${t.id} ${t.title} (by: ${t.by || "main"})`).join("\n"));
+      const started = fresh.tasks.filter((t) => newIds.includes(t.id));
+      appendLog(d, `step started: ${newIds.join(" + ")}`, started.map((t) => `- ${t.id} ${t.title} (by: ${t.by || "main"})`).join("\n"));
       if (Object.keys(keys).length) setStateSections(d, {}, keys);
       const p = syncState(d);
-      console.log(`[plan] started ${ids.join(", ")} · ${progressLine(p)}`);
+      console.log(`[plan] started ${newIds.join(", ")} · ${progressLine(p)}`);
       const subs = started.filter((t) => /subagent/i.test(t.by));
       if (subs.length) {
-        console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs:`);
+        console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs. ` +
+          "Start each one's description / Role with its step id (\"T2.1 …\"): `plan.mjs done` confirms the step from the subagent that names it in the transcripts.");
         for (const t of subs) console.log("\n" + subagentBrief(d, t));
         console.log(`\n[plan] when each returns: review its diff, run its check (verify.mjs <dir> D…), then \`plan.mjs done <id> --summary "…"\`.`);
       }
@@ -757,6 +861,18 @@ function main(argv) {
       }
       const changed = changedFiles(d);
       const devs = deviations(d);
+      let u; // usage.measure(), read once and only when a step claims a subagent
+      const usageOnce = () => {
+        if (u === undefined) {
+          try {
+            u = measure(d);
+          } catch {
+            u = null;
+          }
+        }
+        return u;
+      };
+      const recorded = [];
       for (const id of ids) {
         const t = parsePlan(d).tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
@@ -764,11 +880,41 @@ function main(argv) {
           console.error(`plan.mjs done: ${id} was never started — \`plan.mjs start ${id}\` before working on it (a parallel step gets its subagent brief there)`);
           return 3;
         }
+        // a repeated command: the step keeps the record it has (one "step done" per step in LOG.md)
+        if (t.status === "done" && t.done && !a.force) {
+          console.log(`[plan] ${id} is already done${t.done ? ` (${short(t.done.replace(/^\s*-?\s*(done|feito)\s*:\s*/i, ""), 60)})` : ""} — nothing recorded again; ` +
+            `to replace its record: \`plan.mjs done ${id} --force --summary "…"\``);
+          continue;
+        }
         if (/^main/i.test(t.by || "main") && inParallelGroup(d, t) && !devs.some((x) => x.valid && x.text.includes(id))) {
           console.error(`plan.mjs done: ${id} could run in parallel (DONE.md: independent, disjoint files:) but was done by the main session without a valid deviation. ` +
             `Redo it through a subagent, or — only if subagents cannot be used here — log it: \`plan.mjs start ${id} --by main --deviation "why"\`.`);
           return 3;
         }
+        // `by: subagent` is what `start` planned; the transcripts say whether a subagent really ran for it
+        let byNote = t.by || "main";
+        if (/subagent/i.test(t.by || "")) {
+          const usage = usageOnce();
+          if (!transcriptsReadable(usage)) byNote = `${t.by} (unconfirmed: no transcript of this run's sessions to check)`;
+          else {
+            const run = attribute(d, usage).steps.get(id);
+            if (run) {
+              byNote = `${t.by} · confirmed: ${run.provider || "subagent"} ${String(run.id || "").slice(0, 8)}${run.description ? ` — ${short(run.description, 50)}` : ""}`;
+            } else if (parallelStep(d, t) && !devs.some((x) => x.valid && x.text.includes(id))) {
+              const since = starts(d)[id];
+              console.error(`plan.mjs done: ${id} is recorded by: subagent, but no subagent ran for it in this run's sessions` +
+                `${since ? ` since it started (${fmtLocal(new Date(since)).slice(11, 16)})` : ""} — ${usage.subagents.length} subagent transcript(s) read, each already matched to another step or round. ` +
+                `Launch it with its brief (\`plan.mjs brief ${id}\`) and run done when it answers. ` +
+                `If the main session did it because subagents cannot be used here: \`plan.mjs start ${id} --by main --deviation "why"\`, then done.`);
+              return 3;
+            } else {
+              editTask(d, id, (block) => [setMark(block[0], t.status, "main"), ...block.slice(1)]);
+              byNote = "main (it was marked by: subagent, but no subagent ran for it)";
+              console.log(`[plan] ⚠ ${id}: no subagent ran for it in this run's sessions — recorded by: main`);
+            }
+          }
+        }
+        recorded.push(id);
         const since = starts(d)[id];
         let files = a.files ? a.files.split(/\s*,\s*/).filter(Boolean) : t.files.length ? matching(changed, t.files).map((x) => x.path) : [];
         // a file another step declares (files:) or already recorded as its delivery is not this step's
@@ -789,12 +935,13 @@ function main(argv) {
         const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : none}`;
         editTask(d, id, (block) => [setMark(block[0], "done"), ...block.slice(1).filter((l) => !/^\s+[-*]\s+(done|feito)\s*:/i.test(l)), line]);
         appendLog(d, `step done: ${id} — ${short(t.title, 80)}`,
-          [`- what: ${a.summary.trim()}`, `- by: ${t.by || "main"}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
+          [`- what: ${a.summary.trim()}`, `- by: ${byNote}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
             `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`].join("\n"));
         if (!files.length && t.files.length && changed.length) console.log(`[plan] ⚠ ${id}: nothing changed under its files: (${t.files.join(", ")}) — pass --files a,b with what it built`);
       }
+      if (!recorded.length) return 0;
       const p = syncState(d);
-      console.log(`[plan] done ${ids.join(", ")} · ${progressLine(p)}`);
+      console.log(`[plan] done ${recorded.join(", ")} · ${progressLine(p)}`);
       if (p.ready.length) {
         const ids2 = p.ready.map((t) => t.id);
         console.log(`[plan] ready NOW — their dependencies are done, do not wait for the rest of the stage: ${ids2.join(", ")}. ` +

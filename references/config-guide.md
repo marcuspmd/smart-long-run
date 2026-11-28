@@ -71,7 +71,7 @@ models:
   verifier: "opus"                # independent verifier — never weaker than what did the work
 
 verification:
-  independent_verifier: true      # spawn a verifier subagent when available (else adversarial self-check)
+  independent_verifier: true      # spawn a verifier subagent when available (else adversarial self-check with --deviation); false allows self-check
   reread_request: true            # final sentence-by-sentence pass over REQUEST.md against the result
   command_timeout: 900            # seconds per command run by scripts/verify.mjs
 

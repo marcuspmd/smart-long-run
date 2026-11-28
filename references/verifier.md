@@ -60,7 +60,10 @@ APPROVED | REJECTED (<failed criteria>)
 
 - **Record it, whole, before anything else:** save the answer to a file and run
   `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer.md> --model <model>`
-  (or pipe it on stdin; `--by self-check` for the adversarial self-check). It keeps the answer in
+  (or pipe it on stdin; `--by self-check` for the adversarial self-check — see "Without subagents"). Before it writes
+  anything it checks who judged the round against the run's own transcripts (every agent): a round recorded as the
+  verifier needs a subagent that ran for it since `scope` opened the round (exit 3 otherwise; the round keeps
+  `subagent: {provider, id}`), and give the verifier a description that says so ("verifier — round 2"). It keeps the answer in
   `verification/round-<n>.md`, marks every FAILED criterion `[!]` with `attempts + 1` (NOT VERIFIABLE → `[!]`),
   writes the round line and the failures under "Independent verification" in `DONE.md`, sets
   `verification_round` and `phase: rework | verification` in `STATE.md`, and logs the round in `LOG.md`.
@@ -74,5 +77,7 @@ APPROVED | REJECTED (<failed criteria>)
 - NOT VERIFIABLE: the problem is the criterion, not the work. Rewrite the *method* (not the criterion) and log it; if the criterion itself cannot be verified, it becomes `[?]` for the user.
 
 ## Without subagents
+
+Only where no subagent can be started. Claude Code, Antigravity and Codex have a spawn tool, and so does any agent whose run already shows a subagent in its transcripts (Gemini CLI, others): there `record --by self-check` is refused (exit 3) and a self-check closing round holds `DONE`, unless `--deviation "why"` says spawning is impossible here (no spawn tool in this session, spawning denied or failing — "faster" or "small" is refused). The deviation is logged and shown in the report; the dashboard and `REPORT.md` label such a round "self-check", never "verifier". `verification.independent_verifier: false` in the config turns the rule off.
 
 Write the answer in the same format and record it with `verification.mjs record --by self-check`. Do an adversarial self-check with the same checklist: re-run every command from scratch (never trust earlier output), open the final files instead of remembering them, and read the summary/conclusion of documents looking for superlatives first.

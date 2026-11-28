@@ -114,7 +114,7 @@ export function snapshot(d) {
       ...c,
       wave: waveOf(c.id),
       evidence: e ? { exit: e.exit, at: e.at, duration_s: e.duration_s, current: e.hash === c.hash } : null,
-      verifier: last?.verdicts?.[c.id] ? { round: last.round, verdict: last.verdicts[c.id] } : null,
+      verifier: last?.verdicts?.[c.id] ? { round: last.round, verdict: last.verdicts[c.id], by: last.by, self: /self/i.test(String(last.by || "")) } : null,
       history: rounds.map((r) => r.verdicts?.[c.id] || null),
     };
   });

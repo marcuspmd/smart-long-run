@@ -205,11 +205,26 @@ export function seal(d, { force = false, reason = "" } = {}) {
   return { sealed: true, existing: false, lock };
 }
 
-/** Seal once the gate is recorded and criteria exist. Returns true when it sealed now. */
+const GATE_CLOSED = ["approved", "assumed", "aprovado", "assumido"];
+export const gateClosed = (gate) => GATE_CLOSED.includes(String(gate || "").trim().toLowerCase());
+
+/**
+ * Seal once the gate is recorded and criteria exist. Returns true when it sealed now. A lock sealed by hand
+ * before STATE.md said so (gate: pending) gets the gate recorded when it closes: same contract, same baseline.
+ */
 export function autoSeal(d) {
-  if (readLock(d)) return false;
-  const gate = String(parseState(d).gate || "").toLowerCase();
-  if (!["approved", "assumed", "aprovado", "assumido"].includes(gate)) return false;
+  const gate = String(parseState(d).gate || "").trim();
+  const lock = readLock(d);
+  if (lock) {
+    if (gateClosed(gate) && !gateClosed(lock.gate)) {
+      lock.gate_was = lock.gate;
+      lock.gate = gate;
+      lock.gate_at = isoLocal();
+      fs.writeFileSync(path.join(d, LOCK_FILE), JSON.stringify(lock, null, 1), "utf8");
+    }
+    return false;
+  }
+  if (!gateClosed(gate)) return false;
   if (!parseDone(d).length) return false;
   return seal(d).sealed;
 }
@@ -489,6 +504,14 @@ function main(argv) {
     if (a.force && !a.reason.trim()) {
       console.error("guard.mjs: --force needs --reason (who changed the contract and why)");
       return 2;
+    }
+    // the seal records an approved contract: before the user approves it there is nothing to seal
+    const gate = parseState(d).gate;
+    if (!gateClosed(gate) && !readLock(d)) {
+      console.error(`guard.mjs seal: STATE.md says gate: ${gate || "(empty)"} — the contract is sealed once the user approves it. ` +
+        "Record the approval first (`gate: approved`, or `assumed` when the user is away), then seal; " +
+        "the stop hook and `usage.mjs --check` also seal it on their own as soon as the gate is recorded.");
+      return 3;
     }
     const r = seal(d, { force: a.force, reason: a.reason });
     if (r.existing) console.log(`[guard] already sealed ${r.lock.sealed_at} — re-seal only when the user changed the contract: --force --reason "..."`);

@@ -40,7 +40,10 @@ import { fmtLocal, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.m
 import { projectRoot } from "./config_get.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { parseDone, parsePlan } from "./state.mjs";
-import { changedFiles } from "./plan.mjs";
+import { attribute, canSpawn, changedFiles, independentVerifier, transcriptsReadable, validReason } from "./plan.mjs";
+import { resolveEnvironment } from "./env.mjs";
+import { ENV_PROVIDER, loadMeta } from "./session.mjs";
+import { measure } from "./usage.mjs";
 import { globRe } from "./waves.mjs";
 
 export const VERIFICATION_DIR = "verification";
@@ -318,8 +321,65 @@ function appendLog(d, title, body) {
   fs.appendFileSync(f, `\n## ${fmtLocal()} — ${title}\n${body ? body + "\n" : ""}`, "utf8");
 }
 
+const isSelf = (by) => /self/i.test(String(by || ""));
+
+/** The agents that drive this run: the sessions attached to it, else the one detected here. */
+function runProviders(d, environ = process.env) {
+  const out = new Set(loadMeta(d).sessions.map((s) => s.provider || "claude"));
+  if (!out.size) {
+    const env = resolveEnvironment(projectRoot(d), environ)[0];
+    if (ENV_PROVIDER[env]) out.add(ENV_PROVIDER[env]);
+  }
+  return [...out];
+}
+
+/**
+ * May this answer be recorded as `by`? The rules for every agent:
+ *   - self-check: only where no subagent can be started (no spawn tool, and none seen in the run's transcripts),
+ *     when the config turns the independent verifier off, or with a --deviation saying why spawning is impossible here
+ *   - an independent verifier: a subagent must have run for this round in the run's sessions (when they can be read)
+ * Returns { ok, error?, deviation?, subagent? }. `u` = usage.measure() (null: read it here).
+ */
+export function admit(d, { by = "verifier", deviation = "", early = false } = {}, { u, environ = process.env } = {}) {
+  if (u === undefined) {
+    try {
+      u = measure(d);
+    } catch {
+      u = null;
+    }
+  }
+  const providers = runProviders(d, environ);
+  if (isSelf(by)) {
+    const spawnable = providers.some((p) => canSpawn(p, u)) || canSpawn(null, u);
+    if (!spawnable || !independentVerifier(d)) return { ok: true };
+    if (deviation && validReason(deviation)) return { ok: true, deviation: deviation.trim() };
+    const seen = u?.subagents?.length ? ` (${u.subagents.length} subagent(s) already ran in this run)` : "";
+    return {
+      ok: false,
+      error: (deviation ? `"${deviation}" is not a reason to judge your own work. ` : "") +
+        `this agent can start subagents (${providers.join(", ") || "detected"})${seen}: the round needs the independent verifier — ` +
+        "spawn it with the prompt in references/verifier.md, then `verification.mjs record <dir> --file <its answer>`. " +
+        "Only if spawning is impossible here (no spawn tool, spawning denied or failing): `--by self-check --deviation \"why\"` (logged, shown in the report).",
+    };
+  }
+  if (!transcriptsReadable(u)) return { ok: true }; // nothing to check against: the round says who judged it
+  const rounds = readRounds(d);
+  const pend = readPending(d, early);
+  const round = (rounds.at(-1)?.round || 0) + 1;
+  const mine = { round, by, at: isoLocal(), ...(pend ? { started: pend.started } : {}) };
+  const run = attribute(d, u, { rounds: [...rounds, mine] }).rounds.get(round);
+  if (run) return { ok: true, subagent: { provider: run.provider || "", id: String(run.id || ""), ...(run.description ? { description: run.description.slice(0, 120) } : {}) } };
+  return {
+    ok: false,
+    error: `recorded as an independent verifier, but no subagent ran for round ${round} in this run's sessions` +
+      `${pend ? ` since it was opened (${String(pend.started).slice(11, 16)})` : ""} — ${u.subagents.length} subagent transcript(s) read, each already matched to a step or an earlier round. ` +
+      "Spawn the verifier (references/verifier.md) and record its answer. If the main session judged the work itself, say so: `--by self-check` " +
+      "(where subagents can be started it also needs `--deviation \"why\"`).",
+  };
+}
+
 /** Save the answer as the next round and apply it. Returns {ok, round, parsed, file}. */
-export function record(d, text, { by = "verifier", model = "", early = false } = {}) {
+export function record(d, text, { by = "verifier", model = "", early = false, deviation = "", subagent = null } = {}) {
   const dir = path.join(d, VERIFICATION_DIR);
   fs.mkdirSync(dir, { recursive: true });
   const round = (readRounds(d).at(-1)?.round || 0) + 1;
@@ -347,13 +407,15 @@ export function record(d, text, { by = "verifier", model = "", early = false } =
     final: early ? (parsed.failed.length ? "REJECTED" : "PARTIAL") : parsed.final, failed: parsed.failed,
     verdicts, ...(Object.keys(carried).length ? { carried } : {}), ...(missing.length ? { missing } : {}),
     ...(early ? { early: true, ...(sc.orphans?.length ? { orphans: sc.orphans } : {}) } : {}),
+    ...(deviation ? { deviation } : {}), ...(subagent ? { subagent } : {}),
     file: `${VERIFICATION_DIR}/round-${round}.md`,
   };
   fs.appendFileSync(path.join(dir, INDEX), JSON.stringify(rec) + "\n", "utf8");
   applyToDone(d, rec, parsed);
   if (!early) applyToState(d, rec); // early: the run is still executing; the round limit counts regular rounds
   fs.rmSync(path.join(dir, PENDING), { force: true });
-  const body = [`By: ${by}${model ? ` (${model})` : ""} · ${parsed.criteria.length} criteria judged` +
+  if (deviation) appendLog(d, `deviation: verification round ${round} by self-check`, `- why: ${deviation}`);
+  const body = [`By: ${by}${model ? ` (${model})` : ""}${subagent ? ` · confirmed: ${subagent.provider} ${subagent.id.slice(0, 8)}` : ""} · ${parsed.criteria.length} criteria judged` +
     (Object.keys(carried).length ? ` · ${Object.keys(carried).length} carried over` : "") + ` · full answer: ${rec.file}`];
   if (missing.length) body.push(`- not judged although in scope: ${missing.join(", ")}`);
   for (const c of parsed.criteria) if (c.verdict !== "PASSED") body.push(`- ${c.id}: ${c.verdict.replace("_", " ")} — ${c.evidence.slice(0, 400)}`);
@@ -381,6 +443,7 @@ function main(argv) {
       "--json": { name: "json", type: "bool" },
       "--full": { name: "full", type: "bool" },
       "--early": { name: "early", type: "bool" },
+      "--deviation": { name: "deviation", type: "string", default: "" },
     }));
   } catch (e) {
     console.error(`verification.mjs: ${e.message}`);
@@ -409,7 +472,12 @@ function main(argv) {
       console.error("verification.mjs: empty answer (pass --file or pipe the verifier's answer on stdin)");
       return 2;
     }
-    const r = record(d, text, { by: a.by, model: a.model, early: !!a.early });
+    const ok = admit(d, { by: a.by, deviation: a.deviation, early: !!a.early });
+    if (!ok.ok) {
+      console.error(`verification.mjs record: ${ok.error}`);
+      return 3;
+    }
+    const r = record(d, text, { by: a.by, model: a.model, early: !!a.early, deviation: ok.deviation || "", subagent: ok.subagent || null });
     const rel = path.relative(process.cwd(), r.file) || r.file;
     if (!r.ok) {
       console.log(`[verification] answer saved to ${rel}, but no "- D<n>: PASSED | FAILED — …" line was found: nothing applied. Ask the verifier for the format in references/verifier.md and record again.`);

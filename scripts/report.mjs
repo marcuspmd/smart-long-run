@@ -96,7 +96,9 @@ export function build(d) {
     if (c.command) bits.push(e ? `\`${one(e.cmd || c.command, 70)}\` exit ${e.exit}${e.duration_s != null ? ` (${e.duration_s}s)` : ""}` : "command never ran");
     else bits.push("manual");
     const v = last?.verdicts?.[c.id];
-    if (v) bits.push(`verifier: ${v.replace("_", " ")}${last.carried?.[c.id] ? ` (carried from round ${last.carried[c.id]})` : ` (round ${last.round})`}`);
+    // say who judged it: a self-check is the main session reviewing its own work, not an independent verifier
+    const judge = /self/i.test(String(last?.by || "")) ? "self-check" : "verifier";
+    if (v) bits.push(`${judge}: ${v.replace("_", " ")}${last.carried?.[c.id] ? ` (carried from round ${last.carried[c.id]})` : ` (round ${last.round})`}`);
     out.push(`| ${c.id} | ${esc(one(c.text, 120))} | ${ICON[c.status] || c.status} | ${esc(bits.join(" · "))} |`);
   }
   out.push("");
@@ -118,7 +120,9 @@ export function build(d) {
   if (rounds.length) {
     out.push("## Verification rounds", "");
     for (const r of rounds) {
-      out.push(`- round ${r.round}${r.early ? " (early)" : ""} · ${String(r.at).slice(0, 16).replace("T", " ")} · ${r.by}${r.model ? ` (${r.model})` : ""}: ` +
+      const who = r.subagent ? ` · subagent ${r.subagent.provider} ${String(r.subagent.id).slice(0, 8)}` : "";
+      const dev = r.deviation ? ` · deviation: ${one(r.deviation, 120)}` : "";
+      out.push(`- round ${r.round}${r.early ? " (early)" : ""} · ${String(r.at).slice(0, 16).replace("T", " ")} · ${r.by}${r.model ? ` (${r.model})` : ""}${who}${dev}: ` +
         `${r.final}${r.failed?.length ? ` (${r.failed.join(", ")})` : ""} — ${r.file}`);
     }
     out.push("");

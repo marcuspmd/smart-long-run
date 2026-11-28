@@ -110,7 +110,7 @@ These formats are the agents' own and can change with a release. The readers ski
 - For unattended runs the user may choose a broader permission mode; never change it yourself.
 
 ### Gemini CLI
-- Subagents: the CLI's delegation tool when present, with the model from `models.*` (`flash-lite | flash | pro`); otherwise work in the main session and use the adversarial self-check.
+- Subagents: the CLI's delegation tool when present, with the model from `models.*` (`flash-lite | flash | pro`); otherwise work in the main session and use the adversarial self-check (once a subagent shows up in the run's transcripts, the run is held to subagents like the others).
 - Questions: a structured question tool when present, else numbered options in the chat.
 - Hook output must be JSON only — the installed command prints nothing else.
 
@@ -120,7 +120,7 @@ These formats are the agents' own and can change with a release. The readers ski
 - `/compact` summarizes the session; the state files are what carries the run across it.
 
 ### Codex
-- Subagents: `spawn_agent` (the `multi_agent` feature) with a self-contained task — paths, the criteria to check, what to return. It inherits the session's model; leave `model` out unless `models.*` names one (`env.mjs` prints `(omit model)` for `inherit`). Call `wait_agent` only when the next step is blocked on the result, and `close_agent` when done. Without `multi_agent`: the adversarial self-check in `references/verifier.md`.
+- Subagents: `spawn_agent` (the `multi_agent` feature) with a self-contained task — paths, the criteria to check, what to return. It inherits the session's model; leave `model` out unless `models.*` names one (`env.mjs` prints `(omit model)` for `inherit`). Call `wait_agent` only when the next step is blocked on the result, and `close_agent` when done. Without `multi_agent`: the adversarial self-check in `references/verifier.md`, recorded with `--by self-check --deviation "multi_agent is off in this session"`.
 - Questions: `request_user_input` when the session offers it (it returns at once; the answer arrives as the next user message). `codex exec` has no user to ask: treat it as "user not present" (`gate: assumed`).
 - The skill: install it where Codex finds skills (`~/.codex/skills/smart-long-run/` or the repo's `.agents/skills/`), then `$smart-long-run …` or plain words.
 - Resume a session with `codex resume` (same thread, same rollout) or start a new one and say "continua de onde parou" — a new thread attaches itself with `session.mjs attach`.
@@ -128,6 +128,6 @@ These formats are the agents' own and can change with a release. The readers ski
 ### Claude app (cloud / desktop), others
 - No stop hook and no transcript: the discipline of not stopping before done comes from the flow itself, and usage is wall clock only.
 - Claude app: mirror the plan stages in the task list; `SendUserMessage` for what the user must read when not watching (gate, irreversible decision, report); if the task outlives the session and the user agreed at the gate, schedule a continuation that starts with "read `.longrun/…/STATE.md` and continue with the smart-long-run skill".
-- No subagents: the adversarial self-check in `references/verifier.md`. Without model choice, log `model: n/a` on spawns.
+- No subagents: the adversarial self-check in `references/verifier.md` (where the agent has a spawn tool — Codex without `multi_agent` included — record it with `--deviation "why"`). Without model choice, log `model: n/a` on spawns.
 
 **Models:** init writes `inherit` for unknown agents. In Antigravity and Gemini CLI the defaults are Gemini aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). Aliases follow the latest release; pin a full model id only if you need a fixed version.
