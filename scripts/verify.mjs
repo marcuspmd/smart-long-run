@@ -4,6 +4,7 @@
  *
  * Usage:
  *   node verify.mjs [dir] [D1 D4 …] [--timeout <seconds>] [--json]
+ *   node verify.mjs [dir] --lint        check every command criterion parses, run nothing (before the gate)
  *
  * A criterion is machine-checkable when its verify text starts with a backticked command:
  *     - [ ] D4 — full suite passes | verify: `npm test` exits 0 | attempts: 0
@@ -27,7 +28,7 @@ import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { collect as collectArtifacts } from "./evidence.mjs";
 import { EVIDENCE_FILE } from "./guard.mjs";
 import { fmtLocal, isFile, isMain, isoLocal, parseArgs } from "./lib.mjs";
-import { parseDone } from "./state.mjs";
+import { parseDone, verifyLint } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
 
 const TAIL = 2000;
@@ -101,6 +102,7 @@ function main(argv) {
     ({ opts: a, positionals: pos } = parseArgs(argv, {
       "--timeout": { name: "timeout", type: "string" },
       "--json": { name: "json", type: "bool" },
+      "--lint": { name: "lint", type: "bool" },
     }));
   } catch (e) {
     console.error(`verify.mjs: ${e.message}`);
@@ -112,6 +114,14 @@ function main(argv) {
     console.log("no long-run state (.longrun/…/STATE.md) here or above");
     return 1;
   }
+  const lint = parseDone(d).filter((c) => !ids.length || ids.includes(c.id.toUpperCase()))
+    .map((c) => ({ id: c.id, why: verifyLint(c.verify) })).filter((x) => x.why);
+  if (a.lint) {
+    for (const x of lint) console.log(`${x.id}  BROKEN   ${x.why}`);
+    console.log(lint.length ? `verify --lint: ${lint.length} criterion(s) would not run as written — fix them before the gate` : "verify --lint: every command criterion parses");
+    return lint.length ? 1 : 0;
+  }
+  for (const x of lint) console.log(`⚠ ${x.id}: ${x.why}`);
   let timeoutS = parseInt(a.timeout || cfgGet("verification.command_timeout", projectRoot(d), null) || 900, 10);
   if (!(timeoutS > 0)) timeoutS = 900;
   const { results, failed } = verify(d, ids, { timeoutS });

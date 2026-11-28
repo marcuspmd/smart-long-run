@@ -799,7 +799,13 @@ function main(argv) {
           `Start them in this turn: \`plan.mjs start ${ids2.join(" ")}\` (one subagent each, launched together; the others keep running).`);
       }
       if (!a.files && !changed.length) console.log("[plan] ⚠ no changed files found (git) — pass --files a,b so the report says what was built");
-      if (!p.total || p.done === p.total) console.log("[plan] every step is done: go to phase 4 (verification)");
+      if (!p.total || p.done === p.total) {
+        // the phase moves with the plan, so usage and the dashboard time verification from here, not from the report
+        if (p.total && ["execution", "execução", "execucao", "rework"].includes(String(parseState(d).phase || "").toLowerCase())) {
+          setStateSections(d, {}, { phase: "verification" });
+        }
+        console.log("[plan] every step is done: go to phase 4 (verification) — STATE.md phase: verification");
+      }
       return 0;
     }
     if (cmd === "fail") {

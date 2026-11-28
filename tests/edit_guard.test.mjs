@@ -33,6 +33,16 @@ describe("edit guard", () => {
     assert.match(call("Bash", { command: "cat > conv/distancia.py <<'EOF'\nx\nEOF" }), /belongs to step T1\.2/);
   });
 
+  it("a test named like a step's file in another monorepo package is not that step's (web-admin: index.spec.ts vs apps/web/index.html)", () => {
+    fs.writeFileSync(path.join(p.state, "DONE.md"), "# Done criteria\n\n## Task-specific\n" +
+      "- [ ] D1 — scaffold | verify: `node -e 0` | files: apps/web/index.html, apps/web/src/features/aircraft/** | attempts: 0\n" +
+      "- [ ] D2 — api | verify: `node -e 0` | files: apps/api/src/** | attempts: 0\n");
+    assert.equal(plan("draft", "--force", "--parallel", "2").status, 0);
+    assert.equal(call("Write", { file_path: "packages/shared/src/__tests__/index.spec.ts" }), null);
+    assert.equal(call("Write", { file_path: "packages/shared/src/__tests__/aircraft.spec.ts" }), null);
+    assert.match(call("Write", { file_path: "apps/web/src/__tests__/index.spec.ts" }), /belongs to step/);
+  });
+
   it("lets subagents, sequential steps, shared wiring and other sessions through", () => {
     assert.equal(call("Write", { file_path: "conv/temperatura.py" }, { agent_id: "a1", agent_type: "general-purpose" }), null);
     assert.equal(call("Write", { file_path: "conv/__main__.py" }), null, "the CLI step is sequential");

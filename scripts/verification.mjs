@@ -106,6 +106,20 @@ export function roundText(d, round) {
 // the agents' own folders (skills, hooks, memory): never part of what a criterion delivers
 const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\//;
 
+/** project path → criteria of the steps whose `plan.mjs done` record lists it (LOG.md). */
+export function builtBy(d) {
+  const map = new Map();
+  const log = path.join(d, "LOG.md");
+  if (!isFile(log)) return map;
+  for (const block of readText(log).split(/\n(?=## )/)) {
+    if (!/^## .*step done: /.test(block)) continue;
+    const crit = (block.match(/^- criteria: (.*)$/m)?.[1] || "").match(/D\d+/g) || [];
+    const files = (block.match(/^- files: (.*)$/m)?.[1] || "").split(",").map((x) => x.trim()).filter((x) => x && !x.startsWith("("));
+    for (const f of files) map.set(f, [...new Set([...(map.get(f) || []), ...crit])]);
+  }
+  return map;
+}
+
 /**
  * What the next round judges: { full, round, judge: [{id, why}], carry: [{id, from}], changed: [paths], why }.
  * `changed` = files changed since the gate whose mtime is after the previous round (or deleted).
@@ -128,7 +142,15 @@ export function scope(d, { full = false } = {}) {
     }
   }).map((f) => f.path).filter((f) => !TOOLING.test(f));
   const owned = (f) => crits.some((c) => c.files.some((g) => globRe(g).test(f)));
-  const orphans = changed.filter((f) => !owned(f));
+  // a file outside every `files:` glob still belongs to the criteria of the step that built it (LOG.md "step done")
+  const built = builtBy(d);
+  const ids = new Set(crits.map((c) => c.id));
+  const adopted = new Map(); // criterion → files it adopts
+  const orphans = changed.filter((f) => !owned(f)).filter((f) => {
+    const cs = (built.get(f) || []).filter((id) => ids.has(id));
+    for (const id of cs) adopted.set(id, [...(adopted.get(id) || []), f]);
+    return !cs.length;
+  });
   const res = all(`changed outside every criterion's files: ${orphans.slice(0, 5).join(", ")}${orphans.length > 5 ? ` (+${orphans.length - 5})` : ""}`);
   if (orphans.length) return { ...res, changed };
   // the latest verdict of each criterion, and the round it came from
@@ -138,7 +160,7 @@ export function scope(d, { full = false } = {}) {
   const carry = [];
   for (const c of crits) {
     const s = seen.get(c.id);
-    const mine = changed.filter((f) => c.files.some((g) => globRe(g).test(f)));
+    const mine = [...changed.filter((f) => c.files.some((g) => globRe(g).test(f))), ...(adopted.get(c.id) || [])];
     if (!s) judge.push({ id: c.id, why: "not judged yet" });
     else if (s.v !== "PASSED") judge.push({ id: c.id, why: `${s.v.replace("_", " ")} in round ${last.round}` });
     else if (mine.length) judge.push({ id: c.id, why: `files changed: ${mine.slice(0, 3).join(", ")}${mine.length > 3 ? ` (+${mine.length - 3})` : ""}` });

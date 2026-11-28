@@ -91,6 +91,14 @@ export function answer(env, reason) {
 
 const stemOf = (x) => path.basename(x).replace(/\.[^.]*$/, "").replace(/^test_|_test$|\.(spec|test)$/g, "").toLowerCase();
 
+/** Monorepo package of a path (apps/web, packages/shared), or "" outside one: a test only matches a step's file in its own package. */
+const MONO = new Set(["apps", "packages", "libs", "services", "modules", "crates", "plugins"]);
+const pkgOf = (x) => {
+  const parts = x.split("/");
+  return parts.length > 2 && MONO.has(parts[0]) ? parts.slice(0, 2).join("/") : "";
+};
+const samePackage = (a, b) => pkgOf(a) === pkgOf(b);
+
 /** The protected step a project-relative path belongs to, or null. */
 export function ownerOf(d, rel) {
   const plan = parsePlan(d);
@@ -100,7 +108,12 @@ export function ownerOf(d, rel) {
     if (devs.some((x) => x.valid && x.text.includes(t.id))) continue;
     const mine = t.files.some((g) => globRe(g).test(rel)) ||
       (/(^|\/)(tests?|__tests__|spec)\/|(^|\/)test_|_test\.|\.(spec|test)\./.test(rel) &&
-        t.files.map((g) => stemOf(g.replace(/[*?{].*$/, ""))).some((s) => s.length > 2 && stemOf(rel) === s));
+        t.files.some((g) => {
+          const lit = g.replace(/[*?{].*$/, "");
+          const s = stemOf(lit);
+          // a test named after the step's file, in the same package: index.spec.ts in packages/shared is not apps/web/index.html's
+          return s.length > 2 && stemOf(rel) === s && samePackage(lit, rel);
+        }));
     if (mine && inParallelGroup(d, t)) return t;
   }
   return null;

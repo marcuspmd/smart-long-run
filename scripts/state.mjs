@@ -68,6 +68,25 @@ export function verifyCommand(verify) {
 }
 
 /**
+ * Why a backticked `verify:` command would run truncated or broken, or null. Catches a backtick inside
+ * the command (it ends the command early: web-admin's D20 ran a cut-off grep, exit 2) and unbalanced quotes.
+ */
+export function verifyLint(verify) {
+  const v = String(verify || "");
+  const cmd = verifyCommand(v);
+  if (!cmd) return null;
+  const after = v.replace(/^\s*`[^`]+`/, "");
+  if (cmd.endsWith("\\") || /^[^\s.,;:)]/.test(after) || (after.match(/`/g) || []).length % 2) {
+    return "a backtick inside the command ends it early — write the command without backticks (use quotes or a script)";
+  }
+  const bare = cmd.replace(/\\./g, "");
+  const singles = (bare.replace(/"[^"]*"/g, "").match(/'/g) || []).length;
+  const doubles = (bare.replace(/'[^']*'/g, "").match(/"/g) || []).length;
+  if (singles % 2 || doubles % 2) return "unbalanced quotes in the command";
+  return null;
+}
+
+/**
  * Split the part of a criterion line after its id into the text and its fields. The text ends at
  * the first " | <field>:" — a "|" inside the text (a shell pipe) is fine. `after:` and `files:` are
  * scheduling hints, not contract: they stay out of the hash, so they may change after the gate.

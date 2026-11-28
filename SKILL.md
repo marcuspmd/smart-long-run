@@ -56,11 +56,11 @@ State lives in files, not in the conversation: `REQUEST.md` (verbatim request) �
 
 Mechanics that do not depend on you remembering (`references/environments.md`, `budget-and-models.md`):
 
-- **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another session's run unless the user asks.
+- **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another session's run unasked.
 - **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while the run is `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn, and refuses `DONE` with open criteria, integrity findings, unrecorded plan steps, no "What was done" or no real verifier.
 - **Budget.** 4h active time and 10M tokens unless config or gate say otherwise ("no limit" is an explicit choice). `--check` → `OK`, `WARN` (≥ 80%: finish the current task, start nothing new, verify, report) or `EXCEEDED` (pause at a clean point: `status: PAUSED`, `stop_reason`, "Next step", report).
 - **Integrity** (`guard.mjs`). The gate seals the contract — request, approved criteria, the project's test files. A changed approved criterion, an edited or deleted pre-existing test, an added skip marker, or an `[x]` on a command criterion that `verify.mjs` did not see pass shows up in `guard.mjs check` and in the report, and holds the hook.
-- **Models and load.** Classify every subagent spawn — `explore`, `mechanical`, `implement`, `complex`, `verifier` — pass the model `env.mjs` prints for the class and log `spawn (explore → haiku): <task>`. Respect `resources.mjs`; heavy commands one at a time; stop the background processes you started.
+- **Models and load.** Classify every spawn — `explore`, `mechanical`, `implement`, `complex`, `verifier` — pass the model `env.mjs` prints for it and log `spawn (explore → haiku): <task>`. Respect `resources.mjs`; heavy commands one at a time; stop background processes you started.
 
 ## Phase 0 — Load context, then resume or start
 
@@ -76,7 +76,7 @@ Paste the request, verbatim, into `REQUEST.md`; then write `SPEC.md` and `DONE.m
 
 **SPEC** says *what*, not *how*: requirements R1…, what is **out of scope**, the **assumptions** you made.
 
-**DONE** — each criterion **verifiable by someone who did not do the work** ("clean code" fails; "`npm run lint` exits 0" passes), **linked to requirements** (D3 → R2, R4), with its **verification method**. Start `verify:` with the backticked command whenever a command can decide it (`` `npm test` exits 0``): `verify.mjs` runs exactly that. Other methods (open a file, measure) are manual. Always add the "Nothing broken" criteria that apply: project commands, every `always_criteria` entry, "no file outside the scope changed without a log entry". Mark what blocks what: `| after: D3`, `| files: src/x/**` (`references/parallel.md`).
+**DONE** — each criterion **verifiable by someone who did not do the work** ("clean code" fails; "`npm run lint` exits 0" passes), **linked to requirements** (D3 → R2, R4), with its **verification method**. Start `verify:` with the backticked command whenever a command can decide it (`` `npm test` exits 0``): `verify.mjs` runs exactly that — no backtick inside; run `verify.mjs --lint` before the gate. Other methods (open a file, measure) are manual. Always add the "Nothing broken" criteria that apply: project commands, every `always_criteria` entry, "no file outside the scope changed without a log entry". Mark what blocks what: `| after: D3`, `| files: src/x/**` (`references/parallel.md`).
 
 Architectural decisions, several valid paths or ambiguous edge cases → recommend `/grill-me`, which replaces the plain gate with an interview.
 
@@ -94,7 +94,7 @@ Architectural decisions, several valid paths or ambiguous edge cases → recomme
 
 Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files; keeps `STATE.md`, `LOG.md`, the % and the dashboard true) → commit per stage if enabled
 
-**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`); start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
+**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll: each completion wakes you (the hook allows it); start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
 **Scope:** needed, not in SPEC → do it, log it; nice to have → `SPEC.md` "Out-of-scope ideas". **Budget:** at `WARN` start no new stage, at `EXCEEDED` pause — never skip verification for one more step.
 
@@ -132,6 +132,6 @@ An approved criterion that proves wrong or impossible is a legitimate discovery:
 
 ## Scripts
 
-`new-run.sh` · `session.mjs attach|show` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…]` (command criteria) · `plan.mjs draft|start|done|report` (stages, progress %) · `waves.mjs [--stages]` · `verification.mjs record|list|show` (verifier rounds) · `guard.mjs check|seal|ack` · `dashboard.mjs` (live page — offer it at the gate, run in background) · `evidence.mjs attach|markdown` · `env.mjs` · `resources.mjs` · `install-*.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
+`new-run.sh` · `session.mjs` · `status.mjs [--all]` · `usage.mjs` · `verify.mjs [D…|--lint]` · `plan.mjs draft|start|done|report` · `waves.mjs` · `verification.mjs record|scope|list` · `guard.mjs check|seal|ack` · `dashboard.mjs` (offer it at the gate, in background) · `evidence.mjs` · `env.mjs` · `resources.mjs` · `install-*.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
 
-Optional extras (lifecycle hooks, companion skills, decision log): `references/optional.md`.
+Extras (lifecycle hooks, companion skills, decision log): `references/optional.md`.

@@ -34,6 +34,22 @@ describe("Claude Code (Stop)", () => {
     assert.equal(JSON.parse(run([], payload())).decision, "block");
     assert.equal(JSON.parse(p.run("status.mjs", ["--hook"], { input: JSON.stringify(payload()) }).stdout).decision, "block");
   });
+  it("lets the turn end while a background subagent runs; blocks again once it reported back", () => {
+    p.register("s1");
+    const tr = path.join(p.root, "main.jsonl");
+    const launch = JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_result",
+      content: [{ type: "text", text: "Async agent launched successfully.\nagentId: a1b2c3 (internal)" }] }] } });
+    fs.writeFileSync(tr, launch + "\n");
+    assert.equal(run(["--env", "claude-code"], { ...payload(), transcript_path: tr }), "");
+    fs.appendFileSync(tr, JSON.stringify({ type: "queue-operation", operation: "enqueue", content: "<task-notification>\n<task-id>a1b2c3</task-id>" }) + "\n");
+    assert.equal(JSON.parse(run(["--env", "claude-code"], { ...payload(), transcript_path: tr })).decision, "block");
+  });
+  it("a background subagent silent for over an hour no longer holds the turn open", () => {
+    const tr = path.join(p.root, "old.jsonl");
+    fs.writeFileSync(tr, JSON.stringify({ type: "user", timestamp: "2026-01-01T00:00:00Z", message: { content: "Async agent launched successfully. agentId: zz9" } }) + "\n");
+    assert.deepEqual(stopHook.runningBackgroundAgents(tr, Date.parse("2026-01-01T00:30:00Z")), ["zz9"]);
+    assert.deepEqual(stopHook.runningBackgroundAgents(tr, Date.parse("2026-01-01T02:00:00Z")), []);
+  });
   it("garbage on stdin never traps the agent", () => {
     const r = p.run("stop-hook.mjs", ["--env", "claude-code"], { input: "not json" });
     assert.deepEqual([r.status, r.stdout], [0, ""]);

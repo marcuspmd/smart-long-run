@@ -228,6 +228,19 @@ describe("incremental rounds (scope)", () => {
     assert.match(s.why, /src\/shared\/router\.ts/);
   });
 
+  it("a file outside every glob that a recorded step built is judged with that step's criteria, not as a full round", async () => {
+    const { scope } = await import("../scripts/verification.mjs");
+    fs.appendFileSync(path.join(q.state, "LOG.md"), "\n## 2026-11-28 09:36 — step done: T6 — wiring\n- what: router\n- by: main\n" +
+      "- criteria: D3\n- files: src/shared/router.ts, src/audit/a.ts\n");
+    assert.ok(record(q.state, round1).ok);
+    backdate();
+    touch("src/shared/router.ts");
+    const s = scope(q.state);
+    assert.equal(s.full, false, s.why);
+    assert.deepEqual(s.judge.map((j) => j.id), ["D1", "D3", "D4"]);
+    assert.match(s.judge.find((j) => j.id === "D3").why, /src\/shared\/router\.ts/);
+  });
+
   it("warns when a criterion in scope is missing from the answer", async () => {
     assert.ok(record(q.state, round1).ok);
     backdate();
@@ -235,5 +248,18 @@ describe("incremental rounds (scope)", () => {
     const r = record(q.state, "- D1: PASSED — fixed\n\n## Final verdict\nAPPROVED\n");
     assert.deepEqual(r.missing, ["D2", "D4"]);
     assert.match(q.read(".longrun/LOG.md"), /not judged although in scope: D2, D4/);
+  });
+});
+
+describe("verify --lint", () => {
+  it("flags a command a backtick cuts short or with unbalanced quotes; leaves good and manual ones alone", async () => {
+    const { verifyLint } = await import("../scripts/state.mjs");
+    const d20 = "`grep -q \"MECHANIC\" spec.md && grep -q \"GET /flight-logs\\|\\`/flight-logs\\`\" spec.md` exits 0";
+    assert.match(verifyLint(d20), /backtick/);
+    assert.match(verifyLint("`grep -q \"a b spec.md` exits 0"), /quotes/);
+    assert.equal(verifyLint("`pnpm --filter @x/web exec vitest run src/a` exits 0"), null);
+    assert.equal(verifyLint("`! grep -rn \"PP|PR\" src | grep -q .` exits 0"), null);
+    assert.equal(verifyLint("`test -f a.ts && pnpm test:e2e`, then open the report"), null);
+    assert.equal(verifyLint("open README.md and check it explains `pnpm dev`"), null);
   });
 });

@@ -2,7 +2,7 @@
 
 Use this prompt when spawning a subagent in phase 4, with the model `env.mjs` prints for `verifier` (never weaker than the model that did the work), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
 
-**From the second round on, pass the scope.** `node {baseDir}/scripts/verification.mjs scope <state_dir>` lists what the round judges: what did not pass, what the rework touched (`files:`), and the manual end-to-end criteria; the rest carry their PASSED over and only have their commands re-run. A change outside every criterion's `files:` makes it a full round on its own; `--full` forces one (say, when the rework was large). `record` fills the carried verdicts in.
+**From the second round on, pass the scope.** `node {baseDir}/scripts/verification.mjs scope <state_dir>` lists what the round judges: what did not pass, what the rework touched (`files:`), and the manual end-to-end criteria; the rest carry their PASSED over and only have their commands re-run. A file outside every criterion's `files:` is judged with the criteria of the step that built it (its `plan.mjs done` record in LOG.md); only a file no glob and no step owns makes it a full round — so always record steps with `plan.mjs done` (and `--files` when git cannot see them); `--full` forces one (say, when the rework was large). `record` fills the carried verdicts in.
 
 ---
 

@@ -73,6 +73,43 @@ export function normalize(payload, envFlag = null, environ = process.env) {
     base: environ.CLAUDE_PROJECT_DIR || p.cwd || process.cwd(), pass: false };
 }
 
+const STALE_AGENT_MS = 60 * 60 * 1000; // a background agent silent this long is not worth idling for
+
+/**
+ * Background subagents launched in this Claude Code session that have not reported back yet.
+ * Ending the turn is right while they run: the harness wakes the agent with their notification,
+ * while a forced continuation only makes it poll (the web-admin run lost ~6 min that way).
+ */
+export function runningBackgroundAgents(transcript, now = Date.now()) {
+  if (!transcript || !isFile(transcript)) return [];
+  let text = "";
+  try {
+    text = readText(transcript);
+  } catch {
+    return [];
+  }
+  const launched = new Map();
+  const finished = new Set();
+  for (const line of text.split("\n")) {
+    if (line.includes("Async agent launched successfully")) {
+      const id = line.match(/agentId: ([A-Za-z0-9_-]+)/)?.[1];
+      const ts = Date.parse(line.match(/"timestamp":"([^"]+)"/)?.[1] || "") || now;
+      if (id && !launched.has(id)) launched.set(id, ts);
+    }
+    if (line.includes("task-notification")) for (const m of line.matchAll(/<task-id>([A-Za-z0-9_-]+)<\/task-id>/g)) finished.add(m[1]);
+  }
+  const subDir = path.join(transcript.replace(/\.jsonl$/, ""), "subagents");
+  const done = (id) => {
+    if (finished.has(id)) return true;
+    try {
+      return JSON.parse(readText(path.join(subDir, `agent-${id}.meta.json`))).finished === true;
+    } catch {
+      return false;
+    }
+  };
+  return [...launched].filter(([id, ts]) => now - ts < STALE_AGENT_MS && !done(id)).map(([id]) => id);
+}
+
 /** What to print: nothing / {} lets the agent stop; a decision keeps it going. */
 export function answer(env, reason = null) {
   if (reason) return JSON.stringify({ decision: KEEP_WORD[env] || "block", reason });
@@ -251,6 +288,7 @@ export function main(argv = process.argv.slice(2)) {
   const n = normalize(payload, envFlag);
   let reason = null;
   try {
+    if (n.env === "claude-code" && runningBackgroundAgents(n.transcript).length) n.pass = true;
     if (!n.pass) {
       const session = { id: n.sessionId, provider: n.provider, transcript: n.transcript };
       const d = ownedRun(n.base, session);
