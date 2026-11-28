@@ -12,6 +12,7 @@
  */
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
+import { ensureCache, knownWindow, pastCompactions, readLive } from "./context-window.mjs";
 import { isMain, parseArgs } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
 import { loadMeta } from "./session.mjs";
@@ -37,21 +38,26 @@ export function agentState(a, { now = Date.now(), runOver = false } = {}) {
 }
 
 /**
- * The context window of a model: the agent's own figure (Codex records it), else config `context_window`
- * — a number, or a map {<part of the model id>: tokens, default: tokens} — else null (unknown: Claude Code
- * does not write it down).
+ * The context limit of an agent: the agent's own figure (Codex records it), else config `context_window` (an explicit choice wins)
+ * — a number, or a map {<part of the model id> | <agent>: tokens, default: tokens} — else where this very
+ * session compacted, else what the Claude Code status line recorded for the session or the model, or Codex for
+ * the model (context-window.mjs), else null. source: agent | config | statusline | session
  */
-export function contextWindow(root, model, own = null) {
+export function contextWindow(root, model, own = null, { provider = "", session = "", peak = 0, compactions = [], cache = null, live = null } = {}) {
   if (own) return { tokens: own, source: "agent" };
+  const k = knownWindow(cache, live, { session, model });
   const c = cfgGet("context_window", root, null);
   const num = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
   if (num(c)) return { tokens: num(c), source: "config" };
   if (c && typeof c === "object") {
     const m = String(model || "").toLowerCase();
-    const hit = Object.keys(c).filter((k) => k !== "default" && m.includes(k.toLowerCase())).sort((a, b) => b.length - a.length)[0];
+    const hit = Object.keys(c).filter((k) => k !== "default" && (m.includes(k.toLowerCase()) || k.toLowerCase() === provider)).sort((a, b) => b.length - a.length)[0];
     if (hit && num(c[hit])) return { tokens: num(c[hit]), source: "config" };
     if (num(c.default)) return { tokens: num(c.default), source: "config" };
   }
+  if (k) return k;
+  const own2 = Math.max(0, ...compactions.filter((x) => x.trigger === "auto").map((x) => x.pre || 0));
+  if (own2 && own2 >= peak) return { tokens: own2, source: "session" };
   return null;
 }
 
@@ -69,7 +75,7 @@ function thin(series, n = 80) {
 }
 
 /** Context and run time of one transcript: {context: {...} | null, runtime: {start, end, seconds, running}} */
-export function agentDetails(provider, file, { root, state, now = Date.now() } = {}) {
+export function agentDetails(provider, file, { root, state, now = Date.now(), cache = null, live = null, session = "" } = {}) {
   let ctx = null;
   try {
     ctx = typeof provider.context === "function" ? provider.context(file) : null;
@@ -78,7 +84,7 @@ export function agentDetails(provider, file, { root, state, now = Date.now() } =
   }
   let context = null;
   if (ctx) {
-    const w = contextWindow(root, ctx.model, ctx.window);
+    const w = contextWindow(root, ctx.model, ctx.window, { provider: provider.name, session, peak: ctx.peak, compactions: ctx.compactions, cache, live });
     const compactAt = ctx.compactions.length ? Math.max(0, ...ctx.compactions.map((c) => c.pre || 0)) || null : null;
     context = {
       model: ctx.model, now: ctx.now, peak: ctx.peak, requests: ctx.requests,
@@ -86,6 +92,7 @@ export function agentDetails(provider, file, { root, state, now = Date.now() } =
       free: w ? Math.max(0, w.tokens - ctx.now) : null,
       pct: w ? Math.round((ctx.now / w.tokens) * 1000) / 10 : null,
       compactions: ctx.compactions, compacted_at: compactAt,
+      past: w ? null : pastCompactions(cache, { provider: provider.name, model: ctx.model }),
       series: thin(ctx.series),
     };
   }
@@ -96,7 +103,15 @@ export function agentDetails(provider, file, { root, state, now = Date.now() } =
   return { context, runtime };
 }
 
-export function collect(d, { limit = 60, now = Date.now() } = {}) {
+export function collect(d, { limit = 60, now = Date.now(), cache = undefined, live = undefined } = {}) {
+  if (cache === undefined) {
+    try {
+      cache = ensureCache();
+    } catch {
+      cache = null;
+    }
+  }
+  if (live === undefined) live = readLive();
   let root = null;
   try {
     root = projectRoot(d);
@@ -143,7 +158,8 @@ export function collect(d, { limit = 60, now = Date.now() } = {}) {
       });
       const ag = agents[agents.length - 1];
       ag.state = agentState({ kind: f.kind, events, last: ag.last }, { now, runOver });
-      Object.assign(ag, agentDetails(provider, f.file, { root, state: ag.state, now }));
+      // a subagent shares its parent's Claude Code session: the window recorded for the session is the main one's
+      Object.assign(ag, agentDetails(provider, f.file, { root, state: ag.state, now, cache, live, session: f.kind === "main" ? s.id : "" }));
     }
   }
   return { agents };
@@ -154,7 +170,9 @@ const fmtS = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor((s
 
 /** "context 392k / 1M (39%) · free 608k · peak 392k · no compaction" */
 export function contextLine(c) {
-  const used = c.window ? `context ${fmtK(c.now)} / ${fmtK(c.window)} (${Math.round(c.pct)}%) · free ${fmtK(c.free)}` : `context ${fmtK(c.now)} (window unknown — config context_window)`;
+  const src = { session: " where this session compacted" }[c.window_source] || "";
+  const used = c.window ? `context ${fmtK(c.now)} / ${fmtK(c.window)}${src ? ` (limit${src})` : ""} (${Math.round(c.pct)}%) · free ${fmtK(c.free)}`
+    : `context ${fmtK(c.now)} (window unknown${c.past ? `; this model compacted before at ${fmtK(c.past.min)}–${fmtK(c.past.max)}` : ""})`;
   const comp = c.compactions.length
     ? `compacted ${c.compactions.length}× (${c.compactions.map((x) => (x.pre ? fmtK(x.pre) : "?")).join(", ")})`
     : "no compaction";

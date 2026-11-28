@@ -160,3 +160,43 @@ export function activity(file) {
   }
   return out;
 }
+
+/**
+ * Context use (see claude.mjs context()). The context of a model call is input_tokens + cache_read_tokens of
+ * its PLANNER_RESPONSE step. A CHECKPOINT step ("Resuming from a compaction") is a compaction: `pre` is the
+ * context of the call before it. The model and the window are not in the transcript.
+ */
+export function context(file) {
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return null;
+  }
+  const series = [];
+  const compactions = [];
+  let first = null;
+  let last = null;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const ts = Date.parse(o?.created_at);
+    if (Number.isNaN(ts)) continue;
+    if (first === null) first = ts;
+    last = ts;
+    if (o.type === "CHECKPOINT") {
+      compactions.push({ ts, trigger: "auto", pre: series.at(-1)?.[1] || null, ms: null });
+      continue;
+    }
+    if (o.type !== "PLANNER_RESPONSE" || typeof o.input_tokens !== "number") continue;
+    series.push([ts, (o.input_tokens || 0) + (o.cache_read_tokens || 0)]);
+  }
+  if (!series.length && !compactions.length) return null;
+  return { model: "", now: series.at(-1)?.[1] || 0, peak: Math.max(0, ...series.map((x) => x[1])), requests: series.length,
+    series, compactions, first, last };
+}

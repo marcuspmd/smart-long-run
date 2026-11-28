@@ -60,3 +60,71 @@ describe("context", () => {
     assert.match(contextLine(done.context), /context 45k \/ 1M \(5%\) · free 955k · peak 290k · compacted 1× \(290k\)/);
   });
 });
+
+describe("context of the other agents, the status line and the learned history", () => {
+  it("Antigravity: a CHECKPOINT step is a compaction; context = input + cache read", async () => {
+    const ag = await import("../scripts/providers/antigravity.mjs");
+    const f = path.join(p.root, "ag.jsonl");
+    const step = (i, t, extra) => JSON.stringify({ step_index: i, created_at: `2026-11-28T10:0${i}:00Z`, type: t, ...extra });
+    fs.writeFileSync(f, [step(1, "USER_INPUT"), step(2, "PLANNER_RESPONSE", { input_tokens: 2000, cache_read_tokens: 248000, output_tokens: 10 }),
+      step(3, "CHECKPOINT", { content: "# Resuming from a compaction" }), step(4, "PLANNER_RESPONSE", { input_tokens: 30000, cache_read_tokens: 1000 })].join("\n"));
+    const c = ag.context(f);
+    assert.deepEqual([c.now, c.peak, c.compactions[0].pre], [31000, 250000, 250000]);
+  });
+
+  it("Gemini CLI: no compaction record, so a drop by more than half is reported as inferred", async () => {
+    const gm = await import("../scripts/providers/gemini.mjs");
+    const f = path.join(p.root, "session-x.jsonl");
+    const m = (id, min, input) => JSON.stringify({ id, timestamp: `2026-11-28T10:${min}:00Z`, type: "gemini", model: "gemini-pro", tokens: { input, output: 1 } });
+    fs.writeFileSync(f, [JSON.stringify({ sessionId: "s", kind: "main" }), m("a", "01", 100000), m("b", "02", 180000), m("c", "03", 40000)].join("\n"));
+    const c = gm.context(f);
+    assert.deepEqual(c.compactions.map((x) => [x.trigger, x.pre]), [["inferred", 180000]]);
+  });
+
+  it("the status line records the window per session and per model; config wins, then the status line", async () => {
+    const cw = await import("../scripts/context-window.mjs");
+    const { line } = await import("../scripts/statusline.mjs");
+    const payload = { session_id: "s-main", model: { id: "claude-opus-5-5" }, cwd: p.root,
+      context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 5, cache_read_input_tokens: 400_000, cache_creation_input_tokens: 5_000 }, used_percentage: 41 } };
+    assert.equal(cw.recordLive(payload), true);
+    assert.match(line(payload), /^ctx 41% · 405k\/1M/);
+    const live = cw.readLive();
+    assert.deepEqual(contextWindow(p.root, "claude-opus-5-5", null, { session: "s-main", live }), { tokens: 1_000_000, source: "statusline" });
+    assert.deepEqual(contextWindow(p.root, "claude-opus-5-5", null, { session: "a-subagent", live }), { tokens: 1_000_000, source: "statusline" }, "same model: same window");
+    assert.equal(contextWindow(p.root, "claude-sonnet-5-5", null, { live }), null);
+    p.write(".ai/long-run.yml", "context_window: 500000\n");
+    assert.equal(contextWindow(p.root, "claude-opus-5-5", null, { session: "s-main", live }).source, "config");
+  });
+
+  it("past compactions are only a hint; this session's own compaction is a limit", async () => {
+    const cw = await import("../scripts/context-window.mjs");
+    const cache = { compactions: { "claude-opus-5-5": [221000, 454000, 739000], antigravity: [250000] }, windows: { "gpt-5": 272000 } };
+    assert.deepEqual(cw.pastCompactions(cache, { model: "claude-opus-5-5" }), { min: 221000, max: 739000, n: 3 });
+    assert.deepEqual(cw.pastCompactions(cache, { provider: "antigravity" }), { min: 250000, max: 250000, n: 1 });
+    assert.equal(contextWindow(p.root, "claude-opus-5-5", null, { cache }), null, "history never becomes a window");
+    assert.deepEqual(contextWindow(p.root, "gpt-5", null, { cache }), { tokens: 272000, source: "agent" });
+    assert.deepEqual(contextWindow(p.root, "x", null, { peak: 290000, compactions: [{ trigger: "auto", pre: 290000 }] }), { tokens: 290000, source: "session" });
+  });
+
+  it("learn reads Claude compactions from the transcripts into the cache", async () => {
+    const cw = await import("../scripts/context-window.mjs");
+    const dir = path.join(claude.projectsBase(), "-proj");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "s.jsonl"), [msg("2026-11-28T10:01:00.000Z", "m1", 1, 240000, 1),
+      JSON.stringify({ type: "system", subtype: "compact_boundary", timestamp: "2026-11-28T10:02:00.000Z", compactMetadata: { trigger: "auto", preTokens: 240301 } })].join("\n"));
+    const r = cw.learn();
+    assert.deepEqual(r.compactions["claude-opus-5-5"], [240000]);
+    assert.ok(fs.existsSync(cw.cacheFile()));
+  });
+
+  it("install-statusline.sh installs ours, never replaces someone else's, and uninstalls", () => {
+    assert.equal(p.run("install-statusline.sh").status, 0);
+    const f = path.join(p.root, ".claude/settings.local.json");
+    assert.match(JSON.parse(fs.readFileSync(f, "utf8")).statusLine.command, /statusline\.mjs/);
+    assert.equal(p.run("install-statusline.sh", ["--uninstall"]).status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).statusLine, undefined);
+    fs.writeFileSync(f, JSON.stringify({ statusLine: { type: "command", command: "my-line" } }));
+    assert.equal(p.run("install-statusline.sh").status, 1);
+    assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).statusLine.command, "my-line");
+  });
+});

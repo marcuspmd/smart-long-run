@@ -38,7 +38,7 @@ const ls = (dir) => {
 };
 
 /** Every rollout file under sessions/ and archived_sessions/. */
-function rollouts() {
+export function rollouts() {
   const out = [];
   const walk = (dir, depth) => {
     for (const e of ls(dir)) {
@@ -54,7 +54,7 @@ function rollouts() {
 
 export const threadIdOf = (file) => (path.basename(file).match(ID_RE) || [])[1] || null;
 
-function readRollout(file) {
+export function readRollout(file) {
   const buf = fs.readFileSync(file);
   if (!file.endsWith(".zst")) return buf.toString("utf8");
   if (typeof zlib.zstdDecompressSync !== "function") throw new Error("zstd needs Node.js 22.15+");

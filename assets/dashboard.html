@@ -251,7 +251,10 @@ const I18N = {
     context: "context", free: "free", peak: "peak", window: "window", windowUnknown: "window unknown — set context_window in .ai/long-run.yml",
     noCompaction: "no compaction", compacted: "compacted", compactedAt: "at", runningFor: "running for", ran: "ran",
     requests: "requests", agentsSummary: "Agents — time and context", agent: "Agent", runtime: "Run time", compactions: "Compactions",
-    ctxNow: "context now", ctxHint: "what the model reads on each request: instructions, history and tool output" },
+    ctxNow: "context now", ctxHint: "what the model reads on each request: instructions, history and tool output",
+    pastHint: "this model compacted before at", srcSession: "limit = where this session compacted", srcStatus: "window reported by Claude Code (status line)",
+    srcAgent: "window recorded by the agent", srcConfig: "window from context_window in .ai/long-run.yml",
+    windowUnknownClaude: "window unknown — bash install-statusline.sh records it, or set context_window in .ai/long-run.yml" },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
@@ -274,7 +277,10 @@ const I18N = {
     context: "contexto", free: "livre", peak: "pico", window: "janela", windowUnknown: "janela desconhecida — defina context_window no .ai/long-run.yml",
     noCompaction: "sem compactação", compacted: "compactou", compactedAt: "em", runningFor: "rodando há", ran: "rodou",
     requests: "chamadas", agentsSummary: "Agentes — tempo e contexto", agent: "Agente", runtime: "Tempo", compactions: "Compactações",
-    ctxNow: "contexto agora", ctxHint: "o que o modelo lê a cada chamada: instruções, histórico e saídas de ferramentas" },
+    ctxNow: "contexto agora", ctxHint: "o que o modelo lê a cada chamada: instruções, histórico e saídas de ferramentas",
+    pastHint: "este modelo já compactou em", srcSession: "limite = onde esta sessão compactou", srcStatus: "janela informada pelo Claude Code (status line)",
+    srcAgent: "janela registrada pelo agente", srcConfig: "janela do context_window no .ai/long-run.yml",
+    windowUnknownClaude: "janela desconhecida — bash install-statusline.sh registra, ou defina context_window no .ai/long-run.yml" },
 };
 let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
@@ -534,9 +540,11 @@ function ctxBlock(a, { compact = false } = {}) {
   const comp = c.compactions.length
     ? `<span class="comp">⟳ ${T.compacted} ${c.compactions.length}× (${c.compactions.map((k) => `${fmtTok(k.pre)} ${T.compactedAt} ${hhmm(new Date(k.ts))}`).join(", ")})</span>`
     : `<span>${T.noCompaction}</span>`;
+  const src = { session: T.srcSession, statusline: T.srcStatus, agent: T.srcAgent, config: T.srcConfig }[c.window_source] || "";
+  const unk = a.provider === "claude" ? T.windowUnknownClaude : T.windowUnknown;
   const used = w
-    ? `<span title="${esc(T.ctxHint)}">${T.context} <strong>${fmtTok(c.now)}</strong> / ${fmtTok(w)} (${Math.round(pct)}%)</span><span>${T.free} <strong>${fmtTok(c.free)}</strong></span>`
-    : `<span title="${esc(T.windowUnknown)}">${T.context} <strong>${fmtTok(c.now)}</strong> · ${T.window} ?</span>`;
+    ? `<span title="${esc(T.ctxHint + " · " + src)}">${T.context} <strong>${fmtTok(c.now)}</strong> / ${c.window_source === "session" ? "~" : ""}${fmtTok(w)} (${Math.round(pct)}%)</span><span>${T.free} <strong>${fmtTok(c.free)}</strong></span>`
+    : `<span title="${esc(unk)}">${T.context} <strong>${fmtTok(c.now)}</strong> · ${T.window} ?</span>${c.past ? `<span title="${esc(unk)}">${T.pastHint} ${fmtTok(c.past.min)}–${fmtTok(c.past.max)}</span>` : ""}`;
   // no known window: no bar (a full bar would read as 100%) — the figures and the curve still show the use
   const bar = w ? `<div class="cbar"><i class="${cls}" style="width:${(c.now / scale) * 100}%"></i>${c.peak > c.now ? `<b style="left:${Math.min(99.5, (c.peak / scale) * 100)}%"></b>` : ""}</div>` : "";
   return `<div class="ctx">${bar}

@@ -50,9 +50,11 @@ limits:
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
   max_parallel_agents: 2          # subagents at once; scripts/resources.mjs lowers it to 1 under load
 
-# Context window per model, for the dashboard's "context used / free" (Claude Code does not record it;
-# Codex does, and its own figure wins). A number, or {<part of the model id>: tokens, default: tokens}.
-# Unset: the dashboard shows the context in use, its peak and compactions, without a percentage.
+# Context window per model, for the dashboard's "context used / free". Without it the window comes from
+# the agent when it records one (Codex), the Claude Code status line (scripts/install-statusline.sh — the
+# only place Claude Code reports it), or where the session itself compacted; otherwise the dashboard shows
+# the context in use, its peak, the compactions and this model's past compaction points, without a %.
+# A number, or {<part of the model id> | antigravity | gemini: tokens, default: tokens}. It wins over the rest.
 # context_window:
 #   opus: 1000000
 #   default: 200000

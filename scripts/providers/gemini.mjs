@@ -162,3 +162,31 @@ export function activity(file) {
   }
   return out;
 }
+
+/**
+ * Context use (see claude.mjs context()): the context of a model message is tokens.input (prompt, cached
+ * included). The recording has no compaction record, so a drop of more than half from a context above 30k
+ * is reported as a compaction with trigger "inferred".
+ */
+export function context(file) {
+  const { messages } = load(file);
+  const series = [];
+  const compactions = [];
+  let model = "";
+  let first = null;
+  let last = null;
+  const ms = [...messages.values()].map((m) => ({ m, ts: Date.parse(m.timestamp) })).filter((x) => !Number.isNaN(x.ts)).sort((a, b) => a.ts - b.ts);
+  for (const { m, ts } of ms) {
+    if (first === null) first = ts;
+    last = ts;
+    if (m.type !== "gemini" || !m.tokens) continue;
+    if (m.model) model = m.model;
+    const v = parseInt(m.tokens.input || 0, 10) || 0;
+    if (!v) continue;
+    const prev = series.at(-1)?.[1];
+    if (prev && prev > 30_000 && v < prev / 2) compactions.push({ ts, trigger: "inferred", pre: prev, ms: null });
+    series.push([ts, v]);
+  }
+  if (!series.length) return null;
+  return { model, now: series.at(-1)[1], peak: Math.max(...series.map((x) => x[1])), requests: series.length, series, compactions, first, last };
+}

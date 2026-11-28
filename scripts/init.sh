@@ -213,4 +213,15 @@ if [ "$GLOBAL" -ne 1 ]; then
     claude-code|gemini-cli)
       echo "[init] Optional: bash $SCRIPT_DIR/install-commands.sh --env $ENVNAME   # /long-run and /grill-me slash commands" ;;
   esac
+
+  # context windows for the dashboard: what this machine's transcripts tell (never fails the init)
+  node "$SCRIPT_DIR/context-window.mjs" 2>/dev/null | sed 's/^\[context-window\]/[init] context:/' || true
+  if [ "$ENVNAME" = "claude-code" ] && ! grep -qs "statusline.mjs" "$ROOT/.claude/settings.local.json" "$HOME/.claude/settings.json"; then
+    if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
+      read -r -p "Claude Code reports the context window only to the status line. Install one that records it for the dashboard (and shows ctx % + the run)? (Y/n): " a
+      no "$a" || (cd "$ROOT" && bash "$SCRIPT_DIR/install-statusline.sh") || true
+    else
+      echo "[init] Optional: bash $SCRIPT_DIR/install-statusline.sh      # records each session's context window (dashboard: context used / free)"
+    fi
+  fi
 fi
