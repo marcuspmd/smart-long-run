@@ -157,3 +157,62 @@ export function activity(file) {
   }
   return out;
 }
+
+/**
+ * How the context window is being used: {model, now, peak, requests, series: [[ts, tokens]], compactions:
+ * [{ts, trigger, pre, ms}], first, last}. The context of a request is everything the model read for it:
+ * input + cache read + cache write. A compaction is a `system` line with subtype compact_boundary
+ * (compactMetadata.preTokens = the context it replaced). The window size is not in the transcript.
+ */
+export function context(file) {
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return null;
+  }
+  const byId = new Map();
+  const compactions = [];
+  let first = null;
+  let last = null;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"timestamp"')) continue;
+    const isMsg = EVENT_RE.test(line);
+    const isCompact = line.includes("compact_boundary");
+    if (!isMsg && !isCompact) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const ts = Date.parse(o.timestamp);
+    if (Number.isNaN(ts)) continue;
+    if (o.type === "system" && o.subtype === "compact_boundary") {
+      const m = o.compactMetadata || {};
+      compactions.push({ ts, trigger: m.trigger || "auto", pre: parseInt(m.preTokens || 0, 10) || null, ms: m.durationMs || null });
+      continue;
+    }
+    if (o.type !== "user" && o.type !== "assistant") continue;
+    if (first === null) first = ts;
+    last = ts;
+    const u = o.type === "assistant" && o.message?.usage;
+    if (!u || typeof u !== "object") continue;
+    const n = (k) => parseInt(u[k] || 0, 10) || 0;
+    const tokens = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens");
+    const key = o.message.id || o.requestId || o.uuid || `${ts}`;
+    byId.set(key, { ts, tokens, model: o.message.model || "" });
+  }
+  const reqs = [...byId.values()].filter((r) => r.tokens > 0).sort((a, b) => a.ts - b.ts);
+  if (!reqs.length && !compactions.length) return null;
+  return {
+    model: reqs.at(-1)?.model || "",
+    now: reqs.at(-1)?.tokens || 0,
+    peak: Math.max(0, ...reqs.map((r) => r.tokens)),
+    requests: reqs.length,
+    series: reqs.map((r) => [r.ts, r.tokens]),
+    compactions,
+    first,
+    last,
+  };
+}

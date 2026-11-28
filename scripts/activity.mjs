@@ -11,6 +11,7 @@
  * Node.js 18+, built-in modules only.
  */
 import path from "node:path";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { isMain, parseArgs } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
 import { loadMeta } from "./session.mjs";
@@ -35,7 +36,73 @@ export function agentState(a, { now = Date.now(), runOver = false } = {}) {
   return runOver ? "done" : "idle";
 }
 
+/**
+ * The context window of a model: the agent's own figure (Codex records it), else config `context_window`
+ * — a number, or a map {<part of the model id>: tokens, default: tokens} — else null (unknown: Claude Code
+ * does not write it down).
+ */
+export function contextWindow(root, model, own = null) {
+  if (own) return { tokens: own, source: "agent" };
+  const c = cfgGet("context_window", root, null);
+  const num = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
+  if (num(c)) return { tokens: num(c), source: "config" };
+  if (c && typeof c === "object") {
+    const m = String(model || "").toLowerCase();
+    const hit = Object.keys(c).filter((k) => k !== "default" && m.includes(k.toLowerCase())).sort((a, b) => b.length - a.length)[0];
+    if (hit && num(c[hit])) return { tokens: num(c[hit]), source: "config" };
+    if (num(c.default)) return { tokens: num(c.default), source: "config" };
+  }
+  return null;
+}
+
+/** ≤ n points of a [[ts, v]] series, keeping the first, the last and each bucket's highest value. */
+function thin(series, n = 80) {
+  if (series.length <= n) return series;
+  const out = [];
+  const step = series.length / n;
+  for (let i = 0; i < n; i++) {
+    const part = series.slice(Math.floor(i * step), Math.floor((i + 1) * step));
+    if (part.length) out.push(part.reduce((a, b) => (b[1] > a[1] ? b : a)));
+  }
+  if (out.at(-1) !== series.at(-1)) out[out.length - 1] = series.at(-1);
+  return out;
+}
+
+/** Context and run time of one transcript: {context: {...} | null, runtime: {start, end, seconds, running}} */
+export function agentDetails(provider, file, { root, state, now = Date.now() } = {}) {
+  let ctx = null;
+  try {
+    ctx = typeof provider.context === "function" ? provider.context(file) : null;
+  } catch {
+    ctx = null;
+  }
+  let context = null;
+  if (ctx) {
+    const w = contextWindow(root, ctx.model, ctx.window);
+    const compactAt = ctx.compactions.length ? Math.max(0, ...ctx.compactions.map((c) => c.pre || 0)) || null : null;
+    context = {
+      model: ctx.model, now: ctx.now, peak: ctx.peak, requests: ctx.requests,
+      window: w?.tokens || null, window_source: w?.source || null,
+      free: w ? Math.max(0, w.tokens - ctx.now) : null,
+      pct: w ? Math.round((ctx.now / w.tokens) * 1000) / 10 : null,
+      compactions: ctx.compactions, compacted_at: compactAt,
+      series: thin(ctx.series),
+    };
+  }
+  const start = ctx?.first ?? null;
+  const end = ctx?.last ?? null;
+  const running = state !== "done";
+  const runtime = start ? { start, end, running, seconds: Math.max(0, Math.round(((running ? now : end || now) - start) / 1000)) } : null;
+  return { context, runtime };
+}
+
 export function collect(d, { limit = 60, now = Date.now() } = {}) {
+  let root = null;
+  try {
+    root = projectRoot(d);
+  } catch {
+    root = null;
+  }
   const meta = loadMeta(d);
   const runOver = String(parseState(d).status || "").toUpperCase() !== "IN_PROGRESS";
   const started = parseLocal(parseState(d).started)?.getTime() || 0;
@@ -74,10 +141,24 @@ export function collect(d, { limit = 60, now = Date.now() } = {}) {
         last: events.length ? events[events.length - 1].ts : null,
         events: events.slice(-limit),
       });
-      agents[agents.length - 1].state = agentState({ kind: f.kind, events, last: agents[agents.length - 1].last }, { now, runOver });
+      const ag = agents[agents.length - 1];
+      ag.state = agentState({ kind: f.kind, events, last: ag.last }, { now, runOver });
+      Object.assign(ag, agentDetails(provider, f.file, { root, state: ag.state, now }));
     }
   }
   return { agents };
+}
+
+const fmtK = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2).replace(/\.?0+$/, "")}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+const fmtS = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}` : s >= 60 ? `${Math.round(s / 60)}m` : `${s}s`);
+
+/** "context 392k / 1M (39%) · free 608k · peak 392k · no compaction" */
+export function contextLine(c) {
+  const used = c.window ? `context ${fmtK(c.now)} / ${fmtK(c.window)} (${Math.round(c.pct)}%) · free ${fmtK(c.free)}` : `context ${fmtK(c.now)} (window unknown — config context_window)`;
+  const comp = c.compactions.length
+    ? `compacted ${c.compactions.length}× (${c.compactions.map((x) => (x.pre ? fmtK(x.pre) : "?")).join(", ")})`
+    : "no compaction";
+  return `${used} · peak ${fmtK(c.peak)} · ${comp}`;
 }
 
 function main(argv) {
@@ -105,7 +186,9 @@ function main(argv) {
   }
   if (!r.agents.length) console.log(`${path.basename(d)}: no transcript of an attached session found (session.mjs show)`);
   for (const ag of r.agents) {
-    console.log(`\n${ag.kind === "main" ? "●" : "◆"} ${ag.label}${ag.type ? ` [${ag.type}]` : ""} — ${ag.state} · ${ag.count} event(s)`);
+    console.log(`\n${ag.kind === "main" ? "●" : "◆"} ${ag.label}${ag.type ? ` [${ag.type}]` : ""} — ${ag.state} · ${ag.count} event(s)` +
+      (ag.runtime ? ` · ${ag.runtime.running ? "running for" : "ran"} ${fmtS(ag.runtime.seconds)}` : ""));
+    if (ag.context) console.log(`  ${contextLine(ag.context)}`);
     for (const e of ag.events) {
       const t = new Date(e.ts).toTimeString().slice(0, 8);
       console.log(`  ${t}  ${e.kind.padEnd(5)} ${e.kind === "tool" || e.kind === "spawn" ? e.name + "  " : ""}${e.detail}`);

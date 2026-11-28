@@ -234,3 +234,52 @@ export function activity(file) {
   }
   return out;
 }
+
+/**
+ * Context use (see claude.mjs context()): token_count events carry info.last_token_usage (the last request:
+ * input_tokens includes cached) and info.model_context_window; a `compacted` record (or event_msg
+ * context_compacted) marks a compaction. Best effort: older rollouts may lack these fields.
+ */
+export function context(file) {
+  let text;
+  try {
+    text = readRollout(file);
+  } catch {
+    return null;
+  }
+  const series = [];
+  const compactions = [];
+  let window = null;
+  let model = "";
+  let first = null;
+  let last = null;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const ts = Date.parse(o.timestamp);
+    if (Number.isNaN(ts)) continue;
+    const p = o.payload || {};
+    if (o.type === "turn_context" && p.model) model = String(p.model);
+    if (o.type === "compacted" || (o.type === "event_msg" && p.type === "context_compacted")) {
+      compactions.push({ ts, trigger: "auto", pre: series.at(-1)?.[1] || null, ms: null });
+      continue;
+    }
+    if (o.type === "response_item" || o.type === "event_msg") {
+      if (first === null) first = ts;
+      last = ts;
+    }
+    if (o.type !== "event_msg" || p.type !== "token_count" || !p.info) continue;
+    if (p.info.model_context_window) window = parseInt(p.info.model_context_window, 10) || window;
+    const lu = p.info.last_token_usage;
+    const tokens = lu ? parseInt(lu.input_tokens || 0, 10) || 0 : 0;
+    if (tokens && series.at(-1)?.[1] !== tokens) series.push([ts, tokens]);
+  }
+  if (!series.length && !compactions.length) return null;
+  return { model, now: series.at(-1)?.[1] || 0, peak: Math.max(0, ...series.map((s) => s[1])), requests: series.length,
+    series, compactions, window, first, last };
+}
