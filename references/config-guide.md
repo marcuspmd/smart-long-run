@@ -106,7 +106,7 @@ hooks:
   post_plan: "smart-plan-review"       # skill or command after plan creation
   pre_execution: ""                   # check/command before execution loop
   post_execution: ""                  # command after execution loop
-  post_verification: "smart-code-review" # skill or command after independent verification
+  post_verification: "smart-code-review" # skill or command before the final verifier round
   on_change_of_approach: ""           # hook when 3 failures trigger approach change
   on_decision: ""                     # hook when a key decision is recorded
 

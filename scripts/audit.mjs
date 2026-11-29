@@ -20,6 +20,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import * as guard from "./guard.mjs";
 import { attribute, canSpawn, closingGaps, parallelStep, stepStarts, transcriptsReadable } from "./plan.mjs";
@@ -46,6 +47,49 @@ export function logRepeats(d) {
     }
   }
   return out;
+}
+
+const CLASSES = ["explore", "mechanical", "implement", "complex", "verifier"];
+
+/** The `spawn (<class> → <model>): <task>` entries of LOG.md, one per class/model pair, with the step ids they name. */
+export function spawnLog(d) {
+  const f = path.join(d, "LOG.md");
+  if (!isFile(f)) return [];
+  const out = [];
+  for (const h of readText(f).matchAll(/^## \S+ \S+ — (.*\bspawn\b.*)$/gm)) {
+    // "spawn (implement → sonnet): T1.1 · spawn (mechanical → haiku): T1.2" · "spawn (complex → opus): T5.1; (implement → sonnet): T5.2"
+    for (const m of h[1].matchAll(/\(\s*([a-z]+)\s*→\s*([^),]+?)\s*(?:,[^)]*)?\)\s*:?\s*([^·;]*)/g)) {
+      out.push({ kind: m[1], model: m[2].trim(), ids: m[3].match(/\bT\d+(?:\.\d+)+\b/g) || [] });
+    }
+  }
+  return out;
+}
+
+/**
+ * Every step a subagent did, against the spawn log: a step with no `spawn (<class> → <model>)` line naming it (with
+ * the model it ran on), and a logged one that ran on another model than its line says
+ * (datasul-consult: 33 implement subagents, 2 spawn lines, 6 of them on opus with no `complex` recorded).
+ */
+export function spawnFindings(d, steps, u) {
+  const log = spawnLog(d);
+  const root = projectRoot(d);
+  const conf = Object.fromEntries(CLASSES.map((c) => [c, String(cfgGet(`models.${c}`, root, "") || "")]));
+  const runs = new Map((u?.subagents || []).map((r) => [`${r.provider}|${r.id}`, r]));
+  const family = (m) => (String(m).toLowerCase().match(/opus|sonnet|haiku|fable|flash-lite|flash|pro|inherit/) || [String(m).toLowerCase()])[0];
+  const unlogged = [];
+  const mismatched = [];
+  for (const t of steps) {
+    if (!t.subagent) continue;
+    const actual = runs.get(`${t.subagent.provider}|${t.subagent.id}`)?.model || null;
+    const entry = log.find((e) => e.ids.includes(t.id));
+    if (!entry) {
+      unlogged.push({ id: t.id, actual });
+      continue;
+    }
+    const want = CLASSES.includes(entry.model) ? conf[entry.model] : entry.model;
+    if (actual && want && !/inherit/i.test(want) && family(actual) !== family(want)) mismatched.push({ id: t.id, actual, want, kind: entry.kind });
+  }
+  return { unlogged, mismatched };
 }
 
 export function audit(d) {
@@ -80,6 +124,7 @@ export function audit(d) {
     return { round: r.round, early: !!r.early, by: r.by, final: r.final, deviation: r.deviation || null,
       subagent: self ? null : run ? { provider: run.provider, id: run.id, description: run.description } : null };
   });
+  const spawns = spawnFindings(d, steps, u);
   const lock = guard.readLock(d);
   const s = summarize(d, u);
   const gaps = closingGaps(d, { u, provider });
@@ -99,12 +144,13 @@ export function audit(d) {
       return !!c && (!!c.subagent || (/self/i.test(String(c.by || "")) && (!!c.deviation || !canSpawn(provider, u))));
     })(),
     no_repeated_log_entries: repeats.length === 0,
+    spawns_logged_with_their_model: !spawns.unlogged.length && !spawns.mismatched.length,
     lock_gate_closed: !lock || guard.gateClosed(lock.gate),
     done_allowed: hold.length === 0,
   };
   return {
     dir: d, run: s.run || path.basename(d), status: s.status, phase: s.phase, providers, transcripts: readable,
-    subagents_seen: u?.subagents?.length ?? null, steps, rounds: roundsOut, extra_subagents: extra, repeats,
+    subagents_seen: u?.subagents?.length ?? null, steps, rounds: roundsOut, extra_subagents: extra, repeats, spawns,
     lock: lock ? { gate: lock.gate, gate_was: lock.gate_was || null, state_gate: s.gate } : null,
     hold, checks,
   };
@@ -129,6 +175,14 @@ export function human(a) {
     const who = /self/i.test(String(r.by || "")) ? `self-check${r.deviation ? ` (deviation: ${r.deviation})` : " (no deviation)"}`
       : r.subagent ? `verifier ✓ ${r.subagent.provider} ${String(r.subagent.id).slice(0, 8)}` : "verifier ✗ no subagent ran for it";
     out.push(`  round ${r.round}${r.early ? " (early)" : ""}: ${r.final} — ${who}`);
+  }
+  if (a.spawns?.unlogged.length) {
+    const fam = (m) => (String(m || "?").match(/opus|sonnet|haiku|fable|flash-lite|flash|pro/) || [m || "?"])[0];
+    out.push("", `spawns: no \`spawn (<class> → <model>)\` line in LOG.md for ${a.spawns.unlogged.map((x) => `${x.id} (${fam(x.actual)})`).join(", ")}`);
+  }
+  if (a.spawns?.mismatched.length) {
+    out.push(...(a.spawns.unlogged.length ? [] : [""]), "spawns: ran on another model than their spawn line says:");
+    for (const m of a.spawns.mismatched) out.push(`  ${m.id}: ${m.actual} — logged ${m.kind} → ${m.want}`);
   }
   if (a.repeats.length) out.push("", `log: repeated entries — ${a.repeats.map((x) => `${x.kind} ${x.id} (${x.at})`).join(", ")}`);
   if (a.lock) out.push("", `lock: gate ${a.lock.gate}${a.lock.gate_was ? ` (was ${a.lock.gate_was})` : ""} · STATE.md gate ${a.lock.state_gate}`);

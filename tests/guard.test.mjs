@@ -122,6 +122,28 @@ describe("guard (git project)", () => {
     assert.ok(v.find((x) => x.id === "skip:tests/other.test.js").detail.startsWith("2 skip/only marker(s) added"));
   });
 
+  it("a finished run ignores test files changed after it ended (another run's work), until it is resumed", () => {
+    guard.seal(p.state);
+    p.write("tests/mine.test.js", "it.skip('during the run', () => {});\n");
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(path.join(p.root, "tests/mine.test.js"), past, past);
+    p.writeState({ gate: "approved", status: "DONE" });
+    const ended = new Date(Date.now() - 30_000).toISOString();
+    fs.writeFileSync(path.join(p.state, "usage.json"), JSON.stringify({ sessions: [], phases: [], ended, ended_at_turn_end: true }));
+    p.write("tests/later.test.js", "it.skip('another run, later', () => {});\n");
+    fs.appendFileSync(path.join(p.root, "tests/other.test.js"), "it.only('later', () => {});\n");
+    const r = guard.check(p.state);
+    assert.deepEqual(r.violations.map((v) => v.id), ["skip:tests/mine.test.js"], "what changed before the end still counts");
+    assert.ok(r.notes.some((n) => /changed after the run ended.*tests\/later\.test\.js/.test(n) && /tests\/other\.test\.js/.test(n)));
+    // the turn has not closed yet (no ended_at_turn_end): everything counts
+    fs.writeFileSync(path.join(p.state, "usage.json"), JSON.stringify({ sessions: [], phases: [], ended }));
+    assert.deepEqual(ids(), ["protected:tests/other.test.js", "skip:tests/later.test.js", "skip:tests/mine.test.js", "skip:tests/other.test.js"]);
+    // resumed: back to IN_PROGRESS, everything counts again
+    fs.writeFileSync(path.join(p.state, "usage.json"), JSON.stringify({ sessions: [], phases: [], ended, ended_at_turn_end: true }));
+    p.writeState({ gate: "approved", status: "IN_PROGRESS" });
+    assert.equal(ids().length, 4);
+  });
+
   it("recognises the skip idioms of the common test runners", () => {
     guard.seal(p.state);
     const samples = { "a_test.go": "func TestA(t *testing.T) { t.Skip(\"later\") }", "test_a.py": "@pytest.mark.skip\ndef test_a(): pass",

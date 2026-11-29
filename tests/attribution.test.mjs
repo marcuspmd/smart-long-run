@@ -200,10 +200,12 @@ describe("verification.mjs record: who judged the round", () => {
     const no = run("verification.mjs", "record", p.state, "--file", answer(["D1", "D2", "D3", "D4"]));
     assert.equal(no.status, 3);
     assert.match(no.stderr, /no subagent ran for round 1 in this run's sessions/);
-    p.writeTranscript("s1", [user(at(minutes(20))), assistant(at(minutes(21)), "v1")], { subagent: "ver", meta: { agentType: "general-purpose", description: "independent verifier" } });
+    p.writeTranscript("s1", [user(at(minutes(20))), assistant(at(minutes(21)), "v1", { model: "claude-opus-5-5" })], { subagent: "ver", meta: { agentType: "general-purpose", description: "independent verifier" } });
     const ok = run("verification.mjs", "record", p.state, "--file", answer(["D1", "D2", "D3", "D4"]));
     assert.equal(ok.status, 0, ok.stderr);
-    assert.deepEqual(JSON.parse(read("verification/rounds.jsonl").trim()).subagent, { provider: "claude", id: "ver", description: "independent verifier" });
+    const rec = JSON.parse(read("verification/rounds.jsonl").trim());
+    assert.deepEqual(rec.subagent, { provider: "claude", id: "ver", description: "independent verifier" });
+    assert.equal(rec.model, "claude-opus-5-5", "recorded without --model: the verifier's own model");
 
     // Codex: the verifier is a thread spawned by the run's thread (a fresh run: round 1 above was stamped with the real clock)
     fs.rmSync(path.join(p.state, "verification"), { recursive: true });

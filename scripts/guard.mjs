@@ -35,6 +35,7 @@ import path from "node:path";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
 import { fmtLocal, isDir, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
 import { parseDone, parseState } from "./state.mjs";
+import { loadMeta } from "./session.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { readRounds } from "./verification.mjs";
 
@@ -267,14 +268,51 @@ function skipHits(text) {
   return { n, sample };
 }
 
-function projectFindings(root, lock, d) {
+const FINAL_STATUS = new Set(["DONE", "PARTIAL", "BLOCKED", "PAUSED", "PARCIAL", "BLOQUEADO", "PAUSADO", "CONCLUIDO", "CONCLUÍDO", "FEITO"]);
+
+/**
+ * When the run ended (ms), or null while it is still going. Only once the stop hook closed the turn in which the
+ * run got its final status (`ended_at_turn_end`, usage.mjs checkpoint): from then on, test files changed later are
+ * other work — another run in the same project, the user — and must not reopen this run's integrity findings
+ * (datasul-consult: chat-web's new test file showed up as a blocking skip on the finished implementacao-plano).
+ * A resumed run drops `ended`, so everything counts again.
+ */
+export function endedAt(d) {
+  try {
+    if (!FINAL_STATUS.has(String(parseState(d).status || "").toUpperCase())) return null;
+    const meta = loadMeta(d);
+    const t = meta.ended_at_turn_end ? Date.parse(meta.ended || "") : NaN;
+    return Number.isFinite(t) ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+function projectFindings(root, lock, d, notes = []) {
   const out = [];
+  const until = endedAt(d);
+  // `ended` is stored to the second: give it a little slack
+  const afterEnd = (p) => {
+    if (until === null) return false;
+    try {
+      return fs.statSync(path.join(root, p)).mtimeMs > until + 2000;
+    } catch {
+      return false; // deleted: no time to go by, so it still counts
+    }
+  };
+  const later = [];
+  const keep = (p) => (afterEnd(p) ? (later.push(p), false) : true);
   const isProtected = matcher(lock.protected?.length ? lock.protected : DEFAULT_PROTECTED);
   const b = lock.baseline || {};
   // the run's state and the agents' own folders (an installed skill and its tests, hooks, memory) are not the project's code
   const inState = (p) => TOOLING.test(p) || resolvePath(path.join(root, p)).startsWith(stateBase(d, root) + path.sep);
-  const changed = (p, how) => out.push({ id: `protected:${p}`, kind: "protected", detail: `test file ${how} since the gate` });
-  const skip = (p, { n, sample }, how) => n && out.push({ id: `skip:${p}`, kind: "skip", detail: `${n} skip/only marker(s) ${how}: ${sample}` });
+  const changed = (p, how) => keep(p) && out.push({ id: `protected:${p}`, kind: "protected", detail: `test file ${how} since the gate` });
+  const skip = (p, { n, sample }, how) => n && keep(p) && out.push({ id: `skip:${p}`, kind: "skip", detail: `${n} skip/only marker(s) ${how}: ${sample}` });
+  const done = () => {
+    const uniq = [...new Set(later)];
+    if (uniq.length) notes.push(`ignored, changed after the run ended (${fmtLocal(new Date(until))}): ${uniq.slice(0, 5).join(", ")}${uniq.length > 5 ? ` … +${uniq.length - 5}` : ""}`);
+    return out;
+  };
 
   if (b.kind === "git") {
     const diff = git(root, ["diff", "--name-status", "--relative", "--no-renames", b.head]);
@@ -338,7 +376,7 @@ function projectFindings(root, lock, d) {
       }
     }
   }
-  return out;
+  return done();
 }
 
 /**
@@ -371,7 +409,7 @@ export function check(d) {
   const addedLater = crits.filter((c) => !(c.id in (lock.criteria || {}))).map((c) => c.id);
   if (addedLater.length) notes.push(`criteria added after the gate: ${addedLater.join(", ")}`);
 
-  found.push(...projectFindings(root, lock, d));
+  found.push(...projectFindings(root, lock, d, notes));
 
   const evidence = latestEvidence(d);
   for (const c of crits) {

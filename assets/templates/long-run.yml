@@ -75,7 +75,7 @@ hooks:
   post_plan: "{{HOOK_PLAN_REVIEW}}"                   # after PLAN.md (e.g. "smart-plan-review")
   pre_execution: ""               # pre-flight check before the execution loop
   post_execution: ""              # after the execution loop
-  post_verification: "{{HOOK_CODE_REVIEW}}"           # after verification (e.g. "smart-code-review")
+  post_verification: "{{HOOK_CODE_REVIEW}}"           # before the final verifier round (e.g. "smart-code-review")
   on_change_of_approach: ""       # when 3 failures force a change of approach
   on_decision: ""                 # when a key decision is recorded
 

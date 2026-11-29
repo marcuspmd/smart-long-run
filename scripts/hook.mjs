@@ -97,7 +97,10 @@ export function runHook(name, stateDir, { reason = "", evidence = "", envExtra =
   // 2. Skill invocation required (e.g. smart-plan-review, smart-code-review)
   recordEvent({ stateDir, event: `hook_${name}`, decision: `Delegating to skill '${value}' via hook '${name}'`,
     rationale: reason || `Post-hook '${name}' requires running skill '${value}'`, evidence, metadata: { hook: name, skill: value } });
-  return { status: "invoke_skill", hook: name, skill: value, message: `Run skill '${value}' to validate ${name} before proceeding.` };
+  const extra = name === "post_verification"
+    ? " Run it before the final verifier round. Each blocking finding you fix gets a new criterion D<n> in DONE.md whose verify: runs a regression test written for that finding (the edge case, not only the happy path), so the final round judges the fix."
+    : "";
+  return { status: "invoke_skill", hook: name, skill: value, message: `Run skill '${value}' to validate ${name} before proceeding.${extra}` };
 }
 
 function main(argv) {

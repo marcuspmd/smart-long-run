@@ -12,7 +12,7 @@ Hand a moment of the run to another skill or to a shell command — typically a 
 | `post_contract` | after the gate |
 | `post_plan` | after `PLAN.md` is written |
 | `pre_execution` / `post_execution` | around the execution loop |
-| `post_verification` | after independent verification, before the report |
+| `post_verification` | after `verify.mjs` and the early rounds, **before the final verifier round** (`verification.mjs scope` reminds you while it has not run): each blocking finding fixed gets a new criterion with a regression test, which that round judges |
 | `on_change_of_approach` | when 3 failures force a new approach |
 | `on_decision` | when a key decision is recorded |
 

@@ -391,6 +391,20 @@ describe("manage-memory.sh", () => {
     mem = p.read(".ai/long-run-memory.md");
     assert.ok(!mem.includes("Node10"));
   });
+
+  it("refuses the guide's example lines and a learning filed under Run History", () => {
+    const mm = (...args) => p.run("manage-memory.sh", args);
+    const ex = "TypeScript 7 rejects `module: CommonJS` + `moduleResolution: Node10` (TS5108/TS5110); use NodeNext.";
+    const r = mm("--add", "-s", "Known Pitfalls", "-e", ex);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /example from references\/memory-guide\.md/);
+    const h = mm("--add", "-s", "Run History", "-e", "Tests need the db container up");
+    assert.equal(h.status, 2);
+    assert.match(h.stderr, /one line per run/);
+    assert.equal(mm("--add", "-s", "Run History", "-e", "2026-11-28 · chat-web · DONE · 22/22 · 51m · 2.7M tok").status, 0);
+    const mem = p.read(".ai/long-run-memory.md");
+    assert.ok(!mem.includes("TypeScript 7") && !mem.includes("db container") && mem.includes("chat-web · DONE"));
+  });
 });
 
 describe("hook root resolution", () => {

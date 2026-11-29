@@ -6,6 +6,8 @@ Memory is **project knowledge**, not a task log. The task log is `.longrun/LOG.m
 
 ## Structure
 
+The entries below are **illustrative** (a PHP/TypeScript project) — never copy them into a project's memory; `manage-memory.sh` refuses them.
+
 ```markdown
 # Long Run Memory
 

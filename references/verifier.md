@@ -66,7 +66,7 @@ APPROVED | REJECTED (<failed criteria>)
   `subagent: {provider, id}`), and give the verifier a description that says so ("verifier — round 2"). It keeps the answer in
   `verification/round-<n>.md`, marks every FAILED criterion `[!]` with `attempts + 1` (NOT VERIFIABLE → `[!]`),
   writes the round line and the failures under "Independent verification" in `DONE.md`, sets
-  `verification_round` and `phase: rework | verification` in `STATE.md`, and logs the round in `LOG.md`.
+  `verification_round` (regular rounds only — early rounds never count toward the limit) and `phase: rework | verification` in `STATE.md`, and logs the round in `LOG.md`.
   Never summarize the answer from memory instead: the chat is lost at the next compaction.
 - `guard.mjs` reads the rounds: a criterion you mark `[x]` again after a FAILED verdict stays a blocking
   `rejected:D<n>` finding, and every criterion `[x]` with no round recorded is `unreviewed` — only a new

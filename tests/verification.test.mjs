@@ -280,6 +280,10 @@ describe("incremental rounds (scope)", () => {
     assert.equal(fin.full, false);
     assert.deepEqual(fin.judge.map((j) => j.id), ["D4", "D5"]);
     assert.equal(readRounds(q.state).length, 2);
+    // the first regular round is file round-3, but the round budget in STATE.md counts it as 1
+    const r3 = record(q.state, "- D4: PASSED — ok\n- D5: PASSED — ok\n\n## Final verdict\nAPPROVED\n");
+    assert.equal(r3.round, 3);
+    assert.equal(parseState(q.state).verification_round, "1", "early rounds do not count toward max_verification_rounds");
   });
 
   it("CLI: scope --early marks when the round began; record --early keeps that time and clears the mark", () => {
@@ -296,6 +300,14 @@ describe("incremental rounds (scope)", () => {
     const rec = JSON.parse(fs.readFileSync(path.join(q.state, "verification", "rounds.jsonl"), "utf8").trim());
     assert.deepEqual([rec.early, rec.final, rec.started], [true, "PARTIAL", started]);
     assert.ok(!fs.existsSync(pend));
+  });
+
+  it("CLI: the final round's scope asks for the post_verification review first, until the log shows it ran", () => {
+    q.write(".ai/long-run.yml", 'hooks:\n  post_verification: "smart-code-review"\n');
+    assert.match(q.run("verification.mjs", ["scope", q.state]).stdout, /run the post_verification review now[\s\S]*smart-code-review[\s\S]*regression test/);
+    assert.doesNotMatch(q.run("verification.mjs", ["scope", q.state, "--early"]).stdout, /post_verification/, "early rounds are not held");
+    assert.equal(q.run("hook.mjs", ["run", "post_verification", q.state]).status, 0);
+    assert.doesNotMatch(q.run("verification.mjs", ["scope", q.state]).stdout, /post_verification review now/);
   });
 
   it("warns when a criterion in scope is missing from the answer", async () => {

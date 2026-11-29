@@ -167,6 +167,24 @@ describe("checkpoint", () => {
   const meta = () => JSON.parse(fs.readFileSync(path.join(p.state, "usage.json"), "utf8"));
   const log = () => fs.readFileSync(path.join(p.state, "LOG.md"), "utf8");
 
+  it("a DONE run stops pointing at phase 4; the agent's own next step and a PAUSED pointer stay", () => {
+    const st = path.join(p.state, "STATE.md");
+    const withNext = (status, next) => {
+      p.writeState({ phase: "report", status });
+      fs.writeFileSync(st, fs.readFileSync(st, "utf8").replace(/## Next step\n[\s\S]*$/, `## Next step\n${next}\n`));
+    };
+    withNext("DONE", "- todos os passos feitos: fase 4 (verificação) — verify.mjs, verificador independente, guard.mjs check");
+    usage.checkpoint(p.state);
+    assert.match(fs.readFileSync(st, "utf8"), /## Next step\n- nenhum: run concluída \(DONE\)/);
+    assert.doesNotMatch(fs.readFileSync(st, "utf8"), /fase 4/);
+    withNext("PAUSED", "- every step done: phase 4 (verification) — verify.mjs, independent verifier, guard.mjs check");
+    usage.checkpoint(p.state);
+    assert.match(fs.readFileSync(st, "utf8"), /phase 4/, "a paused run keeps its resume pointer");
+    withNext("DONE", "- push the branch once the user agrees");
+    usage.checkpoint(p.state);
+    assert.match(fs.readFileSync(st, "utf8"), /push the branch/);
+  });
+
   it("phase snapshots, session registration and log", () => {
     p.writeState({ phase: "contract", budget_tokens: "2000" });
     const f = p.writeTranscript("s1", [user(at(minutes(1))), assistant(at(minutes(2)), "a")]);

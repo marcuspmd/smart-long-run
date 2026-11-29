@@ -114,7 +114,7 @@ Mark `[x]` with evidence or `[!]`. If the verifier disagrees, the stricter view 
 For each `[!]`: log the evidence and a **root-cause hypothesis** → fix → re-verify it and what it may have affected → increment `attempts` (failed rounds only).
 
 - **3 failures on one criterion** (`limits.max_failures_per_criterion`) → log "CHANGE OF APPROACH": what you tried, why it does not work, the new strategy. Reset the counter; delegated work on it now uses `models.complex`.
-- **5 verification rounds** (`limits.max_verification_rounds`) → stop, status BLOCKED.
+- **5 final rounds** (`limits.max_verification_rounds`) → stop, status BLOCKED.
 
 **Never valid rework** — "making it pass", not "making it work":
 - loosening, deleting or skipping a test or criterion;

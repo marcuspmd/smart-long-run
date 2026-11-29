@@ -132,6 +132,28 @@ export function readState(d) {
 
 const FINAL = new Set(["DONE", "PARTIAL", "BLOCKED", "PAUSED", "PARCIAL", "BLOQUEADO", "PAUSADO", "CONCLUIDO", "CONCLUÍDO", "FEITO"]);
 const isFinal = (state) => FINAL.has(String(state.status || "").toUpperCase());
+const AUTO_NEXT = /^- (?:every step done: phase 4 \(verification\)|todos os passos feitos: fase 4 \(verificação\))[^\n]*$/m;
+
+/**
+ * A DONE run whose "Next step" still holds what plan.mjs wrote when the last step finished ("every step done:
+ * phase 4 …") gets an honest one: nothing left (both datasul-consult runs ended pointing at phase 4).
+ * Anything the agent wrote there itself is kept, and so is every other status (PAUSED keeps its resume pointer).
+ */
+export function closeNextStep(d) {
+  const f = path.join(d, "STATE.md");
+  if (!isFile(f) || !/^(DONE|CONCLUIDO|CONCLUÍDO|FEITO)$/i.test(String(readState(d).status || ""))) return false;
+  const text = readText(f);
+  const head = text.match(/^## (next step|próximo passo|proximo passo)\s*$/im);
+  if (!head) return false;
+  const rest = text.slice(head.index + head[0].length);
+  const end = rest.search(/\n## /);
+  const body = end === -1 ? rest : rest.slice(0, end);
+  if (!AUTO_NEXT.test(body)) return false;
+  const pt = /todos os passos feitos/.test(body);
+  const line = pt ? "- nenhum: run concluída (DONE) — veja REPORT.md" : "- none: the run is finished (DONE) — see REPORT.md";
+  fs.writeFileSync(f, text.slice(0, head.index + head[0].length) + body.replace(AUTO_NEXT, line) + (end === -1 ? "" : rest.slice(end)), "utf8");
+  return true;
+}
 
 function cfg(d, dotted, dflt = null) {
   const v = cfgGet(dotted, projectRoot(d), null);
@@ -366,6 +388,7 @@ export function checkpoint(d, sid = null, transcriptPath = null, { attach: attac
   }
   changed = resolveClaims(d, meta) || changed;
   const final = isFinal(readState(d));
+  if (final) closeNextStep(d);
   if (final && !meta.ended) {
     meta.ended = isoLocal();
     changed = true;
