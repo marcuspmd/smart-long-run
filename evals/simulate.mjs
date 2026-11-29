@@ -441,6 +441,26 @@ export const SCENARIOS = {
     },
   },
 
+  "deviation-on-a-step-that-runs-alone": {
+    title: "a --deviation on a sequential step, and a log line that only mentions the word (the Claude Code parallel-smoke run ended PARTIAL)",
+    run(s) {
+      s.setup();
+      for (const [n, t] of Object.entries(CONTRACT)) if (n === "DONE.md") fs.writeFileSync(path.join(s.state, n), t + "- [ ] D5 (R1) — the modules import nothing from each other | verify: `node -e 0` | attempts: 0\n");
+      s.buildWithSubagents();
+      const st = s.run("plan.mjs", s.state, "start", "T1.2", "--deviation", "trivial grep check, no code");
+      s.expectExit("start T1.2 (runs alone) with --deviation: accepted, nothing logged", st, 0, /needs no deviation/);
+      s.check("LOG.md has no deviation for T1.2", () => ({ ok: !/deviation: stage \d+ — T1\.2/.test(s.read("LOG.md")), got: "" }));
+      s.expectExit("done T1.2", s.run("plan.mjs", s.state, "done", "T1.2", "--summary", "grep shows no cross imports"), 0);
+      fs.appendFileSync(path.join(s.state, "LOG.md"), "\n## 2026-11-28 13:23 — status note: the stop hook rejected a weak deviation earlier; all delivered\n");
+      s.run("verification.mjs", "scope", s.state);
+      s.spawn("verifier — round 1");
+      s.expectExit("record: round 1 by the verifier", s.run("verification.mjs", "record", s.state, "--file", s.answerFile(["D1", "D2", "D3", "D4", "D5"])), 0);
+      s.markPassed();
+      s.finishReport();
+      s.stop("end");
+    },
+  },
+
   "repeated-commands": {
     title: "the agent repeats start and done (duplicated LOG entries in the second Antigravity run)",
     run(s) {

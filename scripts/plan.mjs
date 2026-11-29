@@ -502,7 +502,9 @@ export function deviations(d) {
   const out = [];
   const lines = readText(f).split(/\r?\n/);
   lines.forEach((l, i) => {
-    if (!/^##\s.*\b(deviation|desvio)\b/i.test(l) && !/^\s*-?\s*(deviation|desvio)\s*:/i.test(l)) return;
+    // a record: a heading titled "deviation…" ("## <date> — deviation: …") or a "- deviation: …" item; a sentence
+    // that only mentions the word ("status PARTIAL: the hook rejected a deviation") is not one
+    if (!/^##\s(?:[^—]*—\s*)?(deviation|desvio)\b/i.test(l) && !/^\s*-?\s*(deviation|desvio)\s*(\([^)]*\))?\s*:/i.test(l)) return;
     const body = [l, ...lines.slice(i + 1, i + 4).filter((x) => !/^##\s/.test(x))].join("\n");
     const why = (body.match(/why:\s*(.*)/i) || body.match(/(?:deviation|desvio)\s*:?\s*(.*)/i) || [])[1] || "";
     out.push({ text: body, why: why.trim(), valid: !!why.trim() && !WEAK(why) });
@@ -636,8 +638,13 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
       }
     }
     // only the deviations about who runs the work count here; "Deviation: the script now takes a name" is about the code
-    const ABOUT_RUNNING = /\bstage\b|main session|subagent|parallel|self-check|\bT\d+(\.\d+)+\b|etapa|sess[aã]o principal|subagente|paralel|autoverifica/i;
-    const weak = devs.filter((x) => !x.valid && ABOUT_RUNNING.test(x.text));
+    // only a deviation that excuses something is judged: a parallel step done in the main session, or a self-check
+    const excuses = (x) => /self-check|autoverifica|verification round|rodada de verifica/i.test(x.text) ||
+      (x.text.match(/\bT\d+(?:\.\d+)+\b/g) || []).some((id) => {
+        const t = plan.tasks.find((y) => y.id === id);
+        return t && parallelStep(d, t, plan);
+      }) || /\bstages? \d+ — .*\bmain session\b/i.test(x.text) && !/\bT\d+(?:\.\d+)+\b/.test(x.text);
+    const weak = devs.filter((x) => !x.valid && excuses(x));
     if (weak.length) gaps.push(`deviation(s) with a reason that does not justify skipping subagents: ${weak.map((x) => `"${short(x.why, 60)}"`).join("; ")}`);
   }
   const rf = path.join(d, "REPORT.md");
@@ -822,14 +829,16 @@ function main(argv) {
             "Only if that is impossible here: --by main --deviation \"why\" (logged, shown in the report).");
           return 3;
         }
-        chosen.push([id, by, stage]);
+        chosen.push([id, by, stage, parallel]);
       }
       for (const t of again) console.log(`[plan] ${t.id} is already started (by: ${t.by || "main"}) — nothing logged again; when it is finished: \`plan.mjs done ${t.id} --summary "…"\``);
       if (!chosen.length) return 0;
       const newIds = chosen.map(([id]) => id);
-      for (const [id, by, stage] of chosen) {
+      for (const [id, by, stage, parallel] of chosen) {
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
-        if (a.deviation && /^main/i.test(by)) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
+        // a deviation excuses doing a parallel step in the main session; a step that runs alone needs none
+        if (a.deviation && /^main/i.test(by) && parallel) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
+        else if (a.deviation) console.log(`[plan] ${id} runs alone (sequential): it needs no deviation — --deviation ignored, nothing logged`);
       }
       starts(d, Object.fromEntries(newIds.map((id) => [id, Date.now()])));
       const st = parseState(d);
