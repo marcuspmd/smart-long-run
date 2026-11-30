@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { servable } from "../scripts/dashboard.mjs";
-import { appendix, attach, collect, curated, embed, markdown, readArtifacts, refreshText } from "../scripts/evidence.mjs";
+import { appendix, attach, collect, curated, describe as describeArt, embed, facts, fileAppendix, markdown, readArtifacts, refreshText } from "../scripts/evidence.mjs";
 import { verify } from "../scripts/verify.mjs";
 import { project } from "./helpers.mjs";
 
@@ -98,6 +98,37 @@ describe("evidence", () => {
     assert.equal(servable(p.state, "evidence/../STATE.md"), null);
     assert.equal(servable(p.state, "../../etc/passwd"), null);
     assert.equal(servable(p.state, "evidence/%2e%2e/STATE.md"), null);
+  });
+
+  it("a non-image file says what it is: type, size, lines and its first lines — in the dashboard data and the report", () => {
+    // gia billing-e2e-real: four 📎 cards with cut-off captions, nobody could tell the files apart
+    const txt = path.join(p.root, "final_oracle_checks.txt");
+    fs.writeFileSync(txt, Array.from({ length: 50 }, (_, i) => `check ${i + 1}: ok`).join("\n") + "\n");
+    const csv = path.join(p.root, "debits.csv");
+    fs.writeFileSync(csv, "id;amount\n1;0.5\n");
+    const bin = path.join(p.root, "dump.bin");
+    fs.writeFileSync(bin, Buffer.from([1, 0, 2, 0, 3]));
+    attach(p.state, "D3", txt, { caption: "make benchmark-billing 6/6" });
+    attach(p.state, "D4", csv, { caption: "débitos recalculados" });
+    attach(p.state, "D5", bin);
+    const [t, c, b] = curated(p.state).map((a) => describeArt(p.state, a));
+    assert.deepEqual([t.name, t.ext, t.type, t.lines, t.text], ["final_oracle_checks.txt", "TXT", "text", 50, true]);
+    assert.equal(t.preview.split("\n").length, 14);
+    assert.equal(facts(t), `TXT · ${t.size} B · 50 lines`);
+    assert.equal(facts(c), `CSV table · CSV · ${c.size} B · 2 lines`);
+    assert.ok(!b.text && b.preview === undefined, "binary: no preview");
+    const md = markdown(p.state);
+    assert.match(md, /📄 \[make benchmark-billing 6\/6\]\(evidence\/D3\/[^)]+\) `final_oracle_checks\.txt` — TXT · \d+ B · 50 lines; first lines in \[Appendix — files\]\(#appendix--files\)/);
+    const fa = fileAppendix(p.state);
+    assert.match(fa, /^## Appendix — files\n\n### D3 — make benchmark-billing 6\/6\n\n\[`final_oracle_checks\.txt`\]/);
+    assert.match(fa, /```text\ncheck 1: ok\n[\s\S]*check 40: ok\n```\n\n… 10 more line\(s\) in the file\./);
+    assert.ok(!fa.includes("check 41"), "40 lines at most");
+    assert.ok(!fa.includes("dump.bin"), "binary files stay out of the appendix");
+    // refresh replaces both appendices instead of stacking them
+    const once = refreshText(p.state, "# Report\n\n## Evidence\n\nold\n\n## Usage\n\nu\n");
+    const twice = refreshText(p.state, once);
+    assert.equal(twice, once);
+    assert.equal((twice.match(/## Appendix — files/g) || []).length, 1);
   });
 
   it("evidence.collect: false turns the collection off", () => {

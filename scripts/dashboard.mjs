@@ -20,7 +20,7 @@ import http from "node:http";
 import path from "node:path";
 import { collect } from "./activity.mjs";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
-import { curated, embed, EVIDENCE_DIR } from "./evidence.mjs";
+import { curated, describe, embed, EVIDENCE_DIR } from "./evidence.mjs";
 import * as guard from "./guard.mjs";
 import { isFile, isMain, parseArgs, readText, SCRIPTS_DIR } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
@@ -134,7 +134,7 @@ export function snapshot(d) {
     criteria,
     waves: w,
     evidence,
-    artifacts: safe(() => curated(d), []),
+    artifacts: safe(() => curated(d).map((a) => describe(d, a)), []),
     rounds,
     log: parseLog(isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : ""),
     docs,
@@ -154,7 +154,9 @@ const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
   ".svg": "image/svg+xml", ".webm": "video/webm", ".mp4": "video/mp4", ".mov": "video/quicktime", ".html": "text/html; charset=utf-8",
   ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".zip": "application/zip", ".md": "text/markdown; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2", ".ttf": "font/ttf" };
+  ".txt": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8", ".out": "text/plain; charset=utf-8",
+  ".csv": "text/plain; charset=utf-8", ".tsv": "text/plain; charset=utf-8", ".sql": "text/plain; charset=utf-8", ".jsonl": "text/plain; charset=utf-8",
+  ".yaml": "text/plain; charset=utf-8", ".yml": "text/plain; charset=utf-8", ".xml": "text/plain; charset=utf-8", ".diff": "text/plain; charset=utf-8", ".woff2": "font/woff2", ".ttf": "font/ttf" };
 
 /** A file of the run that the page may show: only under <state>/evidence/ (or REPORT.md itself); else null. */
 export function servable(d, rel) {

@@ -134,6 +134,9 @@ export function build(d) {
   // the screenshots last and full size, so they can actually be looked at (in the .md and in the PDF)
   const ap = safe(() => evidence.appendix(d, kept), "");
   if (ap) out.push(ap.trim(), "");
+  // then the first lines of every text file kept as evidence: what each one holds, without opening it
+  const fp = safe(() => evidence.fileAppendix(d, kept), "");
+  if (fp) out.push(fp.trim(), "");
   return out.join("\n");
 }
 

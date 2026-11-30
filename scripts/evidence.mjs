@@ -23,6 +23,8 @@
  *
  * Index: <state>/evidence/index.jsonl — {id, file (relative to the state dir), kind, caption, source, at, size}.
  * kind: image | video | report (an HTML report folder: file = its index.html) | trace | file.
+ * A `file` is described for people by describe(): its type, size and, for text, line count and first lines —
+ * the dashboard shows them on its card (and the whole file in a viewer), REPORT.md in "Appendix — files".
  * Node.js 18+, built-in modules only.
  */
 import crypto from "node:crypto";
@@ -263,6 +265,69 @@ const capText = (a) => {
   return c.replace(/[[\]\n]/g, " ").trim();
 };
 export const APPENDIX = "## Appendix — screenshots";
+export const FILE_APPENDIX = "## Appendix — files";
+
+// What a non-image artifact is, at a glance: its type in words, its size, and (for text) its first lines.
+// In the gia run the dashboard showed four 📎 cards whose one-line captions were cut off: nobody could tell
+// the oracle checks from the SQL check without downloading each file.
+const TYPE_NAMES = { txt: "text", log: "log", out: "output", md: "markdown", json: "JSON", jsonl: "JSON lines", csv: "CSV table",
+  tsv: "TSV table", sql: "SQL", xml: "XML", yaml: "YAML", yml: "YAML", html: "HTML report", zip: "archive", diff: "diff",
+  patch: "diff", pdf: "PDF", xlsx: "spreadsheet", har: "HAR (network)" };
+const TEXT_EXT = /\.(txt|log|out|md|json|jsonl|csv|tsv|sql|xml|ya?ml|diff|patch|ini|toml|har|sh|py|js|ts)$/i;
+const TEXT_MAX = 2 * 1024 * 1024;
+
+function isText(f, size) {
+  if (TEXT_EXT.test(f)) return size <= TEXT_MAX;
+  if (size > TEXT_MAX || IMG.test(f) || VID.test(f) || /\.(zip|pdf|xlsx?|docx?|gz|tar)$/i.test(f)) return false;
+  try {
+    const fd = fs.openSync(f, "r");
+    const b = Buffer.alloc(Math.min(4096, size));
+    fs.readSync(fd, b, 0, b.length, 0);
+    fs.closeSync(fd);
+    return !b.includes(0);
+  } catch {
+    return false;
+  }
+}
+
+export const fmtSize = (n) => (n == null ? "" : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/**
+ * The record plus what a person needs to tell it apart: name, ext ("TXT"), type ("text", "SQL", "HTML report"),
+ * size, and for text files the line count and the first `previewLines` lines (each cut at 160 chars).
+ */
+export function describe(d, a, { previewLines = 14 } = {}) {
+  const f = path.join(d, a.file);
+  const name = a.kind === "report" ? path.basename(path.dirname(a.file)) : path.basename(a.file);
+  const ext = (path.extname(a.file).slice(1) || "").toLowerCase();
+  let size = a.size;
+  try {
+    if (size == null) size = fs.statSync(f).size;
+  } catch {
+    /* gone */
+  }
+  const type = a.kind === "image" ? "screenshot" : a.kind === "video" ? "video" : a.kind === "trace" ? "trace" : a.kind === "report" ? "HTML report" : TYPE_NAMES[ext] || (ext ? ext.toUpperCase() : "file");
+  const out = { ...a, name, ext: ext.toUpperCase(), type, size };
+  if (a.kind === "file" && size != null && isText(f, size)) {
+    try {
+      const text = readText(f).replace(/\r\n/g, "\n");
+      const lines = text.replace(/\n$/, "").split("\n");
+      out.text = true;
+      out.lines = lines.length;
+      out.preview = lines.slice(0, previewLines).map((l) => (l.length > 160 ? l.slice(0, 159) + "…" : l)).join("\n");
+    } catch {
+      /* unreadable: no preview */
+    }
+  }
+  return out;
+}
+
+/** "TXT · 10.5 KB · 214 lines", or "CSV table · CSV · …" when the type says more than the extension */
+export const facts = (x) => {
+  const t = String(x.type || "");
+  const typeSays = t && !["text", "file"].includes(t) && t.toUpperCase() !== String(x.ext || "").toUpperCase();
+  return [typeSays ? t : "", x.ext || t, fmtSize(x.size), x.lines ? `${x.lines} line${x.lines === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+};
 
 /**
  * The "Evidence" section of REPORT.md: per criterion what was kept (counts, videos, reports as links) —
@@ -274,7 +339,13 @@ export function markdown(d, arts = curated(d)) {
   for (const [id, list] of byCriterion(arts)) {
     const imgs = list.filter((a) => a.kind === "image").length;
     lines.push(`- **${id}**${imgs ? ` — ${imgs} screenshot(s), see [${APPENDIX.slice(3)}](#appendix--screenshots)` : ""}`);
-    for (const a of list.filter((x) => x.kind !== "image")) lines.push(`  - ${{ video: "🎬", report: "📊", trace: "🧭" }[a.kind] || "📎"} [${capText(a)}](${a.file})`);
+    for (const a of list.filter((x) => x.kind !== "image")) {
+      const x = describe(d, a, { previewLines: 0 });
+      const cap = capText(a);
+      const name = cap.includes(x.name) ? "" : ` \`${x.name}\``;
+      lines.push(`  - ${{ video: "🎬", report: "📊", trace: "🧭" }[a.kind] || "📄"} [${cap}](${a.file})${name} — ${facts(x)}` +
+        (x.text ? `; first lines in [${FILE_APPENDIX.slice(3)}](#appendix--files)` : ""));
+    }
   }
   return lines.join("\n") + "\n";
 }
@@ -290,11 +361,30 @@ export function appendix(d, arts = curated(d)) {
   return lines.join("\n");
 }
 
-/** Replace the Evidence section and the appendix of an existing REPORT.md text; the rest is kept as is. */
+/**
+ * After the screenshots: the first lines of every text file kept as evidence (test output, oracle checks, SQL),
+ * so the report — and its PDF — says what each file holds without opening it.
+ */
+export function fileAppendix(d, arts = curated(d), { maxLines = 40 } = {}) {
+  const files = arts.filter((a) => a.kind === "file").map((a) => describe(d, a, { previewLines: maxLines })).filter((x) => x.text);
+  if (!files.length) return "";
+  const lines = [FILE_APPENDIX, ""];
+  for (const [id, list] of byCriterion(files)) {
+    for (const x of list) {
+      const fence = x.preview.includes("```") ? "~~~~" : "```";
+      lines.push(`### ${id} — ${capText(x)}`, "", `[\`${x.name}\`](${x.file}) · ${facts(x)}`, "", `${fence}text`, x.preview, fence);
+      if (x.lines > maxLines) lines.push("", `… ${x.lines - maxLines} more line(s) in the file.`);
+      lines.push("");
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Replace the Evidence section and the appendices of an existing REPORT.md text; the rest is kept as is. */
 export function refreshText(d, text) {
   const ev = markdown(d).trim();
-  const ap = appendix(d).trim();
-  let t = String(text).replace(/\n## Appendix — screenshots\n[\s\S]*?(?=\n## (?!#)|$)/, "\n");
+  const ap = [appendix(d).trim(), fileAppendix(d).trim()].filter(Boolean).join("\n\n");
+  let t = String(text).replace(/\n## Appendix — (screenshots|files)\n[\s\S]*?(?=\n## (?!#)|$)/g, "\n");
   if (/\n## Evidence\n/.test(t)) t = t.replace(/\n## Evidence\n[\s\S]*?(?=\n## (?!#))/, `\n${ev}\n`);
   else t = t.replace(/\n## (Deviations|Integrity|Usage)/, `\n${ev}\n\n## $1`);
   return t.trimEnd() + (ap ? `\n\n${ap}` : "") + "\n";

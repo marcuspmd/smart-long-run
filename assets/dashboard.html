@@ -230,10 +230,31 @@ table.ev td code { overflow-wrap: anywhere; }
 .print-appendix figcaption { font-size: 12px; color: #444; margin: 0 0 6px; } .print-appendix figcaption b { color: #000; }
 .shot .cap { padding: 7px 10px; font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: baseline; }
 .shot .cap b { color: var(--text); } .shot .cap span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* non-image evidence: what it is (type, size, lines) and its first lines, not a bare 📎 */
+.files { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-top: 12px; }
+.gallery + .files { margin-top: 12px; } .gal-group > .files:first-of-type { margin-top: 0; }
+.fcard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: transform .15s, box-shadow .15s; }
+.fcard:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.fcard .fhead { display: flex; gap: 10px; padding: 10px 12px 8px; align-items: flex-start; }
+.fcard .fbadge { flex: none; min-width: 42px; height: 42px; border-radius: 8px; display: grid; place-items: center; font: 700 11px/1 ui-monospace, monospace; letter-spacing: .03em;
+  background: var(--accent-soft); color: var(--accent); padding: 0 6px; }
+.fcard .fcap { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fcard .fmeta { font-size: 11.5px; color: var(--muted); margin-top: 3px; word-break: break-all; }
+.fcard pre.fprev { margin: 0; padding: 8px 12px; font-size: 11px; line-height: 1.45; background: var(--panel-2); border-top: 1px solid var(--line); max-height: 190px; overflow: hidden;
+  white-space: pre; color: var(--text); -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.fcard .fnote { padding: 8px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel-2); }
+.fcard .facts { display: flex; gap: 12px; padding: 7px 12px; font-size: 12px; border-top: 1px solid var(--line); margin-top: auto; }
+.fcard .facts a { color: var(--accent); text-decoration: none; } .fcard .facts a:hover { text-decoration: underline; }
+#lb .lbtext { width: min(1100px, 94vw); max-height: 80vh; overflow: auto; margin: 0; background: var(--panel); color: var(--text); border-radius: 8px; padding: 14px 16px;
+  font-size: 12px; line-height: 1.5; white-space: pre; box-shadow: 0 20px 60px rgba(0,0,0,.5); text-align: left; }
+#lb .lbhead { color: #e6e8ec; font-size: 13px; width: min(1100px, 94vw); display: flex; gap: 12px; align-items: baseline; }
+#lb .lbhead a { color: #9cc3ff; margin-left: auto; }
+.print-appendix pre { font-size: 9.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-all; border: 1px solid #d0d4da; border-radius: 6px; padding: 8px; margin: 0; }
 .gal-group { margin: 4px 0 18px; } .gal-group h3 { font-size: 13px; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
 #lb { position: fixed; inset: 0; background: rgba(8,10,14,.86); display: none; z-index: 50; padding: 28px; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 #lb.on { display: flex; } #lb img, #lb video { max-width: 96vw; max-height: 84vh; border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,.5); background: #fff; }
 #lb .lbcap { color: #e6e8ec; font-size: 13px; } #lb .lbx { position: absolute; top: 14px; right: 20px; color: #fff; font-size: 26px; background: none; border: 0; cursor: pointer; }
+#lb.text .lbnav { display: none; }
 #lb .lbnav { position: absolute; top: 50%; color: #fff; font-size: 34px; background: none; border: 0; cursor: pointer; padding: 10px; } #lb .prev { left: 10px; } #lb .next { right: 10px; }
 
 /* report */
@@ -311,9 +332,12 @@ const I18N = {
     srcAgent: "window recorded by the agent", srcConfig: "window from context_window in .ai/long-run.yml",
     windowUnknownClaude: "window unknown — bash install-statusline.sh records it, or set context_window in .ai/long-run.yml",
     report: "Report", copy: "Copy", copied: "Copied", download: "Download .md", copyMd: "Copy markdown", print: "Print / PDF",
-    howToRun: "How to run it", gallery: "Visual evidence", noArtifacts: "No screenshot, recording or e2e report yet. verify.mjs keeps what e2e commands write; attach browser screenshots with",
+    howToRun: "How to run it", gallery: "Evidence: screenshots and files", noArtifacts: "No screenshot, recording or e2e report yet. verify.mjs keeps what e2e commands write; attach browser screenshots with",
     reportPending: "The report appears here when the run ends (phase 6).", criteriaOk: "criteria", stepsDone: "steps", activeShort: "active", tokensShort: "tokens",
-    roundsShort: "verifier rounds", evidenceShort: "evidence", restReport: "Full report", open: "open", appendix: "Appendix — screenshots" },
+    roundsShort: "verifier rounds", evidenceShort: "evidence", restReport: "Full report", open: "open", appendix: "Appendix — screenshots", fileAppendix: "Appendix — files (first lines)",
+    viewAll: "view all", download: "download", openTab: "open", lines: "lines", firstLines: "first lines", moreLines: "more lines in the file",
+    noPreview: "Binary or large file: open it or download it.", reportNote: "HTML report: opens in a new tab.", traceNote: "Playwright trace: open it with npx playwright show-trace.",
+    types: {} },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
@@ -341,9 +365,13 @@ const I18N = {
     srcAgent: "janela registrada pelo agente", srcConfig: "janela do context_window no .ai/long-run.yml",
     windowUnknownClaude: "janela desconhecida — bash install-statusline.sh registra, ou defina context_window no .ai/long-run.yml",
     report: "Relatório", copy: "Copiar", copied: "Copiado", download: "Baixar .md", copyMd: "Copiar markdown", print: "Imprimir / PDF",
-    howToRun: "Como rodar", gallery: "Evidências visuais", noArtifacts: "Nenhum print, gravação ou relatório e2e ainda. O verify.mjs guarda o que os comandos e2e geram; prints do navegador entram com",
+    howToRun: "Como rodar", gallery: "Evidências: capturas e arquivos", noArtifacts: "Nenhum print, gravação ou relatório e2e ainda. O verify.mjs guarda o que os comandos e2e geram; prints do navegador entram com",
     reportPending: "O relatório aparece aqui quando o run terminar (fase 6).", criteriaOk: "critérios", stepsDone: "passos", activeShort: "ativo", tokensShort: "tokens",
-    roundsShort: "rodadas do verificador", evidenceShort: "evidências", restReport: "Relatório completo", open: "abrir", appendix: "Anexo — evidências visuais" },
+    roundsShort: "rodadas do verificador", evidenceShort: "evidências", restReport: "Relatório completo", open: "abrir", appendix: "Anexo — evidências visuais", fileAppendix: "Anexo — arquivos (primeiras linhas)",
+    viewAll: "ver inteiro", download: "baixar", openTab: "abrir", lines: "linhas", firstLines: "primeiras linhas", moreLines: "linhas a mais no arquivo",
+    noPreview: "Arquivo binário ou grande: abra ou baixe.", reportNote: "Relatório HTML: abre em nova aba.", traceNote: "Trace do Playwright: abra com npx playwright show-trace.",
+    types: { text: "texto", output: "saída", "CSV table": "tabela CSV", "TSV table": "tabela TSV", "HTML report": "relatório HTML", archive: "arquivo compactado",
+      screenshot: "captura", video: "vídeo", "JSON lines": "JSON (linhas)", spreadsheet: "planilha", "HAR (network)": "HAR (rede)", file: "arquivo" } },
 };
 let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
@@ -715,13 +743,32 @@ function shotCard(a, i) {
   const attrs = a.kind === "image" || a.kind === "video" ? `data-lb="${url}" data-kind="${a.kind}" data-cap="${esc(a.id + " · " + cap)}" data-i="${i}"` : `data-href="${url}"`;
   return `<div class="shot" ${attrs}>${th}<div class="cap"><b>${esc(a.id)}</b><span title="${esc(cap)}">${esc(cap)}</span></div></div>`;
 }
+const fmtSize = (n) => n == null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const typeTxt = (a) => (T.types && T.types[a.type]) || a.type || "";
+const factsTxt = (a) => [typeTxt(a), fmtSize(a.size), a.lines ? `${a.lines} ${T.lines}` : ""].filter(Boolean).join(" · ");
+/* a non-image artifact: a badge with its extension, the caption on two lines, name · type · size · lines, and its first lines */
+function fileCard(a) {
+  const url = fileUrl(a.file), cap = a.caption || a.name || a.file.split("/").pop();
+  const badge = a.kind === "report" ? "HTML" : a.kind === "trace" ? "TRACE" : (a.ext || "FILE").slice(0, 5);
+  const body = a.preview != null ? `<pre class="fprev">${esc(a.preview)}</pre>`
+    : `<div class="fnote">${esc(a.kind === "report" ? T.reportNote : a.kind === "trace" ? T.traceNote : T.noPreview)}</div>`;
+  const open = a.text ? `data-text="${url}" data-name="${esc(a.name || "")}" data-cap="${esc(a.id + " · " + cap)}" data-facts="${esc(factsTxt(a))}"` : `data-href="${url}"`;
+  return `<div class="fcard" ${open} title="${esc(cap)}"><div class="fhead"><span class="fbadge">${esc(badge)}</span><div style="min-width:0">
+    <div class="fcap">${esc(cap)}</div><div class="fmeta">${esc(a.name || "")}${a.name ? " · " : ""}${esc(factsTxt(a))}</div></div></div>${body}
+    <div class="facts">${a.text ? `<a href="#" data-noop>${esc(T.viewAll)}</a>` : `<a href="${url}" target="_blank" rel="noopener">${esc(T.openTab)}</a>`}<a href="${url}?download" download>${esc(T.download)}</a></div></div>`;
+}
 function galleryView(d, { empty = true } = {}) {
   const arts = d.artifacts || [];
   if (!arts.length) return empty ? `<div class="card muted small" style="margin-bottom:14px">${esc(T.noArtifacts)} <code>node scripts/evidence.mjs attach ${esc(d.id)} D3 shot.png --caption "…"</code></div>` : "";
   const by = new Map(); arts.forEach((a, i) => (by.get(a.id) || by.set(a.id, []).get(a.id)).push([a, i]));
   const crit = (id) => d.criteria.find((c) => c.id === id);
   return [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([id, list]) =>
-    `<div class="gal-group"><h3>${esc(id)} <span class="muted small">${esc((crit(id)?.text || "").slice(0, 110))}</span></h3><div class="gallery">${list.map(([a, i]) => shotCard(a, i)).join("")}</div></div>`).join("");
+    {
+      const media = list.filter(([a]) => a.kind === "image" || a.kind === "video"), other = list.filter(([a]) => a.kind !== "image" && a.kind !== "video");
+      return `<div class="gal-group"><h3>${esc(id)} <span class="muted small">${esc((crit(id)?.text || "").slice(0, 110))}</span></h3>` +
+        (media.length ? `<div class="gallery">${media.map(([a, i]) => shotCard(a, i)).join("")}</div>` : "") +
+        (other.length ? `<div class="files">${other.map(([a]) => fileCard(a)).join("")}</div>` : "") + "</div>";
+    }).join("");
 }
 function evidenceView(d) {
   const gal = `<div class="rsec"><h2>${T.gallery}</h2><span class="pill">${(d.artifacts || []).length}</span></div>${galleryView(d)}`;
@@ -782,13 +829,21 @@ function reportView(d) {
 }
 /* the last pages of the PDF: every screenshot full size with its criterion and caption (hidden on screen) */
 function printAppendix(d) {
-  const imgs = (d.artifacts || []).filter((a) => a.kind === "image").sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  if (!imgs.length) return "";
+  const byId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true });
+  const imgs = (d.artifacts || []).filter((a) => a.kind === "image").sort(byId);
+  const texts = (d.artifacts || []).filter((a) => a.text).sort(byId);
+  if (!imgs.length && !texts.length) return "";
   const crit = (id) => d.criteria.find((c) => c.id === id)?.text || "";
-  return `<section class="print-appendix"><div class="rsec"><h2>📸 ${T.appendix}</h2></div>${imgs.map((a) => {
+  const shots = imgs.length ? `<section class="print-appendix"><div class="rsec"><h2>📸 ${T.appendix}</h2></div>${imgs.map((a) => {
     const cap = a.caption || a.file.split("/").pop();
     return `<figure><figcaption><b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(crit(a.id).slice(0, 160))}</span></figcaption><img src="${fileUrl(a.file)}" alt="${esc(cap)}"></figure>`;
-  }).join("")}</section>`;
+  }).join("")}</section>` : "";
+  const files = texts.length ? `<section class="print-appendix"><div class="rsec"><h2>📄 ${T.fileAppendix}</h2></div>${texts.map((a) => {
+    const cap = a.caption || a.name;
+    const more = a.lines > 14 ? `<div class="small">… ${a.lines - 14} ${esc(T.moreLines)}</div>` : "";
+    return `<figure><figcaption><b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(a.name)} · ${esc(factsTxt(a))}</span></figcaption><pre>${esc(a.preview || "")}</pre>${more}</figure>`;
+  }).join("")}</section>` : "";
+  return shots + files;
 }
 
 /* contract */
@@ -850,6 +905,8 @@ function bind() {
   document.querySelectorAll("[data-print]").forEach((b) => b.onclick = printReport);
   document.querySelectorAll("[data-href]").forEach((el) => el.onclick = () => window.open(el.dataset.href, "_blank", "noopener"));
   document.querySelectorAll("[data-lb]").forEach((el) => el.onclick = () => lightbox(el));
+  document.querySelectorAll("[data-text]").forEach((el) => el.onclick = (e) => { if (e.target.closest("a") && !e.target.hasAttribute("data-noop")) return; e.preventDefault(); textViewer(el); });
+  document.querySelectorAll(".fcard a:not([data-noop])").forEach((el) => el.addEventListener("click", (e) => e.stopPropagation()));
   const q = $("#q"); if (q) { q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); }; }
 }
 
@@ -872,7 +929,19 @@ function showLb() {
   $("#lbbody").innerHTML = video ? `<video src="${url}" controls autoplay></video>` : `<img src="${url}" alt="">`;
   $("#lbcap").textContent = `${el.dataset.cap || ""}  ·  ${ui.lbAt + 1}/${ui.lbItems.length}`; $("#lb").classList.add("on");
 }
-const closeLb = () => { $("#lb").classList.remove("on"); $("#lbbody").innerHTML = ""; };
+/* a text file kept as evidence, whole (up to 400 KB), in the same overlay as the screenshots */
+async function textViewer(el) {
+  const url = el.dataset.text;
+  ui.lbItems = []; ui.lbAt = 0;
+  $("#lbbody").innerHTML = `<div class="lbhead"><b>${esc(el.dataset.cap || "")}</b><span>${esc(el.dataset.name || "")} · ${esc(el.dataset.facts || "")}</span>` +
+    `<a href="${url}" target="_blank" rel="noopener">${esc(T.openTab)}</a><a href="${url}?download" download style="margin-left:0">${esc(T.download)}</a></div><pre class="lbtext">…</pre>`;
+  $("#lbcap").textContent = ""; $("#lb").classList.add("on", "text");
+  try {
+    const t = await (await fetch(url)).text();
+    $("#lbbody .lbtext").textContent = t.length > 400000 ? t.slice(0, 400000) + "\n…" : t;
+  } catch (e) { $("#lbbody .lbtext").textContent = String(e.message || e); }
+}
+const closeLb = () => { $("#lb").classList.remove("on", "text"); $("#lbbody").innerHTML = ""; };
 $("#lb").onclick = (e) => { if (e.target.id === "lb" || e.target.classList.contains("lbx")) closeLb(); };
 document.querySelector("#lb .prev").onclick = () => { ui.lbAt = (ui.lbAt - 1 + ui.lbItems.length) % ui.lbItems.length; showLb(); };
 document.querySelector("#lb .next").onclick = () => { ui.lbAt = (ui.lbAt + 1) % ui.lbItems.length; showLb(); };
