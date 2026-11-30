@@ -7,7 +7,7 @@
  *
  * Filled from the files (no tokens spent): status line, assumptions and corrected provisional criteria,
  * "What was done" (plan.mjs report), the criteria table with each one's last command run and
- * verifier verdict, evidence (evidence.mjs markdown), deviations / disputed criteria / integrity acks
+ * verifier verdict, evidence (evidence.mjs markdown; the screenshots full size in a last appendix), deviations / disputed criteria / integrity acks
  * from LOG.md and DONE.md, the verification rounds, integrity (guard.mjs) and usage (usage.mjs).
  * Left as <fill: …> for the agent: the one-sentence summary, "How to run it" (the runbook with the
  * exact commands used during verification) and, when the status needs it, the blocker / pause notes.
@@ -103,7 +103,8 @@ export function build(d) {
   }
   out.push("");
 
-  out.push(safe(() => evidence.markdown(d), "## Evidence\n").trim(), "");
+  const kept = safe(() => evidence.curated(d), []);
+  out.push(safe(() => evidence.markdown(d, kept), "## Evidence\n").trim(), "");
 
   const devs = log.filter((e) => /^deviation|^desvio|^scope|^escopo|^integrity ack|^change of approach|^mudança de abordagem/i.test(e.title))
     .map((e) => `- ${e.title}${e.body ? ` — ${one(e.body, 300)}` : ""}`);
@@ -130,6 +131,9 @@ export function build(d) {
 
   out.push(safe(() => guard.markdown(guard.check(d)), "## Integrity\n").trim(), "");
   if (u) out.push(usage.markdown(u).trim(), "");
+  // the screenshots last and full size, so they can actually be looked at (in the .md and in the PDF)
+  const ap = safe(() => evidence.appendix(d, kept), "");
+  if (ap) out.push(ap.trim(), "");
   return out.join("\n");
 }
 

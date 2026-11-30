@@ -7,7 +7,13 @@
  *   node evidence.mjs attach [dir] D17 shot.png [more…] [--caption "login as Pilot, 375px"]
  *        copy files (a browser screenshot, a recording, a report folder) under <state>/evidence/D17/
  *   node evidence.mjs list [dir] [--json]
- *   node evidence.mjs markdown [dir]      the "Evidence" section for REPORT.md (images inline, by criterion)
+ *   node evidence.mjs markdown [dir]      the "Evidence" summary + the screenshots appendix for REPORT.md
+ *   node evidence.mjs refresh [dir]       rewrite both in an existing REPORT.md (keeps everything else)
+ *   node evidence.mjs standalone [dir] [out.md]  REPORT.md with the images embedded (opens anywhere)
+ *
+ * What the report and the dashboard show is curated(): per criterion only the latest e2e run (older runs
+ * of the same criterion are superseded) plus every manual attach, and one copy per identical file
+ * (Playwright writes each screenshot twice: as an attachment and in test-results/).
  *
  * verify.mjs calls collect() after each command criterion: the images, videos, traces and HTML reports the
  * command wrote (mtime after it started) under the usual e2e output folders — test-results/,
@@ -19,6 +25,7 @@
  * kind: image | video | report (an HTML report folder: file = its index.html) | trace | file.
  * Node.js 18+, built-in modules only.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
@@ -35,7 +42,25 @@ const SKIP = new Set(["node_modules", ".git", ".longrun", ".next", "dist", "buil
 const MAX_BYTES = 15 * 1024 * 1024;
 
 export const kindOf = (f) => (IMG.test(f) ? "image" : VID.test(f) ? "video" : TRACE.test(f) ? "trace" : /index\.html$/i.test(f) ? "report" : "file");
-const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "file";
+// 80 chars at most, the extension kept (Playwright attachment names run past 80 with their 40-char hash)
+const safeName = (s) => {
+  const clean = String(s).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "file";
+  const ext = (clean.match(/\.[A-Za-z0-9]{1,8}$/) || [""])[0];
+  return clean.length <= 80 ? clean : clean.slice(0, 80 - ext.length).replace(/[-.]+$/, "") + ext;
+};
+const MAGIC = [["image/png", "89504e47"], ["image/jpeg", "ffd8ff"], ["image/gif", "47494638"], ["image/webp", "52494646"]];
+/** The image type of a file from its first bytes (records written before names kept their extension). */
+function sniff(f) {
+  try {
+    const fd = fs.openSync(f, "r");
+    const b = Buffer.alloc(4);
+    fs.readSync(fd, b, 0, 4, 0);
+    fs.closeSync(fd);
+    return (MAGIC.find(([, m]) => b.toString("hex").startsWith(m)) || [null])[0];
+  } catch {
+    return null;
+  }
+}
 
 /** Every recorded piece of evidence, oldest first. */
 export function readArtifacts(d) {
@@ -46,10 +71,46 @@ export function readArtifacts(d) {
     if (!l.trim()) continue;
     try {
       const r = JSON.parse(l);
-      if (isFile(path.join(d, r.file))) out.push(r);
+      if (!isFile(path.join(d, r.file))) continue;
+      if (r.kind === "file" && sniff(path.join(d, r.file))) r.kind = "image";
+      out.push(r);
     } catch {
       /* skip */
     }
+  }
+  return out;
+}
+
+const hashOf = (f) => {
+  try {
+    return crypto.createHash("sha1").update(fs.readFileSync(f)).digest("hex");
+  } catch {
+    return f;
+  }
+};
+const stampOf = (r) => String(r.file).split("/")[2] || "";
+
+/**
+ * What a person should look at: per criterion the e2e evidence of its latest run only (older runs were
+ * superseded by it) plus everything attached by hand, one copy per identical file. Oldest first.
+ */
+export function curated(d, arts = readArtifacts(d)) {
+  const latest = new Map();
+  for (const r of arts) if (r.source === "e2e" && stampOf(r) > (latest.get(r.id) || "")) latest.set(r.id, stampOf(r));
+  const seen = new Map(); // hash → index in out
+  const out = [];
+  for (const r of arts) {
+    if (r.source === "e2e" && stampOf(r) !== latest.get(r.id)) continue;
+    if (r.kind !== "image" && r.kind !== "video") {
+      out.push(r);
+      continue;
+    }
+    const h = `${r.id}:${r.kind}:${hashOf(path.join(d, r.file))}`;
+    const at = seen.get(h);
+    if (at === undefined) {
+      seen.set(h, out.length);
+      out.push(r);
+    } else if (path.basename(r.file).length < path.basename(out[at].file).length) out[at] = r; // keep the plainer name
   }
   return out;
 }
@@ -168,31 +229,86 @@ export function collect(d, id, sinceMs) {
   // images first (what a person looks at), then videos and traces; newest first
   const rank = (f) => (IMG.test(f) ? 0 : VID.test(f) ? 1 : 2);
   picked.sort((a, b) => rank(a.f) - rank(b.f) || b.t - a.t);
-  for (const { f } of picked.slice(0, max)) {
+  const hashes = new Set();
+  const unique = picked.filter(({ f }) => {
+    const h = `${kindOf(f)}:${hashOf(f)}`;
+    return hashes.has(h) ? false : hashes.add(h);
+  });
+  for (const { f } of unique.slice(0, max)) {
     const rel = path.relative(root, f);
-    const rec = attach(d, id, f, { caption: rel.split(path.sep).slice(-3, -1).join(" / ") || rel, source: "e2e", stamp });
+    const rec = attach(d, id, f, { caption: captionOf(rel), source: "e2e", stamp });
     if (rec) out.push(rec);
   }
   return out;
 }
 
-/** The "Evidence" section of REPORT.md: per criterion, images inline, the rest as links. */
-export function markdown(d) {
-  const arts = readArtifacts(d);
-  if (!arts.length) return "## Evidence\n\n- no screenshot, recording or e2e report was recorded (`evidence.mjs attach`)\n";
+/** A readable caption from an e2e output path: the test folder, without the tool's noise. */
+export function captionOf(rel) {
+  const parts = String(rel).split(/[\\/]/);
+  const file = parts.pop().replace(/-[0-9a-f]{40}(?=\.\w+$)/, "");
+  const dir = parts.filter((x) => !OUT_DIRS.has(x) && !/^(attachments|data|apps?|web|e2e)$/i.test(x)).pop() || "";
+  const test = dir.replace(/^[\w.-]*?\.(?=[^.]+$)/, "").replace(/-[0-9a-f]{5}-/, " ").replace(/-+/g, " ").replace(/\s+/g, " ").trim();
+  return test && !file.toLowerCase().includes(test.toLowerCase()) ? `${test} — ${file}` : file;
+}
+
+const byCriterion = (arts) => {
   const by = new Map();
   for (const a of arts) (by.get(a.id) || by.set(a.id, []).get(a.id)).push(a);
+  return [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+};
+const capText = (a) => {
+  let c = String(a.caption || path.basename(a.file));
+  // records from before captionOf(): "test-results / phase-00.web-…-tablet" → "… tablet — usuarios.png"
+  if (a.source === "e2e" && / \/ /.test(c)) c = captionOf([...c.split(" / "), path.basename(a.file)].join("/"));
+  return c.replace(/[[\]\n]/g, " ").trim();
+};
+export const APPENDIX = "## Appendix — screenshots";
+
+/**
+ * The "Evidence" section of REPORT.md: per criterion what was kept (counts, videos, reports as links) —
+ * the screenshots themselves go big, one after the other, in appendix(), at the end of the report.
+ */
+export function markdown(d, arts = curated(d)) {
+  if (!arts.length) return "## Evidence\n\n- no screenshot, recording or e2e report was recorded (`evidence.mjs attach`)\n";
   const lines = ["## Evidence", ""];
-  for (const [id, list] of [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
-    lines.push(`### ${id}`, "");
-    for (const a of list) {
-      const cap = a.caption || path.basename(a.file);
-      if (a.kind === "image") lines.push(`![${cap}](${a.file})`);
-      else lines.push(`- ${{ video: "🎬", report: "📊", trace: "🧭" }[a.kind] || "📎"} [${cap}](${a.file})`);
-    }
-    lines.push("");
+  for (const [id, list] of byCriterion(arts)) {
+    const imgs = list.filter((a) => a.kind === "image").length;
+    lines.push(`- **${id}**${imgs ? ` — ${imgs} screenshot(s), see [${APPENDIX.slice(3)}](#appendix--screenshots)` : ""}`);
+    for (const a of list.filter((x) => x.kind !== "image")) lines.push(`  - ${{ video: "🎬", report: "📊", trace: "🧭" }[a.kind] || "📎"} [${capText(a)}](${a.file})`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** The last section of REPORT.md: every kept screenshot at full size, one per block, with its caption. */
+export function appendix(d, arts = curated(d)) {
+  const imgs = arts.filter((a) => a.kind === "image");
+  if (!imgs.length) return "";
+  const lines = [APPENDIX, ""];
+  for (const [id, list] of byCriterion(imgs)) {
+    list.forEach((a, i) => lines.push(`### ${id} · ${i + 1}/${list.length} — ${capText(a)}`, "", `![${id} — ${capText(a)}](${a.file})`, ""));
   }
   return lines.join("\n");
+}
+
+/** Replace the Evidence section and the appendix of an existing REPORT.md text; the rest is kept as is. */
+export function refreshText(d, text) {
+  const ev = markdown(d).trim();
+  const ap = appendix(d).trim();
+  let t = String(text).replace(/\n## Appendix — screenshots\n[\s\S]*?(?=\n## (?!#)|$)/, "\n");
+  if (/\n## Evidence\n/.test(t)) t = t.replace(/\n## Evidence\n[\s\S]*?(?=\n## (?!#))/, `\n${ev}\n`);
+  else t = t.replace(/\n## (Deviations|Integrity|Usage)/, `\n${ev}\n\n## $1`);
+  return t.trimEnd() + (ap ? `\n\n${ap}` : "") + "\n";
+}
+
+const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml" };
+/** The markdown with every evidence/… image embedded as a data URI — one file that shows its images anywhere. */
+export function embed(d, text) {
+  return String(text).replace(/!\[([^\]]*)\]\((evidence\/[^)\s]+)\)/g, (m, alt, rel) => {
+    const f = path.resolve(d, rel);
+    const type = MIME[path.extname(f).toLowerCase()] || sniff(f);
+    if (!type || !f.startsWith(path.resolve(d, EVIDENCE_DIR) + path.sep) || !isFile(f)) return m;
+    return `![${alt}](data:${type};base64,${fs.readFileSync(f).toString("base64")})`;
+  });
 }
 
 function main(argv) {
@@ -203,13 +319,14 @@ function main(argv) {
     ({ opts: a, positionals: pos } = parseArgs(rest, {
       "--caption": { name: "caption", type: "string", default: "" },
       "--json": { name: "json", type: "bool" },
+      "--all": { name: "all", type: "bool" },
     }));
   } catch (e) {
     console.error(`evidence.mjs: ${e.message}`);
     return 2;
   }
-  if (!["attach", "list", "markdown"].includes(action)) {
-    console.log("usage: node evidence.mjs attach [dir] D17 file… [--caption text] | list [dir] [--json] | markdown [dir]");
+  if (!["attach", "list", "markdown", "refresh", "standalone"].includes(action)) {
+    console.log("usage: node evidence.mjs attach [dir] D17 file… [--caption text] | list [dir] [--json] [--all] | markdown [dir] | refresh [dir] | standalone [dir] [out.md]");
     return 1;
   }
   const idAt = pos.findIndex((x) => /^D\d+$/i.test(x));
@@ -240,10 +357,26 @@ function main(argv) {
     return bad ? 1 : 0;
   }
   if (action === "markdown") {
-    console.log(markdown(d));
+    console.log(markdown(d) + "\n" + appendix(d));
     return 0;
   }
-  const arts = readArtifacts(d);
+  const rep = path.join(d, "REPORT.md");
+  if (action === "refresh" || action === "standalone") {
+    if (!isFile(rep)) {
+      console.error("evidence.mjs: no REPORT.md yet (report.mjs writes it)");
+      return 1;
+    }
+    if (action === "refresh") {
+      fs.writeFileSync(rep, refreshText(d, readText(rep)), "utf8");
+      console.log(`[evidence] REPORT.md: Evidence section and screenshots appendix rewritten (${curated(d).length} item(s))`);
+      return 0;
+    }
+    const out = path.resolve(pos[1] || path.join(d, "REPORT.standalone.md"));
+    fs.writeFileSync(out, embed(d, readText(rep)), "utf8");
+    console.log(`[evidence] ${out} — REPORT.md with its images embedded (${Math.round(fs.statSync(out).size / 1024)} KB)`);
+    return 0;
+  }
+  const arts = a.all ? readArtifacts(d) : curated(d);
   if (a.json) console.log(JSON.stringify(arts, null, 2));
   else if (!arts.length) console.log("no evidence attached yet");
   else for (const r of arts) console.log(`${r.id.padEnd(5)} ${r.kind.padEnd(6)} ${r.source.padEnd(6)} ${r.file}${r.caption ? `  — ${r.caption}` : ""}`);

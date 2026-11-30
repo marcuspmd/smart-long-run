@@ -222,7 +222,12 @@ table.ev td code { overflow-wrap: anywhere; }
 .shot { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: zoom-in; display: flex; flex-direction: column; transition: transform .15s, box-shadow .15s; }
 .shot:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,.12); }
 .shot .th { aspect-ratio: 16 / 10; background: var(--panel-2) center / cover no-repeat; display: grid; place-items: center; font-size: 34px; color: var(--muted); }
-.shot .th video { width: 100%; height: 100%; object-fit: cover; }
+.shot .th video, .shot .th img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+/* the PDF: the screenshots full size at the end, one per block, instead of the thumbnail grid */
+.print-appendix { display: none; }
+.print-appendix figure { margin: 0 0 18px; break-inside: avoid; page-break-inside: avoid; }
+.print-appendix img { display: block; max-width: 100%; max-height: 23cm; margin: 0 auto; border: 1px solid #d0d4da; border-radius: 6px; }
+.print-appendix figcaption { font-size: 12px; color: #444; margin: 0 0 6px; } .print-appendix figcaption b { color: #000; }
 .shot .cap { padding: 7px 10px; font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: baseline; }
 .shot .cap b { color: var(--text); } .shot .cap span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gal-group { margin: 4px 0 18px; } .gal-group h3 { font-size: 13px; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
@@ -256,7 +261,8 @@ table.ev td code { overflow-wrap: anywhere; }
 .rempty { text-align: center; padding: 50px 20px; color: var(--muted); } .rempty b { display: block; font-size: 40px; margin-bottom: 8px; }
 @media print {
   header.top, .tabs, .kpis, .now, .stepper, .rhero .acts, .codewrap .copy { display: none !important; }
-  body { background: #fff; } main { padding: 0; } .card, .rstep { break-inside: avoid; } .rhero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; } main { padding: 0; } .card, .rstep { break-inside: avoid; }
+  .screen-gallery { display: none !important; } .print-appendix { display: block; break-before: page; } .rhero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, 1fr); } .grid2 { grid-template-columns: 1fr; } }
@@ -307,7 +313,7 @@ const I18N = {
     report: "Report", copy: "Copy", copied: "Copied", download: "Download .md", copyMd: "Copy markdown", print: "Print / PDF",
     howToRun: "How to run it", gallery: "Visual evidence", noArtifacts: "No screenshot, recording or e2e report yet. verify.mjs keeps what e2e commands write; attach browser screenshots with",
     reportPending: "The report appears here when the run ends (phase 6).", criteriaOk: "criteria", stepsDone: "steps", activeShort: "active", tokensShort: "tokens",
-    roundsShort: "verifier rounds", evidenceShort: "evidence", restReport: "Full report", open: "open" },
+    roundsShort: "verifier rounds", evidenceShort: "evidence", restReport: "Full report", open: "open", appendix: "Appendix — screenshots" },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
@@ -337,7 +343,7 @@ const I18N = {
     report: "Relatório", copy: "Copiar", copied: "Copiado", download: "Baixar .md", copyMd: "Copiar markdown", print: "Imprimir / PDF",
     howToRun: "Como rodar", gallery: "Evidências visuais", noArtifacts: "Nenhum print, gravação ou relatório e2e ainda. O verify.mjs guarda o que os comandos e2e geram; prints do navegador entram com",
     reportPending: "O relatório aparece aqui quando o run terminar (fase 6).", criteriaOk: "critérios", stepsDone: "passos", activeShort: "ativo", tokensShort: "tokens",
-    roundsShort: "rodadas do verificador", evidenceShort: "evidências", restReport: "Relatório completo", open: "abrir" },
+    roundsShort: "rodadas do verificador", evidenceShort: "evidências", restReport: "Relatório completo", open: "abrir", appendix: "Anexo — evidências visuais" },
 };
 let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
@@ -702,7 +708,8 @@ function verificationView(d) {
 /* evidence */
 function shotCard(a, i) {
   const url = fileUrl(a.file), cap = a.caption || a.file.split("/").pop();
-  const th = a.kind === "image" ? `<div class="th" style="background-image:url('${url}')"></div>`
+  // a real <img>, not a CSS background: browsers drop backgrounds when printing (empty squares in the PDF)
+  const th = a.kind === "image" ? `<div class="th"><img src="${url}" alt="${esc(cap)}" loading="lazy"></div>`
     : a.kind === "video" ? `<div class="th"><video src="${url}" muted preload="metadata"></video></div>`
     : `<div class="th">${{ report: "📊", trace: "🧭" }[a.kind] || "📎"}</div>`;
   const attrs = a.kind === "image" || a.kind === "video" ? `data-lb="${url}" data-kind="${a.kind}" data-cap="${esc(a.id + " · " + cap)}" data-i="${i}"` : `data-href="${url}"`;
@@ -737,7 +744,7 @@ function splitSections(src) {
   out.push(cur); return out;
 }
 const RUN_RE = /^(how to run|how to use|getting started|run it|como rodar|como usar|como executar|como acessar)/i;
-const EVID_RE = /^(evidence|evidências|evidencias)\b/i;
+const EVID_RE = /^(evidence|evidências|evidencias|appendix|anexo)\b/i;
 function runbook(body) {
   const parts = []; let cur = null; const intro = [];
   for (const l of body) {
@@ -769,8 +776,19 @@ function reportView(d) {
   const rest = secs.filter((x) => x !== run && !EVID_RE.test(x.head) && x.head);
   return hero +
     (run ? `<div class="rsec"><h2>🚀 ${inline(run.head)}</h2></div>${runbook(run.body)}` : "") +
-    (d.artifacts?.length ? `<div class="rsec"><h2>📸 ${T.gallery}</h2><span class="pill">${d.artifacts.length}</span></div>${galleryView(d, { empty: false })}` : "") +
-    `<div class="rsec"><h2>📄 ${T.restReport}</h2></div><div class="card">${md(rest.map((x) => `## ${x.head}\n${x.body.join("\n")}`).join("\n"))}</div>`;
+    (d.artifacts?.length ? `<div class="screen-gallery"><div class="rsec"><h2>📸 ${T.gallery}</h2><span class="pill">${d.artifacts.length}</span></div>${galleryView(d, { empty: false })}</div>` : "") +
+    `<div class="rsec"><h2>📄 ${T.restReport}</h2></div><div class="card">${md(rest.map((x) => `## ${x.head}\n${x.body.join("\n")}`).join("\n"))}</div>` +
+    printAppendix(d);
+}
+/* the last pages of the PDF: every screenshot full size with its criterion and caption (hidden on screen) */
+function printAppendix(d) {
+  const imgs = (d.artifacts || []).filter((a) => a.kind === "image").sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  if (!imgs.length) return "";
+  const crit = (id) => d.criteria.find((c) => c.id === id)?.text || "";
+  return `<section class="print-appendix"><div class="rsec"><h2>📸 ${T.appendix}</h2></div>${imgs.map((a) => {
+    const cap = a.caption || a.file.split("/").pop();
+    return `<figure><figcaption><b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(crit(a.id).slice(0, 160))}</span></figcaption><img src="${fileUrl(a.file)}" alt="${esc(cap)}"></figure>`;
+  }).join("")}</section>`;
 }
 
 /* contract */
@@ -829,11 +847,20 @@ function bind() {
     const t = b.parentElement.querySelector("pre").innerText;
     try { await navigator.clipboard.writeText(t); b.textContent = T.copied; b.classList.add("done"); setTimeout(() => { b.textContent = T.copy; b.classList.remove("done"); }, 1400); } catch {} });
   document.querySelectorAll("[data-copymd]").forEach((b) => b.onclick = async () => { try { await navigator.clipboard.writeText(ui.data.docs["REPORT.md"] || ""); b.textContent = T.copied; setTimeout(() => b.textContent = T.copyMd, 1400); } catch {} });
-  document.querySelectorAll("[data-print]").forEach((b) => b.onclick = () => window.print());
+  document.querySelectorAll("[data-print]").forEach((b) => b.onclick = printReport);
   document.querySelectorAll("[data-href]").forEach((el) => el.onclick = () => window.open(el.dataset.href, "_blank", "noopener"));
   document.querySelectorAll("[data-lb]").forEach((el) => el.onclick = () => lightbox(el));
   const q = $("#q"); if (q) { q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); }; }
 }
+
+/* print only once every screenshot has loaded — a lazy or pending image prints as an empty box */
+async function printReport() {
+  const imgs = [...document.querySelectorAll("main img")];
+  imgs.forEach((i) => { i.loading = "eager"; });
+  await Promise.race([Promise.all(imgs.map((i) => i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))), new Promise((r) => setTimeout(r, 15000))]);
+  window.print();
+}
+window.addEventListener("beforeprint", () => document.querySelectorAll("main img").forEach((i) => { i.loading = "eager"; }));
 
 /* lightbox over every image / video of the page, with ← → and Esc */
 function lightbox(el) {

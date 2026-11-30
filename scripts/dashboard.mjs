@@ -20,7 +20,7 @@ import http from "node:http";
 import path from "node:path";
 import { collect } from "./activity.mjs";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
-import { EVIDENCE_DIR, readArtifacts } from "./evidence.mjs";
+import { curated, embed, EVIDENCE_DIR } from "./evidence.mjs";
 import * as guard from "./guard.mjs";
 import { isFile, isMain, parseArgs, readText, SCRIPTS_DIR } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
@@ -134,7 +134,7 @@ export function snapshot(d) {
     criteria,
     waves: w,
     evidence,
-    artifacts: safe(() => readArtifacts(d), []),
+    artifacts: safe(() => curated(d), []),
     rounds,
     log: parseLog(isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : ""),
     docs,
@@ -233,9 +233,15 @@ export function serve(start, { port = 4777, host = "127.0.0.1", onListen = null 
         const d = dirOf(decodeURIComponent(id || ""));
         const f = d && servable(d, rest.join("/"));
         if (!f) json(404, { error: "not found" });
-        else {
+        else if (url.searchParams.has("download") && path.basename(f) === "REPORT.md") {
+          // the downloaded report travels alone: its screenshots go inside it, or no viewer could show them
+          res.writeHead(200, { "content-type": TYPES[".md"], "cache-control": "no-store",
+            "content-disposition": `attachment; filename="REPORT-${String(decodeURIComponent(id || "")).replace(/[^\w.-]+/g, "-")}.md"` });
+          res.end(embed(d, readText(f)));
+        } else {
           const ext = path.extname(f).toLowerCase();
-          res.writeHead(200, { "content-type": TYPES[ext] || "application/octet-stream", "cache-control": "no-store",
+          // evidence files never change once kept: let the browser cache them (the page re-renders on every change)
+          res.writeHead(200, { "content-type": TYPES[ext] || "application/octet-stream", "cache-control": path.basename(f) === "REPORT.md" ? "no-store" : "private, max-age=86400",
             "x-content-type-options": "nosniff",
             ...(ext === ".html" ? { "content-security-policy": "default-src 'self' 'unsafe-inline' data: blob:" } : {}),
             ...(url.searchParams.has("download") ? { "content-disposition": `attachment; filename="${path.basename(f).replace(/"/g, "")}"` } : {}) });

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { servable } from "../scripts/dashboard.mjs";
-import { attach, collect, markdown, readArtifacts } from "../scripts/evidence.mjs";
+import { appendix, attach, collect, curated, embed, markdown, readArtifacts, refreshText } from "../scripts/evidence.mjs";
 import { verify } from "../scripts/verify.mjs";
 import { project } from "./helpers.mjs";
 
@@ -39,15 +39,52 @@ describe("evidence", () => {
     assert.equal(results[0].record.artifacts.length, 3);
   });
 
-  it("attach copies a screenshot with its caption; markdown puts images inline by criterion", () => {
+  it("attach copies a screenshot with its caption; the screenshots go full size in an appendix", () => {
     const shot = path.join(p.root, "shot 1.png");
     fs.writeFileSync(shot, PNG);
     const r = attach(p.state, "d17", shot, { caption: "aircraft list at 375px" });
     assert.equal(r.id, "D17");
     assert.match(r.file, /^evidence\/D17\/.+\/shot-1\.png$/);
     assert.equal(attach(p.state, "D17", path.join(p.root, "missing.png")), null);
-    const md = markdown(p.state);
-    assert.match(md, /## Evidence\n\n### D17\n\n!\[aircraft list at 375px\]\(evidence\/D17\/.+shot-1\.png\)/);
+    assert.match(markdown(p.state), /## Evidence\n\n- \*\*D17\*\* — 1 screenshot\(s\)/);
+    assert.match(appendix(p.state), /## Appendix — screenshots\n\n### D17 · 1\/1 — aircraft list at 375px\n\n!\[D17 — aircraft list at 375px\]\(evidence\/D17\/.+shot-1\.png\)/);
+  });
+
+  it("a long file name keeps its extension (and so stays an image)", () => {
+    const long = path.join(p.root, `vendas-por-produto-sem-custo-desktop-${"1ba7683a23".repeat(4)}.png`);
+    fs.writeFileSync(long, PNG);
+    const r = attach(p.state, "D24", long);
+    assert.equal(r.kind, "image");
+    assert.match(r.file, /\.png$/);
+    assert.ok(path.basename(r.file).length <= 80);
+  });
+
+  it("curated keeps only the latest e2e run of a criterion, manual attaches, and one copy of identical files", () => {
+    const a = path.join(p.root, "a.png");
+    const b = path.join(p.root, "b-0123456789012345678901234567890123456789.png");
+    fs.writeFileSync(a, PNG);
+    fs.writeFileSync(b, PNG);
+    attach(p.state, "D1", a, { source: "e2e", stamp: "2026-01-01-10-00-00" });
+    attach(p.state, "D1", a, { source: "e2e", stamp: "2026-01-02-10-00-00" });
+    attach(p.state, "D1", b, { source: "e2e", stamp: "2026-01-02-10-00-00" });
+    attach(p.state, "D1", a, { source: "manual", stamp: "2026-01-01-09-00-00" });
+    const kept = curated(p.state);
+    assert.equal(readArtifacts(p.state).length, 4);
+    assert.equal(kept.length, 1, "older run dropped, duplicates merged");
+    assert.match(kept[0].file, /2026-01-0[12]-.*\/a\.png$/);
+  });
+
+  it("refreshText rewrites Evidence + appendix and keeps the rest; embed inlines the images", () => {
+    attach(p.state, "D2", path.join(p.root, "x.png"));
+    fs.writeFileSync(path.join(p.root, "x.png"), PNG);
+    attach(p.state, "D2", path.join(p.root, "x.png"), { caption: "home" });
+    const old = "# Report\n\n**Status: DONE** — my summary\n\n## Evidence\n\n### D2\n\n![old](evidence/x.png)\n\n## Integrity\n\nok\n";
+    const t = refreshText(p.state, old);
+    assert.match(t, /my summary/);
+    assert.ok(!t.includes("![old]"));
+    assert.ok(t.indexOf("## Integrity") < t.indexOf("## Appendix"), "the appendix is last");
+    assert.equal(refreshText(p.state, t), t, "idempotent");
+    assert.match(embed(p.state, t), /!\[D2 — home\]\(data:image\/png;base64,/);
   });
 
   it("the dashboard serves only files under evidence/ (and REPORT.md)", () => {
