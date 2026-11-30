@@ -21,6 +21,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
+import { DEFAULT_MODELS, models, resolveEnvironment } from "./env.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import * as guard from "./guard.mjs";
 import { attribute, canSpawn, closingGaps, parallelStep, stepStarts, transcriptsReadable } from "./plan.mjs";
@@ -49,6 +50,13 @@ export function logRepeats(d) {
   return out;
 }
 
+const safeModels = (root, env) => {
+  try {
+    return DEFAULT_MODELS[env] ? models(root, env) : {};
+  } catch {
+    return {};
+  }
+};
 const CLASSES = ["explore", "mechanical", "implement", "complex", "verifier"];
 
 /** The `spawn (<class> → <model>): <task>` entries of LOG.md, one per class/model pair, with the step ids they name. */
@@ -73,7 +81,9 @@ export function spawnLog(d) {
 export function spawnFindings(d, steps, u) {
   const log = spawnLog(d);
   const root = projectRoot(d);
-  const conf = Object.fromEntries(CLASSES.map((c) => [c, String(cfgGet(`models.${c}`, root, "") || "")]));
+  const env = resolveEnvironment(root)[0];
+  const mdl = safeModels(root, env);
+  const conf = Object.fromEntries(CLASSES.map((c) => [c, mdl[c]?.config || String(cfgGet(`models.${c}`, root, "") || "")]));
   const runs = new Map((u?.subagents || []).map((r) => [`${r.provider}|${r.id}`, r]));
   const family = (m) => (String(m).toLowerCase().match(/opus|sonnet|haiku|fable|flash-lite|flash|pro|inherit/) || [String(m).toLowerCase()])[0];
   const unlogged = [];

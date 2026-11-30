@@ -109,6 +109,13 @@ Rules:
 
 - **Log every spawn** in `LOG.md` with class, model and the reason when it is not obvious:
   `## 2026-11-15 14:05 — spawn (explore → flash-lite): map the payment module`
+  With the hooks installed (`install-hook.sh`, Claude Code and Codex) `spawn-hook.mjs` writes this line on every
+  spawn — put the class in the description (`[implement] T4.1 Monorepo`; a `plan.mjs start` brief already says
+  `class implement`) and it is read from there. In Claude Code it also **refuses** a spawn whose model is stronger
+  than `models.<class>` — no `model` at all counts as the main session's — and says which one to pass; an
+  escalation passes when the description says so (`escalated from sonnet: …`).
+- `models.*: auto` (or empty) is this environment's default for the class — `env.mjs` prints the real name to pass.
+  Never pass `"auto"` as a model.
 - **Escalate one level** when a subagent's result is wrong, shallow or ignores the instructions (haiku → sonnet → opus; flash-lite → flash → pro), and log it: `spawn (implement → pro, escalated from flash): … — flash missed the rounding rule`. Do not escalate preemptively "to be safe".
 - After a CHANGE OF APPROACH, delegated work on that criterion uses `complex`.
 - The verifier is never weaker than the model that did the work.
@@ -117,6 +124,20 @@ Rules:
 - `"inherit"` in config = omit the `model` parameter. Environments without model choice: log `model: n/a`.
 
 ---
+
+### Rate limits (tokens per time window)
+
+A long run with many parallel subagents can hit the provider's rate limit ("usage limit reached, resets at …");
+the session then stops until the reset. In the essenzza-erp run that happened while every subagent ran on opus
+(`models.*: auto` was passed on literally, so each spawn fell back to the main model). What keeps it away:
+
+- the right model per class (the spawn hook enforces it) — implement on sonnet, explore and mechanical on haiku;
+- `limits.max_parallel_agents` within what the plan can use: 6 opus subagents at once spend the window in minutes;
+- briefs with `context:` so subagents do not each re-read the repo.
+
+When it happens: nothing is lost — the state is in files. Log it (`log.mjs "rate limit — resets at 14:00"`), and
+after the reset say "continua de onde parou". The wait is not active time (`usage.mjs` drops gaps > 15 min), so it
+does not eat the time budget.
 
 ## 3. Machine load — do not freeze the computer
 

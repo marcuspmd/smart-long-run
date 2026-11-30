@@ -332,3 +332,27 @@ describe("verify --lint", () => {
     assert.equal(verifyLint("open README.md and check it explains `pnpm dev`"), null);
   });
 });
+
+describe("round budget lines", () => {
+  it("early rounds never count toward max_rounds, and a criterion failing round after round is flagged", async () => {
+    const { budgetLines } = await import("../scripts/verification.mjs");
+    const { project } = await import("./helpers.mjs");
+    const q = project();
+    try {
+      q.writeState({ phase: "execution" });
+      const dir = path.join(q.state, "verification");
+      fs.mkdirSync(dir, { recursive: true });
+      const rounds = [1, 2, 3, 4].map((n) => ({ round: n, early: true, final: "REJECTED", failed: n > 1 ? ["D26"] : ["D1"] }));
+      fs.writeFileSync(path.join(dir, "rounds.jsonl"), rounds.map((r) => JSON.stringify(r)).join("\n") + "\n");
+      const out = budgetLines(q.state, rounds[3]).join("\n");
+      assert.match(out, /early rounds never count toward max_rounds — regular rounds used 0\/\d+ \(4 early so far\)/);
+      assert.match(out, /D26 failed in 3 rounds \(2, 3, 4\)/);
+      assert.ok(!/round limit reached/.test(out));
+      const last = { round: 5, final: "REJECTED", failed: ["D1"] };
+      fs.appendFileSync(path.join(dir, "rounds.jsonl"), JSON.stringify(last) + "\n");
+      assert.match(budgetLines(q.state, last).join("\n"), /regular round 1\/\d+ \(\+4 early, not counted\)/);
+    } finally {
+      q.cleanup();
+    }
+  });
+});

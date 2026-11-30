@@ -28,6 +28,24 @@ function integrity(d) {
   }
 }
 
+/** Regular and early verification rounds recorded, or null when there is no rounds.jsonl. */
+function roundCounts(d) {
+  const f = path.join(d, "verification", "rounds.jsonl");
+  if (!isFile(f)) return null;
+  let regular = 0;
+  let early = 0;
+  for (const l of readText(f).split("\n")) {
+    if (!l.trim()) continue;
+    try {
+      if (JSON.parse(l).early) early++;
+      else regular++;
+    } catch {
+      /* skip */
+    }
+  }
+  return { regular, early };
+}
+
 export function summarize(d, u = null) {
   const state = parseState(d);
   let stuckAt = parseInt(cfgGet("limits.max_failures_per_criterion", projectRoot(d), null) || 3, 10);
@@ -41,7 +59,9 @@ export function summarize(d, u = null) {
     run: state.run || "",
     phase: state.phase || "?",
     status: runStatus(state),
-    verification_round: state.verification_round || "?",
+    // counted from the rounds themselves: a STATE.md written by an older version counted the early ones too
+    verification_round: roundCounts(d)?.regular ?? (state.verification_round || "?"),
+    early_rounds: roundCounts(d)?.early || 0,
     max_rounds: state.max_rounds || "?",
     gate: state.gate || "?",
     criteria: counts,

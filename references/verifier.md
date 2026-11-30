@@ -28,6 +28,8 @@ For each criterion D1..Dn:
 3. Open the code or output that delivers the criterion and check that the behaviour the requirement describes is really there. A passing test is not enough: a test that only renders a stub, a page with placeholder data, a button that does nothing — FAILED, whatever the test says. Cite the file:line that delivers it.
 4. Give a verdict: PASSED, FAILED or NOT VERIFIABLE (the method cannot be executed as written).
 
+A fixed bar: judge each criterion against what it says, not against everything it could have said. When the criterion names the cases ("a checker that rejects z.number() money fields, UPDATE on ledger tables, …"), those cases decide it: a further way around it that the criterion does not name is a general finding (`- [low|medium] …`), not a FAILED — otherwise every round finds a new one and the criterion never closes (essenzza-erp: an architecture checker failed 5 rounds in a row, each time for a new escape). FAILED means a case the criterion names, or the plain meaning of its words, is not met; say which.
+
 Time: run independent commands in one shell call, not one call each. In a browser, script what you can — one JavaScript call that fills a form, submits and reads the result, or measures every page at every width — rather than a click or a keystroke per call (each costs seconds); click by hand only what a script cannot show (focus, a real drag, what the screen looks like).
 
 Screenshots: save the ones that prove or disprove a criterion (the screen at each width, the error you found) to a file and keep them — `node <baseDir>/scripts/evidence.mjs attach <state dir> D<n> <file> --caption "what it shows"` — and name them in your verdict line. They are what the developer will look at.

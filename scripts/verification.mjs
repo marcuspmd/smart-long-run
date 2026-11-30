@@ -37,9 +37,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fmtLocal, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
-import { projectRoot } from "./config_get.mjs";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { findStateDir } from "./statedir.mjs";
-import { parseDone, parsePlan } from "./state.mjs";
+import { parseDone, parsePlan, parseState } from "./state.mjs";
 import { attribute, canSpawn, changedFiles, independentVerifier, transcriptsReadable, validReason } from "./plan.mjs";
 import { resolveEnvironment } from "./env.mjs";
 import { ENV_PROVIDER, loadMeta } from "./session.mjs";
@@ -339,6 +339,37 @@ function applyToState(d, rec) {
   fs.writeFileSync(f, t, "utf8");
 }
 
+/**
+ * Where the run stands after a round: the regular rounds used against max_rounds (early rounds never count —
+ * essenzza-erp: 10 early REJECTED rounds were read as 10 of the 5 allowed and the limit had to be raised to 30),
+ * and a criterion that keeps failing round after round (D26 there: 5 rounds, 6 h, a verifier finding a new
+ * escape each time) — that is a moving bar or a criterion that cannot be met as written, not more rework.
+ */
+export function budgetLines(d, rec, failed = rec.failed || []) {
+  const rounds = readRounds(d);
+  const regular = rounds.filter((x) => !x.early).length;
+  const early = rounds.length - regular;
+  const max = parseInt(String(parseState(d).max_rounds ?? ""), 10) || 5;
+  const stuckAt = parseInt(String(cfgGet("limits.max_failures_per_criterion", projectRoot(d), 3) ?? 3), 10) || 3;
+  const out = [];
+  if (failed.length) out.push(`  DONE.md: ${failed.join(", ")} → [!]` + (rec.early ? " — fix them while executing; the final round re-judges them" : "; STATE.md: phase rework"));
+  out.push(rec.early
+    ? `  limit: early rounds never count toward max_rounds — regular rounds used ${regular}/${max} (${early} early so far)`
+    : `  limit: regular round ${regular}/${max}${early ? ` (+${early} early, not counted)` : ""}`);
+  if (!rec.early && rec.final !== "APPROVED" && regular >= max) {
+    out.push(`  ⛔ round limit reached (${regular}/${max} regular rounds): status BLOCKED — report what is still [!]; the user may raise limits.max_verification_rounds`);
+  }
+  for (const id of failed) {
+    const hits = rounds.filter((x) => (x.failed || []).includes(id)).map((x) => x.round);
+    if (hits.length >= stuckAt) {
+      out.push(`  ⚠ ${id} failed in ${hits.length} rounds (${hits.join(", ")}): stop reworking it blind. Read the last answers — ` +
+        "a new reason each time is a moving bar (references/verifier.md, \"A fixed bar\"): judge it against the criterion as written. " +
+        "If it cannot be met as written, mark it [?] with the evidence and ask the user (WAITING_USER).");
+    }
+  }
+  return out;
+}
+
 function appendLog(d, title, body) {
   const f = path.join(d, "LOG.md");
   if (!isFile(f)) return;
@@ -513,7 +544,7 @@ function main(argv) {
     console.log(`[verification] round ${r.round}: ${p.final}` + (p.failed.length ? ` (${p.failed.join(", ")})` : "") +
       ` — ${p.criteria.length} criteria judged` + (r.rec.carried ? `, ${Object.keys(r.rec.carried).length} carried over` : "") + `, saved to ${rel}`);
     if (r.missing.length) console.log(`  ⚠ in scope but not judged: ${r.missing.join(", ")} — ask the verifier for them and record again`);
-    if (p.failed.length) console.log(`  DONE.md: ${p.failed.join(", ")} → [!]` + (a.early ? " — fix them while executing; the final round re-judges them" : `; STATE.md: phase rework, verification_round ${r.round}`));
+    for (const l of budgetLines(d, r.rec, p.failed)) console.log(l);
     return 0;
   }
   const rounds = readRounds(d);

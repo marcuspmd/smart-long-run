@@ -12,7 +12,8 @@
 #   gemini-cli    AfterAgent              .gemini/settings.json           ~/.gemini/settings.json
 #   antigravity   Stop + PreToolUse       .agents/hooks.json              ~/.gemini/config/hooks.json
 #   codex         Stop + PreToolUse       .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
-# PreToolUse runs edit-guard.mjs: the main session may not write the files of a parallel step.
+# PreToolUse runs edit-guard.mjs: the main session may not write the files of a parallel step; Claude Code and
+# Codex also get spawn-hook.mjs on the subagent tool (every spawn logged with its model; a too-strong one refused).
 #
 # Usage:
 #   bash install-hook.sh                    agent from env.mjs (config or detection), this project
@@ -75,11 +76,14 @@ CMD="f=\"$SCRIPT_REF\"; n=\"$NODE_BIN\"; [ -x \"\$n\" ] || n=node; [ -f \"\$f\" 
 # Claude Code, Codex and Antigravity also get a PreToolUse guard (edit-guard.mjs): the main session does not
 # write the files of parallel steps. Gemini CLI is left out — its subagents' tool calls look like the main session's.
 GUARD_CMD="${CMD//stop-hook.mjs/edit-guard.mjs}"
+# …and a PreToolUse on the subagent tool (spawn-hook.mjs): every spawn is logged with its class and model, and a
+# spawn on a stronger model than models.<class> is refused (Claude Code) — the agent stops logging them mid-run.
+SPAWN_CMD="${CMD//stop-hook.mjs/spawn-hook.mjs}"
 
-node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" <<'JS'
+node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [target, action, cmd, env, guardCmd] = process.argv.slice(2);
+const [target, action, cmd, env, guardCmd, spawnCmd] = process.argv.slice(2);
 const MARK = "smart-long-run";
 // the three agents register hooks differently; `ours` recognises what this script wrote
 const shape = {
@@ -94,12 +98,14 @@ const antigravity = { // seconds; one named hook per key
 };
 
 const extra = {
-  "claude-code": [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } }],
-  codex: [{ event: "PreToolUse", entry: { matcher: "apply_patch|Edit|Write|Bash|shell|local_shell|exec_command|unified_exec", hooks: [{ type: "command", command: guardCmd, timeout: 20 }] } }],
+  "claude-code": [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } },
+    { event: "PreToolUse", entry: { matcher: "Agent|Task", hooks: [{ type: "command", command: spawnCmd }] } }],
+  codex: [{ event: "PreToolUse", entry: { matcher: "apply_patch|Edit|Write|Bash|shell|local_shell|exec_command|unified_exec", hooks: [{ type: "command", command: guardCmd, timeout: 20 }] } },
+    { event: "PreToolUse", entry: { matcher: "spawn_agent", hooks: [{ type: "command", command: spawnCmd, timeout: 20 }] } }],
 }[env] || [];
 if (action === "print") {
   const hooks = {};
-  for (const s of shape ? [shape, ...extra] : []) hooks[s.event] = [s.entry];
+  for (const s of shape ? [shape, ...extra] : []) (hooks[s.event] ??= []).push(s.entry);
   console.log(JSON.stringify(shape ? { hooks } : { [MARK]: antigravity }, null, 2));
   process.exit(0);
 }
@@ -116,14 +122,15 @@ let removed = 0;
 if (shape) {
   data.hooks ??= {};
   const ours = (g) => (g.hooks || []).some((h) => String(h.command || "").includes(MARK));
-  for (const s of [shape, ...extra]) {
-    const list = data.hooks[s.event] ?? [];
+  // drop every hook of ours first, then add them back: two of them may share an event (PreToolUse)
+  for (const ev of new Set([shape, ...extra].map((s) => s.event))) {
+    const list = data.hooks[ev] ?? [];
     const kept = list.filter((g) => !ours(g));
-    if (s === shape) removed = list.length - kept.length;
-    if (action === "install") kept.push(s.entry);
-    if (kept.length) data.hooks[s.event] = kept;
-    else delete data.hooks[s.event];
+    if (ev === shape.event) removed = list.length - kept.length;
+    data.hooks[ev] = kept;
   }
+  if (action === "install") for (const s of [shape, ...extra]) data.hooks[s.event].push(s.entry);
+  for (const ev of Object.keys(data.hooks)) if (!data.hooks[ev].length) delete data.hooks[ev];
   if (!Object.keys(data.hooks).length) delete data.hooks;
 } else {
   removed = MARK in data ? 1 : 0;
@@ -131,7 +138,7 @@ if (shape) {
   else delete data[MARK];
 }
 if (action === "uninstall") console.log(`[install-hook] Removed ${removed} smart-long-run hook(s) from ${target}`);
-else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? [shape, ...extra].map((s) => s.event).join(" + ") : Object.keys(antigravity).join(" + ")} hook (${env}) in ${target}`);
+else console.log(`[install-hook] ${removed ? "Updated" : "Installed"} ${shape ? [...new Set([shape, ...extra].map((s) => s.event))].join(" + ") : Object.keys(antigravity).join(" + ")} hook (${env}) in ${target}`);
 if (action === "uninstall" && !fs.existsSync(target)) process.exit(0);
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, JSON.stringify(data, null, 2) + "\n", "utf8");

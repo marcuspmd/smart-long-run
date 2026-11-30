@@ -49,7 +49,7 @@ function printHuman(s) {
   const c = s.criteria;
   console.log(`smart-long-run: ${s.dir}` + (s.run ? `  (run: ${s.run})` : ""));
   console.log(`  phase: ${s.phase}  |  status: ${s.status}  |  mode: ${s.mode}  |  gate: ${s.gate}  |  ` +
-    `round ${s.verification_round}/${s.max_rounds}`);
+    `round ${s.verification_round}/${s.max_rounds}${s.early_rounds ? ` (+${s.early_rounds} early, not counted)` : ""}`);
   const pl = progressLine(s.plan);
   if (pl) console.log(`  plan: ${pl}  (plan.mjs)`);
   console.log(`  criteria: ${c.passed}/${s.total} passed, ${c.failed} failed, ${c.pending} pending, ${c.disputed} disputed`);

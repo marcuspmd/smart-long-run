@@ -137,6 +137,8 @@ const stopHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHo
 
 /** The agents whose PreToolUse hook can tell a subagent's write from the main session's (install-hook.sh installs it). */
 export const GUARD_ENVS = new Set(["claude-code", "antigravity", "codex"]);
+export const SPAWN_ENVS = new Set(["claude-code", "codex"]);
+export const spawnHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /spawn-hook\.mjs$/.test(s)));
 export const editGuardInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /edit-guard\.mjs$/.test(s)));
 
 /**
@@ -145,7 +147,9 @@ export const editGuardInstalled = (root, env) => hookFiles(root, env).some((f) =
  */
 export function missingHooks(root, env) {
   if (!stopHookInstalled(root, env)) return [];
-  return GUARD_ENVS.has(env) && !editGuardInstalled(root, env) ? ["edit guard (PreToolUse)"] : [];
+  const out = GUARD_ENVS.has(env) && !editGuardInstalled(root, env) ? ["edit guard (PreToolUse)"] : [];
+  if (SPAWN_ENVS.has(env) && !spawnHookInstalled(root, env)) out.push("spawn log (PreToolUse on the subagent tool)");
+  return out;
 }
 
 
@@ -177,7 +181,10 @@ export function models(root, env) {
   const out = {};
   for (const c of CLASSES) {
     const d = DEFAULT_MODELS[env][c];
-    const v = String(cfgGet(`models.${c}`, root, d) || d);
+    // "auto" (and an empty value) = this environment's default for the class — never passed on as a model name:
+    // `model: "auto"` is not a Claude model, so the spawn ran on the main session's (essenzza-erp: every subagent on opus)
+    const raw = String(cfgGet(`models.${c}`, root, d) || d).trim();
+    const v = !raw || raw.toLowerCase() === "auto" ? d : raw;
     let passed = v;
     if (env === "antigravity") passed = v === "inherit" ? "inherit" : v.replace(/-/g, "_");
     else if (env === "claude-code" || env === "codex") passed = v === "inherit" ? "(omit model)" : v;
@@ -217,8 +224,10 @@ export function describe(root = null, environ = process.env) {
   };
   const hook = stopHookInstalled(root, env);
   const missing = missingHooks(root, env);
-  if (missing.length) info.warnings.push(`the ${missing.join(", ")} is NOT installed (hooks from an older version): the main session can write the files ` +
-    "of parallel steps itself — run `bash scripts/install-hook.sh` again and start a new session");
+  const WHY = { "edit guard (PreToolUse)": "the main session can write the files of parallel steps itself",
+    "spawn log (PreToolUse on the subagent tool)": "spawns are not logged with their model and nothing stops a subagent from running on a stronger model than its class" };
+  for (const m of missing) info.warnings.push(`the ${m} is NOT installed (hooks from an older version): ${WHY[m] || "it does not run"} — ` +
+    "run `bash scripts/install-hook.sh` again and start a new session");
   const hooked = (event) => hook
     ? `${event} hook installed — holds the session that owns the run while it is IN_PROGRESS${missing.length ? `; ${missing.join(", ")} MISSING` : ""}`
     : `${event} hook NOT installed — offer \`bash scripts/install-hook.sh\` for unattended or multi-hour runs`;

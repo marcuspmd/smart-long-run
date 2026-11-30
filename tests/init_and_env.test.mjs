@@ -287,8 +287,10 @@ describe("install-hook.sh", () => {
     for (let i = 0; i < 2; i++) assert.equal(p.run("install-hook.sh", ["--env", "codex"]).status, 0);
     let s = JSON.parse(p.read(".codex/hooks.json"));
     assert.equal(s.hooks.Stop.length, 2);
-    assert.equal(s.hooks.PreToolUse.length, 2, "the foreign PreToolUse hook is kept, edit-guard added once");
+    assert.equal(s.hooks.PreToolUse.length, 3, "the foreign PreToolUse hook is kept, edit-guard and spawn-hook added once");
     assert.match(s.hooks.PreToolUse[1].hooks[0].command, /edit-guard\.mjs.*--env codex/);
+    assert.match(s.hooks.PreToolUse[2].hooks[0].command, /spawn-hook\.mjs.*--env codex/);
+    assert.equal(s.hooks.PreToolUse[2].matcher, "spawn_agent");
     const ours = s.hooks.Stop[1].hooks[0];
     assert.deepEqual([ours.type, ours.timeout], ["command", 60]);
     assert.ok(ours.command.includes("--env codex") && !ours.command.includes("$CLAUDE_PROJECT_DIR"));
