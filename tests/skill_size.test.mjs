@@ -18,6 +18,18 @@ describe("SKILL.md", () => {
     assert.ok(refs.size > 10);
     for (const r of refs) assert.ok(fs.existsSync(path.join(ROOT, r)), `${r} is referenced but missing`);
   });
+  it("has frontmatter a strict YAML parser accepts (installers skip the skill otherwise)", () => {
+    const fm = skill.match(/^---\n([\s\S]*?)\n---\n/);
+    assert.ok(fm, "frontmatter missing");
+    for (const line of fm[1].split("\n")) {
+      const m = line.match(/^\s*([a-z_]+):\s+(.+)$/);
+      if (!m) continue;
+      const v = m[2];
+      if (/^'(?:[^']|'')*'$/.test(v) || /^"(?:[^"\\]|\\.)*"$/.test(v)) continue; // quoted scalar
+      assert.ok(!/: |\s#/.test(v) && !/^[\[\]{}>|*&!%@`'"]/.test(v),
+        `${m[1]}: an unquoted value with ": ", " #" or a leading indicator breaks YAML — wrap it in single quotes`);
+    }
+  });
   it("does not promise what was removed", () => {
     assert.ok(!skill.includes("telemetry.jsonl"));
     assert.ok(!/native .?\/goal/i.test(skill));
