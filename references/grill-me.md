@@ -4,6 +4,36 @@ An interview that stress-tests the requirements and the design **before** the co
 
 Triggers: `/grill-me [task]`, "me questione sobre os requisitos", "interview me on the plan", or the skill recommending it at phase 1 because the task has architectural decisions, several valid paths, ambiguous edge cases or tradeoffs. It replaces the phase 1 gate (it *is* the gate, extended) — never run both.
 
+## Vague request: decompose before the gate
+
+Phase 1 checks every request before writing the contract. A request is **vague** when it shows two or more of:
+
+- open-ended fillers in place of what is wanted: "e tudo mais", "etc.", "and so on", "everything", "tudo", "o resto";
+- no observable outcome: nothing says what is checked, against what, or what counts as done;
+- a big task in one or two sentences, with no scenario, data, environment or deliverable named;
+- a verb with no object: "test it", "verify it", "make it better".
+
+Example: "quero agora fazer testes e2e, e verificar tanto no banco de dados e tudo mais se foi feito a dedução correta
+dos valores e tudo mais" (gia, `billing-e2e-real`). It has "e tudo mais" twice and names no scenario, deliverable or
+place for the tests. The run asked four questions with options the agent made up, then got a free-text answer that
+changed the approach ("look at the benchmarks… we will also need the sign-up part"). It still went straight to
+"approve?". The user's meaning of "e tudo mais" never came back to them to confirm.
+
+When a request is vague:
+
+1. **Reconnaissance first** (as always), so the decomposition comes from the code, not from guesses.
+2. **Spell out each filler.** For every "e tudo mais", list the concrete things it could cover in *this* project
+   (tables, flows, edge cases, reports), drawn from the code and docs. Ask with `multiSelect` so the user ticks
+   what is in scope. Whatever they leave unticked goes in "Out of scope", not into an assumption.
+3. **Run this interview** (the protocol below) instead of the plain gate. Say so in one line ("the request leaves
+   X, Y and Z open; I'll ask about them one at a time before the contract"). With the user away (`gate: assumed`),
+   take the narrowest reading that still covers every named noun. List each filler you did not expand first
+   in the report.
+4. **A free-text answer that changes the approach reopens the questions.** When an answer is not one of the options
+   and moves the work somewhere else (another tool, another place, a part nobody had mentioned), do not go
+   straight to approval. Read what it points to. Restate the new understanding in two or three lines. Ask the
+   questions that depend on it (where it lives, what it adds, what it replaces). Only then show the contract.
+
 ## Protocol
 
 1. **Look before asking.** Do the phase 0 reconnaissance (code, attached files, memory). Write `REQUEST.md` and a draft `SPEC.md` / `DONE.md`. Any question the codebase, the docs or the memory can answer, answer it yourself and note the source — never ask it.

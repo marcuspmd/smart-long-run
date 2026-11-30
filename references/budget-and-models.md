@@ -87,9 +87,9 @@ Defaults per environment (init writes them for the agent chosen there; `node {ba
 
 | Class | Claude Code (`model`) | Antigravity (`Model`) | Gemini CLI | Codex (`spawn_agent`) | Other |
 |---|---|---|---|---|---|
-| `explore` | `haiku` | `flash_lite` | `flash-lite` | `inherit` | `inherit` |
-| `mechanical` | `haiku` | `flash_lite` | `flash-lite` | `inherit` | `inherit` |
-| `implement` | `sonnet` | `flash` | `flash` | `inherit` | `inherit` |
+| `explore` | `haiku` | `inherit` | `flash-lite` | `inherit` | `inherit` |
+| `mechanical` | `haiku` | `inherit` | `flash-lite` | `inherit` | `inherit` |
+| `implement` | `sonnet` | `inherit` | `flash` | `inherit` | `inherit` |
 | `complex` | `opus` | `pro` | `pro` | `inherit` | `inherit` |
 | `verifier` | `opus` | `pro` | `pro` | `inherit` | `inherit` |
 
@@ -101,7 +101,7 @@ Defaults per environment (init writes them for the agent chosen there; `node {ba
 | `complex`    | architecture or data-model decisions, hard debugging (no reproducible cause yet), the retry after a CHANGE OF APPROACH, security-sensitive code |
 | `verifier`   | the independent verifier of phase 4 |
 
-In **Antigravity / Gemini CLI**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|"research", Role="...", Model="flash_lite"|"flash"|"pro", Prompt="...")`. When config has `"inherit"`, pass `Model="inherit"`. Subagents run in the background; the system notifies reactively on finish.
+In **Antigravity**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|"research", Role="...", Model="inherit"|"pro", Prompt="...")`. Its tier aliases resolve to the newest model generation, not to the session's model: under a "Gemini 3.8 Flash (Medium)" session, `Model="flash"` ran `gemini-4-hydrogen-tiered-high`, a stronger model than the session's. The log said `implement → flash` while the subagent ran "hydrogen". So `inherit` (the model the user picked) is the default for explore, mechanical and implement, and `pro` is kept for complex work and the verifier. `flash_lite`/`flash` only when you have checked, in the usage report's subagent table, what they run. In **Gemini CLI** the aliases are the CLI's own (`flash-lite`, `flash`, `pro`). Subagents run in the background; the system notifies reactively on finish.
 
 In **Codex**, `spawn_agent` inherits the session's model and Codex's own guidance is to leave `model` unset, so the defaults are `inherit` and the classes are only logged (`spawn (verifier → inherit): …`). Put a model id that `spawn_agent` lists in `models.*` only when the user asks for a cheaper or stronger one.
 
@@ -116,7 +116,7 @@ Rules:
   escalation passes when the description says so (`escalated from sonnet: …`).
 - `models.*: auto` (or empty) is this environment's default for the class — `env.mjs` prints the real name to pass.
   Never pass `"auto"` as a model.
-- **Escalate one level** when a subagent's result is wrong, shallow or ignores the instructions (haiku → sonnet → opus; flash-lite → flash → pro), and log it: `spawn (implement → pro, escalated from flash): … — flash missed the rounding rule`. Do not escalate preemptively "to be safe".
+- **Escalate one level** when a subagent's result is wrong, shallow or ignores the instructions (haiku → sonnet → opus; flash-lite → flash → pro; Antigravity: inherit → pro), and log it: `spawn (implement → pro, escalated from flash): … — flash missed the rounding rule`. Do not escalate preemptively "to be safe".
 - After a CHANGE OF APPROACH, delegated work on that criterion uses `complex`.
 - The verifier is never weaker than the model that did the work.
 - Do not delegate tiny things: a spawn costs a fresh context. A two-line edit or one grep is cheaper in the main session.

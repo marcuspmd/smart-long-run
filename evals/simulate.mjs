@@ -320,7 +320,7 @@ class Sim {
     const st = this.run("plan.mjs", this.state, "start", "T2.1", "T2.2", "T2.3");
     this.check("start T2.1 T2.2 T2.3 prints three briefs named after their steps", () => ({ ok: st.status === 0 && (st.stdout.match(/----- brief T2\.\d/g) || []).length === 3 && /name it "T2\.1/.test(st.stdout), got: st.out.slice(0, 300) }));
     // the spawn line the skill asks for (SKILL.md "Models and load"), with the model each simulated agent runs on
-    const model = { claude: "sonnet", antigravity: "flash", gemini: "flash", codex: "inherit" }[this.agent] || "inherit";
+    const model = { claude: "sonnet", antigravity: "inherit", gemini: "flash", codex: "inherit" }[this.agent] || "inherit";
     this.run("log.mjs", this.state, ["T2.1", "T2.2", "T2.3"].map((id) => `spawn (implement → ${model}): ${id}`).join(" · "));
     for (const id of ["T2.1", "T2.2", "T2.3"]) {
       const sub = this.spawn(`${id} ${FILE_OF[id].split("/")[1]}`);

@@ -43,7 +43,11 @@ export const CLASSES = ["explore", "mechanical", "implement", "complex", "verifi
 // Default model per task class, per environment (written by init.sh --env)
 export const DEFAULT_MODELS = {
   "claude-code": { explore: "haiku", mechanical: "haiku", implement: "sonnet", complex: "opus", verifier: "opus" },
-  antigravity: { explore: "flash-lite", mechanical: "flash-lite", implement: "flash", complex: "pro", verifier: "pro" },
+  // Antigravity resolves the tier aliases to its newest model generation, not to the main session's family:
+  // with the session on "Gemini 3.8 Flash (Medium)", Model="flash" ran gemini-4-hydrogen-tiered-high and "pro"
+  // gemini-4-hydrogen-tiered-xhigh, so every "flash" subagent ran on a stronger model than the main session.
+  // inherit = the model the user picked; only the classes that should be stronger ask for "pro".
+  antigravity: { explore: "inherit", mechanical: "inherit", implement: "inherit", complex: "pro", verifier: "pro" },
   "gemini-cli": { explore: "flash-lite", mechanical: "flash-lite", implement: "flash", complex: "pro", verifier: "pro" },
   // Codex: spawn_agent inherits the session's model, and its own guidance is to leave `model` unset
   codex: Object.fromEntries(CLASSES.map((c) => [c, "inherit"])),
@@ -139,6 +143,7 @@ const stopHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHo
 export const GUARD_ENVS = new Set(["claude-code", "antigravity", "codex"]);
 export const SPAWN_ENVS = new Set(["claude-code", "codex"]);
 export const spawnHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /spawn-hook\.mjs$/.test(s)));
+export const promptHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /prompt-hook\.mjs$/.test(s)));
 export const editGuardInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /edit-guard\.mjs$/.test(s)));
 
 /**
@@ -149,6 +154,7 @@ export function missingHooks(root, env) {
   if (!stopHookInstalled(root, env)) return [];
   const out = GUARD_ENVS.has(env) && !editGuardInstalled(root, env) ? ["edit guard (PreToolUse)"] : [];
   if (SPAWN_ENVS.has(env) && !spawnHookInstalled(root, env)) out.push("spawn log (PreToolUse on the subagent tool)");
+  if (env === "claude-code" && !promptHookInstalled(root, env)) out.push("follow-up hook (UserPromptSubmit)");
   return out;
 }
 
@@ -202,6 +208,15 @@ export function modelWarnings(env, mdl) {
   if ((env === "antigravity" || env === "gemini-cli") && vals.some((v) => CLAUDE_ALIASES.has(v))) {
     return [`models.* contain Claude aliases but the environment is ${env}: use flash-lite/flash/pro`];
   }
+  if (env === "antigravity") {
+    const light = ["explore", "mechanical", "implement"].filter((c) => ["flash-lite", "flash"].includes(mdl[c]?.config));
+    if (light.length) {
+      return [`models.${light.join("/")} = ${light.map((c) => mdl[c].config).join("/")}: Antigravity resolves these tier ` +
+        "aliases to its newest model generation, not to the session's model (Model=\"flash\" has run " +
+        "gemini-4-hydrogen-tiered-high under a Gemini 3.8 Flash session), so they can be stronger and costlier than the " +
+        "main session. Use \"inherit\" for them (`bash scripts/init.sh --force --env antigravity` resets models.*)"];
+    }
+  }
   if (env === "codex" && vals.some((v) => CLAUDE_ALIASES.has(v) || GEMINI_ALIASES.has(v))) {
     return ["models.* contain Claude/Gemini aliases but the environment is Codex: use inherit (omit `model` in " +
       "spawn_agent) or a model id Codex lists (`bash scripts/init.sh --force --env codex` resets them)"];
@@ -225,7 +240,8 @@ export function describe(root = null, environ = process.env) {
   const hook = stopHookInstalled(root, env);
   const missing = missingHooks(root, env);
   const WHY = { "edit guard (PreToolUse)": "the main session can write the files of parallel steps itself",
-    "spawn log (PreToolUse on the subagent tool)": "spawns are not logged with their model and nothing stops a subagent from running on a stronger model than its class" };
+    "spawn log (PreToolUse on the subagent tool)": "spawns are not logged with their model and nothing stops a subagent from running on a stronger model than its class",
+    "follow-up hook (UserPromptSubmit)": "a message after the run ended (or after /clear) is not linked back to the run, so that work never reaches its log, verification or report" };
   for (const m of missing) info.warnings.push(`the ${m} is NOT installed (hooks from an older version): ${WHY[m] || "it does not run"} — ` +
     "run `bash scripts/install-hook.sh` again and start a new session");
   const hooked = (event) => hook
@@ -237,7 +253,8 @@ export function describe(root = null, environ = process.env) {
     info.continuity = hooked("Stop");
     info.usage = "time and tokens, from the session transcripts";
   } else if (env === "antigravity") {
-    info.subagents = 'invoke_subagent(TypeName="self"|"research", Role=..., Model=flash_lite|flash|pro|inherit, Prompt=...)';
+    info.subagents = 'invoke_subagent(TypeName="self"|"research", Role=..., Model=<models.* below: inherit|pro>, Prompt=...) — ' +
+      "tier aliases run Antigravity's newest generation, not the session's model; the usage report shows the model each subagent really ran";
     info.questions = "ask_question (≤ 4 per call, recommended option first)";
     info.continuity = hooked("Stop") + "; state files survive /compact";
     info.usage = "time and tokens, from the conversation transcript";

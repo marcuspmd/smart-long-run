@@ -61,7 +61,8 @@ limits:
 
 # Model per kind of delegated task, passed as the subagent's `model` ("inherit" = same as the main session)
 # Values must exist in the environment: Claude Code haiku | sonnet | opus | fable ·
-# Antigravity / Gemini CLI flash-lite | flash | pro · Codex inherit (or a model id Codex lists).
+# Gemini CLI flash-lite | flash | pro · Antigravity inherit | pro (its flash aliases run its newest generation,
+# which can be stronger than the session's model) · Codex inherit (or a model id Codex lists).
 # scripts/env.mjs warns on a mismatch.
 models:
   explore: "haiku"                # read-only search, summarizing docs/logs
@@ -132,7 +133,7 @@ memory:
 | `limits.max_duration` / `max_tokens` | `4h` / `10M` (`none` = no limit) |
 | `limits.budget_warn_at` | 0.8 |
 | `limits.max_parallel_agents` | 2 |
-| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Antigravity, Gemini CLI: flash-lite / flash-lite / flash / pro / pro · Codex, other: inherit |
+| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Gemini CLI: flash-lite / flash-lite / flash / pro / pro · Antigravity: inherit / inherit / inherit / pro / pro · Codex, other: inherit |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |
 | `verification.command_timeout` | 900 (seconds) |

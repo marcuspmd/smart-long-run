@@ -127,7 +127,10 @@ describe("env.mjs", () => {
       assert.ok(info.goal.how.includes("references/goal.md"), e);
       assert.ok(info.grill_me.how.includes("references/grill-me.md"), e);
     }
-    assert.equal(env.describe(p.root, { LONGRUN_ENV: "antigravity" }).models.explore.pass, "flash_lite");
+    // Antigravity: the session's own model for the light classes (its tier aliases run its newest generation)
+    const ag = env.describe(p.root, { LONGRUN_ENV: "antigravity" });
+    assert.deepEqual([ag.models.explore.pass, ag.models.implement.pass, ag.models.verifier.pass], ["inherit", "inherit", "pro"]);
+    assert.deepEqual(ag.warnings, []);
     const cx = env.describe(p.root, { LONGRUN_ENV: "codex" });
     assert.equal(cx.models.verifier.pass, "(omit model)");
     assert.ok(cx.subagents.includes("spawn_agent") && cx.questions.includes("request_user_input"));
@@ -153,6 +156,15 @@ describe("env.mjs", () => {
     p.write(".ai/long-run.yml", 'adapters:\n  goal: "native"\n  grill_me: "skill"\n');
     assert.equal(env.describe(p.root, { LONGRUN_ENV: "gemini-cli" }).goal.use, "native");
     assert.equal(env.describe(p.root, { LONGRUN_ENV: "antigravity" }).grill_me.use, "skill");
+  });
+
+  it("Antigravity: flash / flash-lite for the light classes is warned about (it ran gemini-4-hydrogen under a Flash session)", () => {
+    p.write(".ai/long-run.yml", 'models:\n  explore: "flash-lite"\n  implement: "flash"\n  verifier: "pro"\n');
+    const w = env.describe(p.root, { LONGRUN_ENV: "antigravity" }).warnings;
+    assert.equal(w.length, 1);
+    assert.match(w[0], /models\.explore\/implement .*newest model generation.*"inherit"/);
+    assert.equal(env.describe(p.root, { LONGRUN_ENV: "antigravity" }).models.explore.pass, "flash_lite", "an explicit choice is still passed on");
+    assert.equal(env.describe(p.root, { LONGRUN_ENV: "gemini-cli" }).warnings.length, 0, "Gemini CLI's aliases are its own");
   });
 
   it("model mismatch warning", () => {

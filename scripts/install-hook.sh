@@ -8,12 +8,14 @@
 #
 #   agent         events                  project file                    --user file
 #   claude-code   Stop + PreToolUse       .claude/settings.local.json     ~/.claude/settings.json
+#                 + UserPromptSubmit
 #                                         (--shared: .claude/settings.json)
 #   gemini-cli    AfterAgent              .gemini/settings.json           ~/.gemini/settings.json
 #   antigravity   Stop + PreToolUse       .agents/hooks.json              ~/.gemini/config/hooks.json
 #   codex         Stop + PreToolUse       .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
 # PreToolUse runs edit-guard.mjs: the main session may not write the files of a parallel step; Claude Code and
 # Codex also get spawn-hook.mjs on the subagent tool (every spawn logged with its model; a too-strong one refused).
+# Claude Code also gets prompt-hook.mjs on UserPromptSubmit: a message after a run ended is linked back to it.
 #
 # Usage:
 #   bash install-hook.sh                    agent from env.mjs (config or detection), this project
@@ -38,7 +40,7 @@ while [[ $# -gt 0 ]]; do
     --user)      SCOPE="user"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
     --print)     ACTION="print"; shift ;;
-    -h|--help)   sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help)   sed -n '2,24p' "$0"; exit 0 ;;
     *) shift ;;
   esac
 done
@@ -79,11 +81,14 @@ GUARD_CMD="${CMD//stop-hook.mjs/edit-guard.mjs}"
 # …and a PreToolUse on the subagent tool (spawn-hook.mjs): every spawn is logged with its class and model, and a
 # spawn on a stronger model than models.<class> is refused (Claude Code) — the agent stops logging them mid-run.
 SPAWN_CMD="${CMD//stop-hook.mjs/spawn-hook.mjs}"
+# …and (Claude Code) a UserPromptSubmit hook (prompt-hook.mjs): a message that arrives after the run ended — in the
+# same session or a new one after /clear — is told which run it was and how to reopen it as a follow-up.
+PROMPT_CMD="${CMD//stop-hook.mjs/prompt-hook.mjs}"
 
-node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" <<'JS'
+node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" "$PROMPT_CMD" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [target, action, cmd, env, guardCmd, spawnCmd] = process.argv.slice(2);
+const [target, action, cmd, env, guardCmd, spawnCmd, promptCmd] = process.argv.slice(2);
 const MARK = "smart-long-run";
 // the three agents register hooks differently; `ours` recognises what this script wrote
 const shape = {
@@ -99,7 +104,8 @@ const antigravity = { // seconds; one named hook per key
 
 const extra = {
   "claude-code": [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } },
-    { event: "PreToolUse", entry: { matcher: "Agent|Task", hooks: [{ type: "command", command: spawnCmd }] } }],
+    { event: "PreToolUse", entry: { matcher: "Agent|Task", hooks: [{ type: "command", command: spawnCmd }] } },
+    { event: "UserPromptSubmit", entry: { hooks: [{ type: "command", command: promptCmd }] } }],
   codex: [{ event: "PreToolUse", entry: { matcher: "apply_patch|Edit|Write|Bash|shell|local_shell|exec_command|unified_exec", hooks: [{ type: "command", command: guardCmd, timeout: 20 }] } },
     { event: "PreToolUse", entry: { matcher: "spawn_agent", hooks: [{ type: "command", command: spawnCmd, timeout: 20 }] } }],
 }[env] || [];

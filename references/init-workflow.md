@@ -19,7 +19,7 @@ Present what you found in two or three lines, then ask with the structured quest
 1. **Language** for reports and state files: the user's language (recommended) / pt-BR / en.
 2. **Mode**: auto (recommended — lean unless the work spans sessions) / always lean / always full.
 3. **Commands**: confirm the detected ones, or correct them (and the services they need — these go to memory).
-4. **Agent**: the detected one (recommended) / Claude Code / Antigravity / Gemini CLI / Codex / other. It sets the default `models.*` (Claude Code haiku/sonnet/opus, Antigravity and Gemini CLI flash-lite/flash/pro, Codex and other inherit), the stop hook format and the usage reader.
+4. **Agent**: the detected one (recommended) / Claude Code / Antigravity / Gemini CLI / Codex / other. It sets the default `models.*` (Claude Code haiku/sonnet/opus, Gemini CLI flash-lite/flash/pro, Antigravity inherit/pro, Codex and other inherit), the stop hook format and the usage reader.
 
 **Round 2 — guard rails and integrations**
 

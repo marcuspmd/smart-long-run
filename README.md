@@ -253,11 +253,11 @@ limits:
   max_parallel_agents: 2
 
 models: # model per delegated task (init writes the defaults for the agent)
-  explore: "auto" # Antigravity / Gemini CLI: flash-lite · Codex: inherit
-  mechanical: "auto" #                           flash-lite
-  implement: "auto" #                           flash
-  complex: "auto" #                           pro
-  verifier: "auto" #                           pro
+  explore: "auto" # Gemini CLI: flash-lite · Antigravity: inherit · Codex: inherit
+  mechanical: "auto" #             flash-lite ·              inherit
+  implement: "auto" #             flash      ·              inherit
+  complex: "auto" #             pro        ·              pro
+  verifier: "auto" #             pro        ·              pro
 
 verification:
   independent_verifier: true
