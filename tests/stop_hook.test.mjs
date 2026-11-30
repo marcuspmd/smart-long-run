@@ -191,6 +191,7 @@ describe("closing the run", () => {
       const out = hook();
       assert.equal(out.decision, "block");
       assert.ok(out.reason.includes("REPORT.md") && out.reason.includes("final status"));
+      assert.ok(out.reason.endsWith(stopHook.LAST_MESSAGE), "closing nudges ask for a final message written for the user");
     }
     assert.equal(hook(), null);
   });
@@ -202,6 +203,7 @@ describe("closing the run", () => {
       const out = hook();
       assert.ok(out.reason.includes("says DONE but 1 criteria are not passed (D2)"));
       assert.ok(out.reason.includes("PARTIAL or BLOCKED"));
+      assert.ok(out.reason.includes("not as a reply to this hook"));
     }
     assert.equal(hook(), null); // said twice; the report shows the same thing
   });

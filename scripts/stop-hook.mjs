@@ -147,6 +147,12 @@ const intOr = (v, dflt) => {
   return Number.isNaN(n) ? dflt : n;
 };
 
+/** Closing nudges end with this: after a bounce, the agent's last message is often a reply to the hook ("fixed what the
+ *  hook pointed out; the summary above still holds") — and the last message is all a headless caller or a returning user reads. */
+export const LAST_MESSAGE =
+  " Your final message is the one the user reads: write it for them, not as a reply to this hook — status, what was done, " +
+  "every assumption you made without asking, what is open and how to run it. Never \"see above\".";
+
 /** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
 export function decide(d, session, base, { background = 0 } = {}) {
   const meta = loadMeta(d);
@@ -200,7 +206,7 @@ export function decide(d, session, base, { background = 0 } = {}) {
     return `smart-long-run: ${name}/STATE.md says DONE but ${why.join(" and ")}. DONE needs every criterion [x] and a clean ` +
       `\`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`. Either fix it (run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` for ` +
       `unverified criteria; undo or \`guard.mjs ack\` test changes with a reason) or set the honest status — PARTIAL or BLOCKED — ` +
-      `and say why in REPORT.md.`;
+      `and say why in REPORT.md.` + LAST_MESSAGE;
   }
 
   // IN_PROGRESS (or anything that is not a final status)
@@ -224,7 +230,7 @@ export function decide(d, session, base, { background = 0 } = {}) {
     return `smart-long-run budget exceeded (${usage.budgetLine(u)}). Do not start new work. Pause the run now: ` +
       `in ${name}/STATE.md set status: PAUSED and stop_reason: ${u.budget.reason}, write a precise ` +
       `'Next step'; write REPORT.md with status PAUSED, what is done/open and the block from ` +
-      `\`node ${path.join(SCRIPTS_DIR, "usage.mjs")} --markdown\`; then stop.`;
+      `\`node ${path.join(SCRIPTS_DIR, "usage.mjs")} --markdown\`; then stop.` + LAST_MESSAGE;
   }
 
   if (openN === 0) {
@@ -233,7 +239,7 @@ export function decide(d, session, base, { background = 0 } = {}) {
       `run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` and \`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`` +
       (findings.length ? ` (now: ${findings.slice(0, 6).map((v) => v.id).join(", ")})` : "") +
       `, do the independent verification if it has not run, write REPORT.md and set the final status in STATE.md.` +
-      (gaps.length ? ` Still missing: ${gaps.join("; ")}.` : "");
+      (gaps.length ? ` Still missing: ${gaps.join("; ")}.` : "") + LAST_MESSAGE;
   }
 
   let reason =

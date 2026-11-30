@@ -31,6 +31,32 @@ Plus: requirements are extracted **sentence by sentence** from the verbatim requ
 
 ---
 
+## When to use it — and when not
+
+The skill does not make the model smarter. On small tasks that fit one session, a current model gets the same result without it, faster and cheaper (see [the evals](#tests-and-evals): the same outcome at 4–10× the time and money with the skill, except on edge cases the request only hints at). What it buys is **guarantees for work nobody is watching**:
+
+| Use it when… | Because |
+|---|---|
+| The task takes **hours** or more than one session | State in files + resume that re-verifies what was green; the stop hook keeps the session on the run |
+| You **walk away** and want to trust "done" when you come back | Done = every criterion has recorded evidence + an independent verifier; the report shows what was assumed |
+| **Spending must have a ceiling** | Time/token budget measured from the agent's own transcripts, clean PAUSED at 100% |
+| Passing tests is **not the same as correct** (weak existing suite, rules in an attached doc, exceptions said in passing) | Requirements extracted sentence by sentence; every case the request names becomes its own check |
+| Someone has to **audit** it afterwards (PR review, client, compliance) | REQUEST → SPEC → DONE → evidence → REPORT, with integrity findings (edited tests, skips, unrun `[x]`) |
+| Several sessions or agents work **in the same repo** | Runs belong to their sessions; hooks and usage ignore the others |
+
+| Skip it when… | Do this instead |
+|---|---|
+| A quick question, a one-file edit, a fix you will watch | Just ask the agent |
+| You will be at the keyboard reviewing every step | Plan mode / normal session |
+| There is no objective way to say "done" (pure exploration, taste) | Brainstorm first; come back with criteria |
+| Cost or latency matters more than assurance on a small task | Plain agent — the protocol overhead dominates |
+
+Rule of thumb: **if you would not read the agent's work before trusting it, use the skill; if you will read every line anyway, don't.**
+
+The skill is loaded whenever you hand the work over — "toca sozinho", "toca até ficar pronto", "vou sair", "sem me perguntar", `/long-run` — **even on a small task**: that phrase is read as a request for the guarantees. (Up to 1.3.0 the model usually skipped it on small tasks; in the evals, 0 of 8 runs.) If you want a quick answer, do not use those phrases.
+
+---
+
 ## Install
 
 ```bash
@@ -346,13 +372,17 @@ node scripts/audit.mjs .longrun/web-admin     # one run (exit 3 when a DONE run 
 node scripts/audit.mjs --all --json
 ```
 
-**Script tests** (Node.js built-in runner, no dependencies) — 262 tests, the simulated runs included: session ownership, the stop hook's protocol for each agent, the token readers, who really did each step and judged each round (subagents matched from the transcripts), the integrity guard, budgets, installers.
+**Script tests** (Node.js built-in runner, no dependencies) — 286 tests, the simulated runs included: session ownership, the stop hook's protocol for each agent, the token readers, who really did each step and judged each round (subagents matched from the transcripts), the integrity guard, budgets, installers.
 
 ```bash
 node --test tests/*.test.mjs
 ```
 
-**Evals** — `evals/` has 12 cases, among them the five the skill was developed with (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests), what the name promises — resuming after a session died (and left a test switched off), pausing on the budget, resuming a paused run, working next to another session's run — and parallel work by subagents (`four-subagents-in-parallel`, `independent-criteria-in-parallel`, the short `parallel-smoke`).
+**Evals** — `evals/` has 14 cases, among them the five the skill was developed with (TypeScript payroll-loan library, MCU comparison document, payroll CSV report with buried requirements, resuming a half-done task with a hidden regression, fixing a parser without touching its tests), what the name promises — resuming after a session died (and left a test switched off), pausing on the budget, resuming a paused run, working next to another session's run — and parallel work by subagents (`four-subagents-in-parallel`, `independent-criteria-in-parallel`, the short `parallel-smoke`).
+
+`cart-rules-buried-override` is the case built to show where the skill should matter: the existing suite is already green on the buggy code ("deixa a suíte passando" proves nothing), the rules live in an attached `REGRAS.md`, and one of them is overridden in the middle of the request. Every rule is checked by a hidden deterministic grader.
+
+**Graders.** Prefer `type: command` — a shell check run in the workspace after the agent (pass = exit 0, optional `expect` regex on stdout): deterministic, and it tests inputs the agent never saw. `llm` graders are for what a program cannot decide (a message, a document's argument); they take the majority of `--judge-votes` (default 3) and see files up to 25 KB each. A rubric must only demand what the request asks: a grader that checks an example the user never gave measures luck, not the skill. The report also shows **Skill used** — a with-skill run where the agent never loaded the skill is a baseline run, and those turn rows into ties by construction.
 
 `parallel-smoke` is the short one with a real agent (a few minutes): three tiny independent modules, so a run still goes through every mechanism — a parallel stage by subagents, a verifier round, the report — and graders of `type: audit` check what `audit.mjs` says about it (steps confirmed, an independent closing round, no repeated entries, DONE accepted).
 
@@ -364,12 +394,13 @@ node evals/run.mjs --runs 3 --model auto
 node evals/run.mjs <case> --agent agy    # Antigravity (with-skill only — it cannot unload an installed skill)
 ```
 
-Read it plainly:
+Read it plainly (details: [`evals/RESULTS-claude-code.md`](evals/RESULTS-claude-code.md)):
 
-- **On these tasks the skill does not improve the result.** They are small, fit one session, and a current model gets them right alone — including noticing the switched-off test and the hidden regression. The earlier claim that the skill "won on edge-case robustness" does not reproduce with this model.
-- **On a small fresh task the model often does not activate the skill at all** (0 of 3 runs in three of the cases) — which is what "not for quick questions or one-step edits" asks for, and also why those rows are a tie by construction.
-- **What it adds is not measured by outcome graders:** a budget that actually stops the run, a state that another session picks up, a record of what was verified, shortcuts that show up in the report, and sessions that do not collide. The mechanics fire reliably when a run exists, and the usage log matches the agents' own token counts.
-- **Not shown by any eval here:** multi-hour runs, context compaction in the middle of a run, work spread over days, weaker models, and tasks hard enough for the baseline to fail. Until one of those is measured, treat the skill as a set of guarantees for unattended work, not as a quality gain.
+- **Triggering was the hidden variable.** Up to 1.3.0 the with-skill arm almost never used the skill on these prompts (0 of 8 runs created a run), so earlier "with vs without" rows were baseline vs baseline. With the current description it is used in every run.
+- **Where it changes the outcome:** an edge case the request only hints at. A malformed line with an unclosed quote (`folha-report-buried-requirements`) is handled in 8 of 9 runs with the skill and 0 of 11 without — the rule that every case named in the request gets its own check, with a nasty variant.
+- **Where it does not:** when the rules are all written down (`cart-rules-buried-override`, `ts-consignado-simulator`) or the task is a document (`mcu-comparison-document`), a current model gets them right alone; the skill costs 4–10× the time and 4–9× the money for the same score.
+- **What it adds beyond outcome graders:** a budget that actually stops the run, state another session picks up, a record of what was verified, shortcuts that show up in the report, sessions that do not collide.
+- **Not shown by any eval here:** multi-hour runs, context compaction mid-run, work spread over days, weaker models. Until those are measured, treat the skill as guarantees for unattended work plus a better net for hidden edge cases — not a general quality gain.
 
 ---
 

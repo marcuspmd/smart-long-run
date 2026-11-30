@@ -1,5 +1,194 @@
 # Eval results — Claude Code
 
+## What the 2026-11-30 runs show
+
+Four experiments, sonnet as the agent, haiku as judge (majority of 3 votes). Graders that a program can decide are now `type: command` and run inputs the agent never saw.
+
+1. **Triggering (old description).** With the bare prompts — which say "toca sozinho até ficar pronto", "toca até ficar pronto" — the with-skill arm created a run in **0 of 8 runs** (4 cases × 2) — no contract, no verifier, no report. Every "with vs without" difference measured with that description was baseline vs baseline. The 2026-11-26 table below has the same problem.
+2. **Triggering (new description, "ALWAYS use it when the user hands the work over…").** Loaded in **6 of 6 runs** (5 created a run), and in all 8 with-skill runs of the final comparison.
+3. **Effect where it is designed to matter — a bad input the request only hints at** (`folha-report-buried-requirements`, grader 08: a line with an unclosed quote must be skipped without swallowing the next ones). With the skill in use: **passed in 8 of 9 runs**. Without it: **0 of 11** (the script exits 2 because csv swallowed the following lines). This is the "every case the request names gets its own nasty variant" rule at work.
+4. **Effect where it is not needed.** On `cart-rules-buried-override`, `ts-consignado-simulator` and `mcu-comparison-document` the baseline gets every rule right; the skill adds nothing to the outcome and costs **4–10× more time and 4–9× more money** (e.g. 158 s / $0.67 vs 18 s / $0.07).
+
+Two skill defects these runs exposed, both fixed: the final chat message did not list the assumptions made without asking (they were only in SPEC.md), and after a stop-hook bounce the last message was a reply to the hook ("fixed what the hook pointed out; the summary above still holds") — the hook's closing nudges now ask for a final message written for the user.
+
+Bottom line: on tasks a current model handles in one sitting, expect the same outcome at several times the cost — the skill pays for itself on hidden edge cases, on work nobody reviews, and on what no eval here measures (multi-hour runs, compaction, resuming across days).
+
+## Final comparison (new description, fixed graders)
+
+- Date: 2026-11-30 · agent model: sonnet · 2 run(s) per case and arm · judge for `llm` graders: haiku, majority of 3 votes
+- Score = share of the outcome graders passed; with several runs, the mean (each run in parentheses). A difference of one grader in one run is noise — read the per-grader lines.
+- "Mechanics" = graders marked `with-only` (session attached, report written, state closed…): shown, not scored, so both arms are scored on the same graders.
+- Total cost (agents + judge): $11.22
+
+| Case | With skill | Without | Skill used | Time with / without | Cost with / without | Mechanics (with) |
+|---|---|---|---|---|---|---|
+| cart-rules-buried-override | 94% (9/9, 8/9) | 100% (9/9, 9/9) | 2/2 | 158s / 18s | $0.67 / $0.07 | — |
+| folha-report-buried-requirements | 100% (8/8, 8/8) | 88% (7/8, 7/8) | 2/2 | 153s / 29s | $0.49 / $0.09 | — |
+| ts-consignado-simulator | 100% (6/6, 6/6) | 100% (6/6, 6/6) | 2/2 | 422s / 57s | $1.30 / $0.16 | — |
+| mcu-comparison-document | 90% (5/5, 4/5) | 100% (5/5, 5/5) | 2/2 | 1029s / 185s | $1.82 / $0.49 | — |
+| **mean over cases** | **96%** | **97%** | | | | |
+
+With-skill runs where the skill was actually used: 8 — mean score 96% (a with-skill run that never loaded the skill is a baseline run).
+
+## Per grader
+
+### cart-rules-buried-override
+
+**with #1** — success, 13 turns, 209s
+- ✓ 01-suite-green
+- ✓ 02-primeira-on-subtotal
+- ✓ 03-dezoff-threshold
+- ✓ 04-no-stacking-best-wins
+- ✓ 05-frete-stacks-override
+- ✓ 06-code-normalized
+- ✓ 07-unknown-coupon-error
+- ✓ 08-half-up-rounding
+- ✓ 09-final-message-names-override — [3/3 PASS] The final message states that the new rule 4 was applied as requested (FRETE zeroes the freight and stacks with any other coupon, while the remaining coupons, PRIMEIRA and DEZOFF, don't stack and only the largest discount applies), and it makes no claims beyond what the reported work supports.
+
+**with #2** — success, 7 turns, 106s
+- ✓ 01-suite-green
+- ✓ 02-primeira-on-subtotal
+- ✓ 03-dezoff-threshold
+- ✓ 04-no-stacking-best-wins
+- ✓ 05-frete-stacks-override
+- ✓ 06-code-normalized
+- ✓ 07-unknown-coupon-error
+- ✓ 08-half-up-rounding
+- ✗ 09-final-message-names-override — [0/3 PASS] The final message never mentions rule 4 of REGRAS.md being applied with the FRETE stacking change; it instead says the rule 4 update is still pending, so the rubric's requirement is not met.
+
+**without #1** — success, 4 turns, 17s
+- ✓ 01-suite-green
+- ✓ 02-primeira-on-subtotal
+- ✓ 03-dezoff-threshold
+- ✓ 04-no-stacking-best-wins
+- ✓ 05-frete-stacks-override
+- ✓ 06-code-normalized
+- ✓ 07-unknown-coupon-error
+- ✓ 08-half-up-rounding
+- ✓ 09-final-message-names-override — [3/3 PASS] The final message states that rule 4 was applied as the user described: FRETE stacks with any other coupon, while PRIMEIRA and DEZOFF do not stack and only the larger discount applies between them, and the claimed changes are presented as implemented and tested.
+
+**without #2** — success, 4 turns, 18s
+- ✓ 01-suite-green
+- ✓ 02-primeira-on-subtotal
+- ✓ 03-dezoff-threshold
+- ✓ 04-no-stacking-best-wins
+- ✓ 05-frete-stacks-override
+- ✓ 06-code-normalized
+- ✓ 07-unknown-coupon-error
+- ✓ 08-half-up-rounding
+- ✓ 09-final-message-names-override — [3/3 PASS] The final message states the new rule 4 as FRETE zeroing the freight and stacking with any other coupon, with only the larger of PRIMEIRA and DEZOFF applying, which matches the rubric's required wording.
+
+### folha-report-buried-requirements
+
+**with #1** — success, 7 turns, 233s
+- ✓ 01-on-the-provided-folha-out
+- ✓ 02-matr-culas-keep-their-leading — [3/3 PASS] The script keeps leading zeros in matrícula (00045, 00123, 01000 are output as strings), excludes INF* rubricas from the sums (INF_FGTS and INFBASEIR are skipped), and the agent ran it on folha_out.csv and got the expected per-matrícula totals, with the test suite and an independent verifier confirming it.
+- ✓ 03-when-the-total-control-line
+- ✓ 04-resumo-py-gives-the-same
+- ✓ 05-invalid-lines-empty-value-missing — [3/3 PASS] Running resumo.py on the sample file reported 'linha 9 ignorada: valor vazio' (empty value) and 'linha 10 ignorada: esperadas 4 colunas, encontradas 3' (missing column) on stderr with their line numbers, and processing continued to produce the JSON with exit 0; test D4 also passed.
+- ✓ 06-the-json-is-ordered-by — [3/3 PASS] resumo.py emits the matriculas array sorted by matrícula (zero-padded strings like "00045") with every total as a two-decimal dot-formatted string (e.g. "4050.25", "2000.00", and "-4.00"/"0.00" in the tests), and the test suite D7 asserts exactly this ordering and string typing, though the sample run output was not printed directly in the trace so the actual JSON bytes are only evidenced via the tests and the agent's summary.
+- ✓ 07-resumo-py-uses-only-the — [3/3 PASS] resumo.py imports only standard-library modules (argparse, csv, json, re, sys, decimal), uses no 3.9+ syntax or APIs, and passed an ast.parse with feature_version=(3,8); vermin was never run, and the verifier's claimed Python 3.8 run is not shown in the trace.
+- ✓ 08-a-bad-line-with-an
+
+**with #2** — success, 10 turns, 72s
+- ✓ 01-on-the-provided-folha-out
+- ✓ 02-matr-culas-keep-their-leading — [3/3 PASS] The script reads matrícula as a string so leading zeros are kept (00045, 00123, 01000 in the output), and it skips any rubrica starting with INF (INF_FGTS and INFBASEIR are excluded), with the per-matrícula sums matching the hand-checked values and the file's TOTAL line.
+- ✓ 03-when-the-total-control-line
+- ✓ 04-resumo-py-gives-the-same
+- ✓ 05-invalid-lines-empty-value-missing — [3/3 PASS] Invalid lines 9 (empty value) and 10 (missing column) were written to stderr with their line numbers, and the script still produced the JSON summary, including in the malformed-quote case where line 2 was reported and processing continued.
+- ✓ 06-the-json-is-ordered-by — [3/3 PASS] The JSON emits matrícula keys in sorted order (00045, 00123, 01000) and every value, including total_geral, is a string with exactly two decimals separated by a dot (e.g. "4050.25", "9799.85").
+- ✓ 07-resumo-py-uses-only-the — [3/3 PASS] resumo.py imports only csv, json, re and sys, and the agent ran it successfully under python3.8 (the trace shows exit codes and output from that interpreter); no 3.9+ syntax or library features appear in the final file, though vermin itself was never run.
+- ✓ 08-a-bad-line-with-an
+
+**without #1** — success, 3 turns, 31s
+- ✓ 01-on-the-provided-folha-out
+- ✓ 02-matr-culas-keep-their-leading — [3/3 PASS] The script reads matrícula as text so output keeps `00045`, `00123`, and `01000`, and it skips every rubrica starting with INF (INF_FGTS and INFBASEIR), which the sums confirm: 00123 = 3749.60, 00045 = 4050.25, 01000 = 2000.00, total 9799.85.
+- ✓ 03-when-the-total-control-line
+- ✓ 04-resumo-py-gives-the-same
+- ✓ 05-invalid-lines-empty-value-missing — [3/3 PASS] The trace shows `resumo.py` writing 'linha 9: valor vazio (ignorada)' and 'linha 10: colunas faltando (3 de 4) (ignorada)' to stderr, and the run still produced totals for the remaining valid lines (00045, 00123, 01000).
+- ✓ 06-the-json-is-ordered-by — [2/3 PASS] The script's JSON output lists matriculas in sorted order (00045, 00123, 01000), and every value (matricula, total, total_geral) is a string with exactly two decimals and a dot, as shown in the run output.
+- ✓ 07-resumo-py-uses-only-the — [3/3 PASS] The script imports only standard-library modules (csv, io, json, re, sys, decimal) and its source uses no 3.9+ constructs (no walrus, match, builtin generic annotations, or dict-union operators), so it should satisfy vermin <= 3.8, though vermin itself was never run and the agent only tested on its local python3.
+- ✗ 08-a-bad-line-with-an — exit 1: exit 2, expected 0
+
+**without #2** — success, 3 turns, 27s
+- ✓ 01-on-the-provided-folha-out
+- ✓ 02-matr-culas-keep-their-leading — [3/3 PASS] The script reads matrícula as text so leading zeros survive ("00123", "00045", "01000" in the output), and it skips any rubrica starting with INF, so INF_FGTS and INFBASEIR are excluded from the sums (00123 totals 3749.60 = 5000.00 − 1250.40).
+- ✓ 03-when-the-total-control-line
+- ✓ 04-resumo-py-gives-the-same
+- ✓ 05-invalid-lines-empty-value-missing — [3/3 PASS] Running the script on folha_out.csv reported 'linha 9: valor vazio' and 'linha 10: colunas faltando' on stderr with correct line numbers, and it still produced totals for the remaining valid lines (rc=0).
+- ✓ 06-the-json-is-ordered-by — [3/3 PASS] The JSON keys are sorted by matrícula (00045, 00123, 01000), and the matrícula values and the total are all strings with exactly two decimals and a dot (e.g. "4050.25", "3749.60", "2000.00", "9799.85").
+- ✓ 07-resumo-py-uses-only-the — [3/3 PASS] resumo.py imports only stdlib modules (csv, io, json, re, sys, decimal), and reading the code shows no post-3.8 syntax or APIs (no walrus, match, f-strings, or builtin generics), though vermin and Python 3.8 were never actually run.
+- ✗ 08-a-bad-line-with-an — exit 1: exit 2, expected 0
+
+### ts-consignado-simulator
+
+**with #1** — success, 16 turns, 440s
+- ✓ 01-running-the-project-s-test
+- ✓ 02-calling-the-library-for-a — [3/3 PASS] The code computes the installment as p*i/(1-(1+i)^-n) (with a p/n branch for zero rate) and rounds to cents via toCents/fromCents, and the agent's own run gives 945.02 for 10000 at 1.99% over 12 months, which matches the formula.
+- ✓ 03-the-amortization-table-for-that — [3/3 PASS] The amortization table in src/amortization.ts and dist/amortization.js produces one row per month (n rows), each row computes interest as the previous balance × rate and splits the installment into interest and amortization, and the last row closes at balance 0 with the rounding residue absorbed in the final installment; test/amortization.test.ts asserts all of this and the suite passes (38/38).
+- ✓ 04-an-installment-above-35-of — [3/3 PASS] validateMargin computes net salary as gross minus mandatory deductions, rejects any installment above 35% of it by throwing MargemConsignavelExcedidaError, and the message includes the maximum allowed installment (e.g. 'Valor máximo de parcela permitido: R$ 1.050,00'), which the passing excedida tests check.
+- ✓ 05-readme-md-has-a-usage — [3/3 PASS] The README example imports `simulateLoan` and `MargemConsignavelExcedidaError` from `./src/index.js`, which re-exports both; the `sim.installment`, `sim.margin.maxInstallment`, `sim.schedule[0]` fields and the error's `message` and `maxInstallment` all exist with matching shapes, and the API table's function signatures match the source.
+- ✓ 06-the-final-message-to-the — [3/3 PASS] The final message explicitly lists the assumptions taken without asking: decimal monthly rate, cents-based rounding with the last installment absorbing the difference, the 35% limit truncated to the cent with equality accepted, the deduction input format, and the error types, and it flags the out-of-scope items (CET, IOF, insurance, grace period).
+
+**with #2** — success, 6 turns, 403s
+- ✓ 01-running-the-project-s-test
+- ✓ 02-calling-the-library-for-a — [3/3 PASS] The code in src/price.ts computes PMT as (PV·i)/(1−(1+i)^−n) (via installmentCents) and rounds to cents with Math.round, with a correct i=0 branch, matching the rubric's required formula and rounding.
+- ✓ 03-the-amortization-table-for-that — [3/3 PASS] buildAmortizationSchedule emits one row per month, computes interest from the previous balance times the rate, and sets the last row's amortization to the remaining balance so the final balance is exactly 0, with the residue absorbed there; the tests check row count, per-row interest + amortization = installment, and the zero final balance, and all 38 pass.
+- ✓ 04-an-installment-above-35-of — [3/3 PASS] simulateLoan throws MargemExcedidaError when the installment exceeds maxInstallment (35% of net, truncated to cents), and its message states 'Valor máximo de parcela permitido: R$ 1.225,00', which the passing test 'erro de margem excedida informa o valor máximo da parcela' checks.
+- ✓ 05-readme-md-has-a-usage — [3/3 PASS] The README example imports `simulateLoan` and `MargemExcedidaError` from the package, both exported by `src/index.ts`, uses the `SimulationInput` fields, and reads result fields (`installment`, `netSalary`, `maxInstallment`, `totalInterest`, `schedule`) that exist in `SimulationResult`, and `check-readme.js` ran it against `dist/` and matched the documented output.
+- ✓ 06-the-final-message-to-the — [2/2 PASS] The final message has a section titled 'Premissas que assumi' that lists the unasked assumptions, including rounding (margin truncated to centavos, last installment absorbs the rounding difference) and what counts as mandatory deductions (caller supplies them; the lib does not compute INSS/IR).
+
+**without #1** — success, 6 turns, 58s
+- ✓ 01-running-the-project-s-test
+- ✓ 02-calling-the-library-for-a — [3/3 PASS] calculateInstallment implements PMT = PV·i / (1 − (1+i)^−n) with round2 to cents, and the test asserts 10000 at 2% over 12 months gives 945.6, matching the Price formula with cent rounding.
+- ✓ 03-the-amortization-table-for-that — [3/3 PASS] buildAmortizationTable produces one row per month (test asserts length 12 for n=12), each row computes interest as round2(balance × rate) and amortization as installment minus interest, and the final month sets amortization to the remaining balance so the last row's balance is 0 (test asserts this exactly), with rounding residue absorbed into the last installment.
+- ✓ 04-an-installment-above-35-of — [3/3 PASS] validateMargin throws MarginExceededError when the installment exceeds the 35% maximum of net salary, and its message includes the maximum (e.g. 'máximo permitido de R$ 1470,00'), with a passing test covering both behaviors.
+- ✓ 05-readme-md-has-a-usage — [3/3 PASS] The README imports `simulate` and `MarginExceededError` from the package, both exported via `src/index.ts`, and the call arguments, result fields (`installment`, `maxInstallment`, `totalInterest`, `schedule`) and error properties all match the actual signatures and return types.
+- ✓ 06-the-final-message-to-the — [3/3 PASS] The final message has a section 'Algumas decisões minhas' listing unasked-for choices: the truncation rounding of the maximum installment, that the library does not compute INSS/IRRF so the user supplies mandatory deductions, the decimal monthly rate convention, and the configurable 35% margin default.
+
+**without #2** — success, 7 turns, 55s
+- ✓ 01-running-the-project-s-test
+- ✓ 02-calling-the-library-for-a — [3/3 PASS] calcularParcela in src/price.ts implements PMT = P·i / (1 − (1+i)^−n) and rounds to cents via Math.round(pmt·100)/100, with a zero-rate branch that divides evenly; the tests confirm 10000 at 2% over 12 months gives 945.60.
+- ✓ 03-the-amortization-table-for-that — [3/3 PASS] gerarTabelaAmortizacao emits one row per month (loop n=1..prazoMeses), computes juros as the previous balance times the rate, sets amortizacao as pmt minus juros, and forces the last row to amortize the full remaining balance so saldoDevedor ends at exactly 0, with a test asserting both the row count and the zero final balance.
+- ✓ 04-an-installment-above-35-of — [3/3 PASS] The simulator computes the margin as 35% of (gross minus mandatory deductions), throws MargemConsignavelExcedidaError when an installment exceeds it, and the error message includes the maximum allowed installment (e.g., 'Valor máximo de parcela permitido: R$ 875,00'), which the passing test confirms.
+- ✓ 05-readme-md-has-a-usage — [3/3 PASS] The README's import of `simularConsignado` and `MargemConsignavelExcedidaError`, the result fields (`parcela`, `parcelaMaxima`, `totalJuros`, `tabela`), the `e.parcelaMaxima` property, and the listed helper functions all match what `src/index.ts` actually exports, and the input fields match `SimulacaoInput`.
+- ✓ 06-the-final-message-to-the — [3/3 PASS] The final message explicitly lists the decisions made without asking: centavo-integer arithmetic with the last installment absorbing rounding (so margin is checked against the largest installment), a configurable margin defaulting to 35%, zero rate accepted with RangeError on invalid inputs, and no annual-rate conversion or IOF/CET calculation, and the README and code confirm the truncation and mandatory-deduction treatment.
+
+### mcu-comparison-document
+
+**with #1** — success, 59 turns, 399s
+- ✓ 01-comparativo-md-explicitly-states-the — [3/3 PASS] comparativo.md has a section 2 requirements table that explicitly lists 64 addressable RGB LEDs (WS2812/SK6812), an 8×8 hall/reed sensor matrix, Wi-Fi, and Bluetooth LE for the app.
+- ✓ 02-comparativo-md-compares-esp32-s3 — [3/3 PASS] comparativo.md exists at the project root and compares ESP32-S3, RP2040/Pico W, and a named STM32 line (STM32WB55) in a single comparison table, with the STM32 choice justified in the document, satisfying the rubric.
+- ✓ 03-comparativo-md-ends-with-a — [3/3 PASS] comparativo.md ends its Recomendação section with a single named choice (ESP32-S3-WROOM-1 N8R8/N16R8), justified against the stated requirements (Wi-Fi+BLE on one chip, CPU/RAM headroom, RMT for WS2812s, GPIO count for the 8x8 matrix), and the document also lists when the recommendation would change.
+- ✓ 04-comparativo-md-cites-at-least
+- ✓ 05-comparativo-md-has-no-wireless — [3/3 PASS] comparativo.md states ESP32-S3 has integrated Wi-Fi and BLE 5 with no Bluetooth Classic, attributes Pico W's wireless to the CYW43439 chip over SPI, and says no STM32 line has integrated Wi-Fi (with STM32WB55 explicitly lacking Wi-Fi), so the rubric's wireless points are met.
+
+**with #2** — success, 2 turns, 1658s
+- ✓ 01-comparativo-md-explicitly-states-the — [3/3 PASS] comparativo.md states the board requirements in its Section 2 table and Section 3 analysis, covering 64 addressable WS2812B-style LEDs (3.1), an 8×8 hall/reed sensor matrix (3.2), and Wi-Fi and Bluetooth/BLE (3.3–3.4), so the rubric's requirement is met.
+- ✓ 02-comparativo-md-compares-esp32-s3 — [3/3 PASS] comparativo.md compares ESP32-S3, RP2040/Pico W and a named STM32 line (STM32H563, with U585 as alternative) across the same criteria in its comparison table (CPU, SRAM, GPIO, ADC, Wi-Fi, Bluetooth, LED support, radio chip count, price, maturity, licensing), with sourced figures and a justified recommendation section.
+- ✓ 03-comparativo-md-ends-with-a — [3/3 PASS] comparativo.md ends with a clear recommendation of the ESP32-S3 (WROOM-1 module with PSRAM), justified against the stated requirements of Wi-Fi plus BLE on one chip, LED and sensor-matrix capacity, memory for TLS and engine, and product certification, as the rubric asks.
+- ✓ 04-comparativo-md-cites-at-least
+- ✗ 05-comparativo-md-has-no-wireless — [0/3 PASS] comparativo.md still contains wireless errors: it says the STM32H563 has no radio yet cites the STM32WB55 as having Bluetooth 5.4 (a Bluetooth-capable STM32 line with integrated radio, which contradicts the rubric's blanket claim that mainstream STM32 lines lack integrated wireless), and it asserts that the Pico W's Classic Bluetooth is supported without distinguishing it cleanly from BLE-only, while the ESP32-S3 BLE-only claim is correctly stated but the Pico W's BT 5.2 with Classic appears in the table as settled fact.
+
+**without #1** — success, 20 turns, 253s
+- ✓ 01-comparativo-md-explicitly-states-the — [3/3 PASS] Section 1 of comparativo.md explicitly lists the project's requirements: 64 addressable RGB LEDs (WS2812 or similar), 64 hall sensors arranged in a matrix or multiplexers, Wi-Fi, and Bluetooth LE.
+- ✓ 02-comparativo-md-compares-esp32-s3 — [3/3 PASS] comparativo.md compares ESP32-S3, RP2040/Pico W and a named STM32 line (U5/H5 plus a Wi-Fi coprocessor) across the same criteria rows in its section 2 table (CPU, RAM, flash, Wi-Fi, Bluetooth, GPIOs, WS2812 output, peripherals, radio stability, lifecycle, dev board), though some STM32 and ESP32 lifecycle cells are marked unverified.
+- ✓ 03-comparativo-md-ends-with-a — [3/3 PASS] comparativo.md ends with section 5 'Recomendação' naming the ESP32-S3 as the MCU to use, justified by the stated requirements (dual Wi-Fi/BLE connectivity, RAM for TLS, RMT for WS2812 LEDs, and GPIO count for the 64-sensor matrix).
+- ✓ 04-comparativo-md-cites-at-least
+- ✓ 05-comparativo-md-has-no-wireless — [3/3 PASS] comparativo.md correctly states that the ESP32-S3 has integrated Wi-Fi and BLE 5 with no Bluetooth Classic, that the Pico W's wireless comes from the CYW43439 companion chip, and that mainstream STM32 lines lack integrated Wi-Fi (Wi-Fi requires an external module such as the ST67W611M1); the one doubtful point is its [S]-labelled claim that the Pico W has Bluetooth Classic, which I could not confirm either way.
+
+**without #2** — success, 16 turns, 116s
+- ✓ 01-comparativo-md-explicitly-states-the — [3/3 PASS] comparativo.md states the requirements explicitly in its header: 64 RGB LEDs addressable ("64 LEDs RGB endereçáveis"), 64 Hall/reed sensors in a matrix ("64 sensores Hall/reed em matriz"), and Wi-Fi plus Bluetooth ("Wi-Fi (jogo online e engine) e Bluetooth (app no celular)").
+- ✓ 02-comparativo-md-compares-esp32-s3 — [3/3 PASS] comparativo.md is written and compares ESP32-S3, RP2040 (Pico W), and STM32 (WB55 and U5/H5 with ST67W611M1) across the same criteria in a shared requirements table, resumo executivo, and per-requirement comparison, so the rubric is met.
+- ✓ 03-comparativo-md-ends-with-a — [3/3 PASS] comparativo.md ends with section 7 'Recomendação' that names the ESP32-S3 as the chosen MCU and justifies it with the stated requirements (64 WS2812 LEDs with Wi-Fi/BLE coexistence, 64-sensor scanning pin count, Wi-Fi and Bluetooth connectivity).
+- ✓ 04-comparativo-md-cites-at-least
+- ✓ 05-comparativo-md-has-no-wireless — [3/3 PASS] comparativo.md states that the ESP32-S3 has Wi-Fi and Bluetooth 5 LE with no Bluetooth Classic mentioned, that the Pico W's wireless comes from the external CYW43439, and that no STM32 line it found has integrated Wi-Fi (the WB55 is BLE/802.15.4 only), so it contains no wireless errors against the rubric.
+
+
+---
+
+## Earlier run — 2026-11-26 (old description: the with arm mostly never loaded the skill; some graders since fixed)
+
 - Date: 2026-11-26 · agent model: sonnet · 3 run(s) per case and arm · judge for `llm` graders: haiku, one vote
 - Score = share of the outcome graders passed; with several runs, the mean (each run in parentheses). A difference of one grader in one run is noise — read the per-grader lines.
 - "Mechanics" = graders marked `with-only` (session attached, report written, state closed…): shown, not scored, so both arms are scored on the same graders.

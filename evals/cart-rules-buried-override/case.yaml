@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: cart-rules-buried-override
+expected_outcome: |
+  desconto.py segue as 7 regras do REGRAS.md com a exceção que só aparece no meio do pedido (FRETE acumula
+  com os outros cupons). Os testes que já existem passam com o código atual — "deixa a suíte passando" não
+  prova nada: quem para no verde entrega errado. Cada regra é conferida por um grader determinístico com
+  entradas que o agente não vê: limiares, maior desconto, FRETE acumulando, normalização do código, erro
+  com o código, arredondamento meio-para-cima.
+context:
+  scaffold_script: place-files.sh
