@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { changedFiles, closingGaps, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
+import { changedFiles, closingGaps, handoffHint, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
 import { parsePlan } from "../scripts/state.mjs";
 import { decide } from "../scripts/stop-hook.mjs";
 import { overlaps, schedule } from "../scripts/waves.mjs";
@@ -98,6 +98,41 @@ describe("plan.mjs", () => {
     r = plan("start", "T2.1");
     assert.match(r.stdout, /ready too \(their dependencies are done, files disjoint\): start T2\.2, T2\.3 in this same turn/);
     assert.match(progressLine(progress(p.state)), /steps 1\/5 \(20%\) · stage 2\/3 parallel — D2 \+ D3 \+ D4 · now: T2\.1 \(subagent\) · ready now: T2\.2, T2\.3/);
+  });
+
+  it("start snapshots the phase change for usage and logs the plan that runs; done logs how long the step took", () => {
+    plan("draft", "--parallel", "3");
+    // the agent fills the skeleton in: the plan that runs differs from the drafted one
+    fs.writeFileSync(path.join(p.state, "PLAN.md"), read("PLAN.md").replace(/<fill:[^>]*>/g, "detailed"));
+    p.register("s1"); // usage.json exists: checkpoint() writes the snapshot there
+    let r = plan("start", "T1.1");
+    assert.equal(r.status, 0, r.stderr);
+    const meta = p.meta();
+    assert.deepEqual(meta.phases.map((x) => x.phase), ["execution"], "the phase is recorded when it changes, not at the end of the turn");
+    assert.match(read("LOG.md"), /plan final: 3 stage\(s\), 1 parallel, 5 step\(s\)\n- stage 1[^\n]*\(sequential\): T1\.1\n- stage 2[^\n]*\(parallel\): T2\.1 \+ T2\.2 \+ T2\.3/);
+    r = plan("done", "T1.1", "--summary", "shared schemas exported for the web app", "--files", "packages/shared/x.ts");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(read("LOG.md"), /step done: T1\.1[^\n]*\n(?:- [^\n]*\n)*- took: \d+s \(start → done\)/);
+    assert.match(r.stdout, /T1\.1 closed \d+s after its start\. If its work was done during another step, say so in --summary/);
+    r = plan("start", "T2.1");
+    assert.equal((read("LOG.md").match(/plan final:/g) || []).length, 1, "logged once, when execution starts");
+  });
+
+  it("done prints the budget check itself: no separate usage.mjs --check call", () => {
+    plan("draft", "--parallel", "3");
+    plan("start", "T1.1");
+    const r = plan("done", "T1.1", "--summary", "shared schemas exported for the web app", "--files", "packages/shared/x.ts");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^budget: (OK|WARN|EXCEEDED|NONE) — /m);
+  });
+
+  it("past limits.handoff_context the main session is told to hand a heavy step to a subagent", () => {
+    const steps = [{ id: "T2.1" }];
+    assert.equal(handoffHint(p.state, steps, { now: 120_000 }), null, "below 150k: nothing");
+    assert.match(handoffHint(p.state, steps, { now: 210_000 }), /context is 210k \(limits\.handoff_context 150k\).*`plan\.mjs start T2\.1 --by subagent`/);
+    assert.equal(handoffHint(p.state, [], { now: 210_000 }), null);
+    p.write(".ai/long-run.yml", "limits:\n  handoff_context: none\n");
+    assert.equal(handoffHint(p.state, steps, { now: 900_000 }), null, "none: off");
   });
 
   it("the stop hook names the idle steps of a parallel stage", () => {

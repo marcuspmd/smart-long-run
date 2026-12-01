@@ -40,7 +40,8 @@ import { SCRIPTS_DIR, fmtLocal, isFile, isMain, parseArgs, readText } from "./li
 import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
 import { hookPending } from "./hook.mjs";
 import { findStateDir } from "./statedir.mjs";
-import { measure } from "./usage.mjs";
+import { budgetCheck, checkpoint, measure, parseTokens } from "./usage.mjs";
+import { mainContextNow } from "./activity.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
 
 const pt = (d) => /^pt/i.test(String(cfgGet("language", projectRoot(d), null) || ""));
@@ -250,6 +251,66 @@ export function setStateSections(d, sections, keys = {}) {
     lines.splice(i + 1, j - i - 1, body, "");
   }
   fs.writeFileSync(f, lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/\n*$/, "\n"), "utf8");
+}
+
+/**
+ * STATE.md phase: <phase>, snapshotted for usage at once. Without the snapshot the phase change is only seen
+ * at the end of the turn (stop hook): in billing-e2e-realistic the whole execution ran in one turn and the
+ * report put 28 min of execution under "plan".
+ */
+function setPhase(d, phase) {
+  setStateSections(d, {}, { phase });
+  try {
+    checkpoint(d);
+  } catch {
+    /* usage is a report, never a reason to fail the step */
+  }
+}
+
+/** "3 stage(s), 1 parallel" + one line per stage, from PLAN.md as it is now. */
+function planShape(plan) {
+  const stages = plan.stages.filter((s) => s.tasks.length);
+  const par = stages.filter((s) => s.mode === "parallel");
+  return {
+    head: `${stages.length} stage(s), ${par.length} parallel, ${plan.tasks.length} step(s)`,
+    body: stages.map((s) => `- stage ${s.n}${s.name ? ` ${s.name}` : ""} (${s.mode}): ${s.tasks.map((t) => t.id).join(s.mode === "parallel" ? " + " : " → ")}`).join("\n"),
+  };
+}
+
+/** "45s", "12m", "1h05" */
+const took = (ms) => {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  return sec >= 3600 ? `${Math.floor(sec / 3600)}h${String(Math.floor((sec % 3600) / 60)).padStart(2, "0")}` : sec >= 60 ? `${Math.round(sec / 60)}m` : `${sec}s`;
+};
+
+export const DEFAULT_HANDOFF_CONTEXT = "150k";
+
+/**
+ * A step the main session runs itself adds all its output (tests, builds, reads) to a context every later request
+ * re-reads. Past `limits.handoff_context` (default 150k; "none" = off), suggest handing a heavy step to a subagent:
+ * it starts from a smaller context and the main session keeps only its summary. A subagent also starts with the
+ * fixed part (~77k in billing-e2e-realistic), so it pays off for long steps, not for a quick edit.
+ */
+export function handoffHint(d, steps, { now = null } = {}) {
+  if (!steps.length) return null;
+  const lim = parseTokens(cfgGet("limits.handoff_context", projectRoot(d), null) ?? DEFAULT_HANDOFF_CONTEXT);
+  if (!lim) return null;
+  let ctx = now;
+  if (ctx === null) {
+    try {
+      ctx = mainContextNow(d)?.now ?? null;
+    } catch {
+      ctx = null;
+    }
+  }
+  if (!ctx || ctx < lim) return null;
+  const ids = steps.map((t) => t.id);
+  const k = (n) => `${Math.round(n / 1000)}k`;
+  const msg = `[plan] ⚠ the main session's context is ${k(ctx)} (limits.handoff_context ${k(lim)}) and every request re-reads it. ` +
+    `If ${ids.join(", ")} will run tests, builds or long reads, hand ${ids.length > 1 ? "them" : "it"} to a subagent — ` +
+    `\`plan.mjs start ${ids.join(" ")} --by subagent\` prints the brief; you keep only its answer. A quick edit: carry on.`;
+  console.log(msg);
+  return msg;
 }
 
 const STARTS = ".plan-starts.json";
@@ -881,9 +942,15 @@ function main(argv) {
       const fresh = parsePlan(d);
       const started = fresh.tasks.filter((t) => newIds.includes(t.id));
       appendLog(d, `step started: ${newIds.join(" + ")}`, started.map((t) => `- ${t.id} ${t.title} (by: ${t.by || "main"})`).join("\n"));
-      if (Object.keys(keys).length) setStateSections(d, {}, keys);
+      if (Object.keys(keys).length) {
+        // "plan drafted" logged the skeleton from DONE.md; the plan that runs is the one filled in since
+        const shape = planShape(fresh);
+        appendLog(d, `plan final: ${shape.head}`, shape.body);
+        setPhase(d, keys.phase);
+      }
       const p = syncState(d);
       console.log(`[plan] started ${newIds.join(", ")} · ${progressLine(p)}`);
+      handoffHint(d, started.filter((t) => /^main/i.test(t.by || "main")));
       const subs = started.filter((t) => /subagent/i.test(t.by));
       if (subs.length) {
         console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs. ` +
@@ -983,9 +1050,17 @@ function main(argv) {
         const none = t.files.length ? "" : ` · files: ${pt(d) ? "nenhum (só verificação)" : "none (check only)"}`;
         const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : none}`;
         editTask(d, id, (block) => [setMark(block[0], "done"), ...block.slice(1).filter((l) => !/^\s+[-*]\s+(done|feito)\s*:/i.test(l)), line]);
+        const dur = since ? Date.now() - since : null;
         appendLog(d, `step done: ${id} — ${short(t.title, 80)}`,
           [`- what: ${a.summary.trim()}`, `- by: ${byNote}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
-            `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`].join("\n"));
+            `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`,
+            ...(dur != null ? [`- took: ${took(dur)} (start → done)`] : [])].join("\n"));
+        // billing-e2e-realistic: T2.1–T2.3 were started and closed in the same minute because their work had
+        // been done inside T1.2/T1.3 — the plan's timeline then says nothing about where the time went
+        if (dur != null && dur < 60_000 && !ids.slice(1).length) {
+          console.log(`[plan] ⚠ ${id} closed ${took(dur)} after its start. If its work was done during another step, say so in --summary ` +
+            `("ran during T1.2") — and next time \`plan.mjs start\` each step when its work begins, so the log times each one.`);
+        }
         if (!files.length && t.files.length && changed.length) console.log(`[plan] ⚠ ${id}: nothing changed under its files: (${t.files.join(", ")}) — pass --files a,b with what it built`);
       }
       if (!recorded.length) return 0;
@@ -1007,11 +1082,15 @@ function main(argv) {
       if (!p.total || p.done === p.total) {
         // the phase moves with the plan, so usage and the dashboard time verification from here, not from the report
         if (p.total && ["execution", "execução", "execucao", "rework"].includes(String(parseState(d).phase || "").toLowerCase())) {
-          setStateSections(d, {}, { phase: "verification" });
+          setPhase(d, "verification");
         }
         console.log("[plan] every step is done: go to phase 4 (verification) — STATE.md phase: verification");
       }
-      return 0;
+      // the budget check after every step, here: no separate `usage.mjs --check` call (each call re-reads the context)
+      return budgetCheck(d).then((lines) => {
+        for (const l of lines) console.log(l);
+        return 0;
+      }, () => 0);
     }
     if (cmd === "fail") {
       for (const id of ids) {
@@ -1029,4 +1108,4 @@ function main(argv) {
   return 2;
 }
 
-if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (isMain(import.meta.url)) Promise.resolve(main(process.argv.slice(2))).then((c) => { process.exitCode = c; });

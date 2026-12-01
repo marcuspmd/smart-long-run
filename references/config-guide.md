@@ -133,6 +133,8 @@ memory:
 | `limits.max_duration` / `max_tokens` | `4h` / `10M` (`none` = no limit) |
 | `limits.budget_warn_at` | 0.8 |
 | `limits.max_parallel_agents` | 2 |
+| `limits.handoff_context` | `150k` — above it `plan.mjs start` suggests handing a heavy main-session step to a subagent (`none` = off) |
+| `usage.cost_weights.input` / `cache_write` / `cache_read` / `output` | 1 / 1.25 / 0.1 / 5 — relative prices for the report's "Relative cost" |
 | `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Gemini CLI: flash-lite / flash-lite / flash / pro / pro · Antigravity: inherit / inherit / inherit / pro / pro · Codex, other: inherit |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |

@@ -314,7 +314,7 @@ const I18N = {
     stale: "record is for an earlier wording", active: "active", idle: "idle", events: "events", all: "All", log: "Diary", verify: "verify.mjs",
     rounds: "Verification", spawns: "Spawns & user", spawnsShort: "agents", search: "Search…", noRounds: "No verification round recorded yet. After the independent verifier answers, record it:",
     noEvidence: "No command criterion has been run yet:", noAgents: "No transcript of an attached session was found (session.mjs show).",
-    noLog: "Nothing logged yet.", byPhase: "By phase", byModel: "By model", phase: "Phase", model: "Model", time: "Time", sessions: "sessions",
+    noLog: "Nothing logged yet.", byPhase: "By phase", byModel: "By model", costRel: "Relative cost", costRelHint: "input-token equivalents; cache reads weigh 0.1× (usage.cost_weights)", ofItCache: "of it cache reads", ctxRead: "Context read", requestsN: "requests", carried: "carried in before any work", fixedStart: "fixed start", priorConv: "conversation from before the run", subsEach: "subagents, each", fixedShare: "of all context read", ctxStart: "start", phase: "Phase", model: "Model", time: "Time", sessions: "sessions",
     cache: "cache read", subagent: "subagent", main: "main session", finished: "finished", finishedAgents: "Finished", finishedShort: "finished", verdict: "Verdict per criterion", showAll: "full answer",
     exit: "exit", when: "When", cmd: "Command", dur: "Duration", id: "Criterion", requirement: "req.", findings: "Findings", acked: "acknowledged",
     phases: { contract: "Contract", gate: "Gate", plan: "Plan", execution: "Execution", verification: "Verification", rework: "Rework", report: "Report" },
@@ -347,7 +347,7 @@ const I18N = {
     stale: "registro é de uma redação anterior", active: "ativo", idle: "parado", events: "eventos", all: "Tudo", log: "Diário", verify: "verify.mjs",
     rounds: "Verificação", spawns: "Subagentes e usuário", spawnsShort: "agentes", search: "Buscar…", noRounds: "Nenhuma rodada de verificação registrada ainda. Quando o verificador independente responder, registre:",
     noEvidence: "Nenhum critério de comando rodou ainda:", noAgents: "Nenhum transcript de sessão vinculada encontrado (session.mjs show).",
-    noLog: "Nada registrado ainda.", byPhase: "Por fase", byModel: "Por modelo", phase: "Fase", model: "Modelo", time: "Tempo", sessions: "sessões",
+    noLog: "Nada registrado ainda.", byPhase: "Por fase", byModel: "Por modelo", costRel: "Custo relativo", costRelHint: "em tokens de entrada equivalentes; leitura de cache pesa 0,1× (usage.cost_weights)", ofItCache: "dele em leitura de cache", ctxRead: "Contexto lido", requestsN: "chamadas", carried: "carregado antes de qualquer trabalho", fixedStart: "início fixo", priorConv: "conversa anterior à run", subsEach: "subagentes, cada", fixedShare: "de todo o contexto lido", ctxStart: "início", phase: "Fase", model: "Modelo", time: "Tempo", sessions: "sessões",
     cache: "cache lido", subagent: "subagente", main: "sessão principal", finished: "concluído", finishedAgents: "Concluídos", finishedShort: "concluídos", verdict: "Veredito por critério", showAll: "resposta completa",
     exit: "saída", when: "Quando", cmd: "Comando", dur: "Duração", id: "Critério", requirement: "req.", findings: "Achados", acked: "reconhecido",
     phases: { contract: "Contrato", gate: "Gate", plan: "Plano", execution: "Execução", verification: "Verificação", rework: "Retrabalho", report: "Relatório" },
@@ -614,8 +614,13 @@ function agentMeta(d, a) {
   // collect() says active | idle | done; older data without it: active = an event in the last 90 s
   const state = a.state || (a.last && Date.now() - a.last < 90_000 ? "active" : "idle");
   const active = state === "active";
-  const tokens = a.kind === "main" ? d.usage?.main_tokens : sub?.tokens;
-  return { sub, active, state, tokens, model: sub?.model };
+  // a run resumed in other sessions has one main card per session: each shows its own tokens, not the sum
+  const mains = d.usage?.mains;
+  const own = a.kind === "main" && Array.isArray(mains) ? mains.find((x) => x.session === a.session) : null;
+  // 0 for a session whose work all fell after the run ended (usage counts until then): show none, not "0 tok"
+  const tokens = a.kind === "main" ? (own ? own.tokens || null : mains ? null : d.usage?.main_tokens) : sub?.tokens;
+  const known = (m) => (m && m !== "?" ? m : null);
+  return { sub, active, state, tokens, model: known(own?.model) || known(sub?.model) || known(a.context?.model) };
 }
 /* context: bar (now vs window, tick at the peak), one line of figures, a sparkline with the compactions */
 function spark(c, w) {
@@ -643,7 +648,7 @@ function ctxBlock(a, { compact = false } = {}) {
   // no known window: no bar (a full bar would read as 100%) — the figures and the curve still show the use
   const bar = w ? `<div class="cbar"><i class="${cls}" style="width:${(c.now / scale) * 100}%"></i>${c.peak > c.now ? `<b style="left:${Math.min(99.5, (c.peak / scale) * 100)}%"></b>` : ""}</div>` : "";
   return `<div class="ctx">${bar}
-    <div class="cline">${used}<span>${T.peak} ${fmtTok(c.peak)}</span>${comp}${compact ? "" : `<span>${c.requests} ${T.requests}</span>`}</div>${compact ? "" : spark(c, w)}</div>`;
+    <div class="cline">${used}${c.start ? `<span>${T.ctxStart} ${fmtTok(c.start)}</span>` : ""}<span>${T.peak} ${fmtTok(c.peak)}</span>${comp}${compact ? "" : `<span>${c.requests} ${T.requests}</span>`}</div>${compact ? "" : spark(c, w)}</div>`;
 }
 const runtimeText = (a) => a.runtime ? (a.runtime.running ? `${T.runningFor} ${fmtDur(a.runtime.seconds)}` : `${T.ran} ${fmtDur(a.runtime.seconds)}`) : "";
 function feedItem(e, key) {
@@ -652,20 +657,40 @@ function feedItem(e, key) {
   const ic = e.kind === "tool" ? toolIcon(e.name) : ICON[e.kind] || "·";
   return `<li class="${e.kind}${isNew ? " new" : ""}"><span class="tm">${esc(hhmm(new Date(e.ts), true))}</span><span class="ic">${ic}</span><span class="tx">${name}${esc(e.detail)}</span></li>`;
 }
+/* "main session", or "main session · 78ef0311" when the run spans more than one session */
+function mainName(d, a) {
+  const n = (d.activity?.agents || []).filter((x) => x.kind === "main").length;
+  return n > 1 && a.session ? `${T.main} · ${String(a.session).slice(0, 8)}` : T.main;
+}
 function agentCard(d, a, { compact = false, limit = 200 } = {}) {
   const m = agentMeta(d, a);
   const evs = a.events.filter((e) => !ui.q || (e.detail + " " + e.name).toLowerCase().includes(ui.q.toLowerCase())).slice(-limit).reverse();
   return `<div class="agent${m.active ? " active" : ""}${m.state === "done" ? " done" : ""}"><div class="ahead"><i class="dot${m.active ? " on" : ""}" style="margin-top:7px"></i>
-    <div style="min-width:0;flex:1"><div class="nm">${esc(a.kind === "main" ? T.main : a.label)}</div>
+    <div style="min-width:0;flex:1"><div class="nm">${esc(a.kind === "main" ? mainName(d, a) : a.label)}</div>
     <div class="meta"><span>${esc(a.kind === "main" ? a.provider : (a.type || T.subagent))}</span>${m.model ? `<span>${esc(m.model)}</span>` : ""}${m.tokens != null ? `<span>${fmtTok(m.tokens)} tok</span>` : ""}
       <span>${a.count} ${T.events}</span>${a.runtime ? `<span title="${esc(hhmm(new Date(a.runtime.start)) + (a.runtime.running ? "" : " – " + hhmm(new Date(a.runtime.end))))}">⏱ ${esc(runtimeText(a))}</span>` : ""}${a.last ? `<span>${m.state === "done" ? T.finished : m.active ? T.active : T.idle} · <span data-ago="${a.last}">${ago(a.last)}</span></span>` : ""}</div></div></div>
     ${ctxBlock(a, { compact })}<ul class="feed${compact ? " compact" : ""}">${evs.map((e, i) => feedItem(e, `${a.key}:${e.ts}:${e.name}:${e.detail.slice(0, 40)}`)).join("") || `<li><span></span><span></span><span class="tx muted">—</span></li>`}</ul></div>`;
+}
+/* what the run cost once every re-read of the context is counted, and how much was there before any work */
+function costCard(u) {
+  const c = u.context, k = u.cost;
+  if (!c && !k) return "";
+  const rows = [];
+  if (k) rows.push(`<div><b>${T.costRel}</b> ≈ ${fmtTok(k.total)} <span class="muted small" title="${esc(T.costRelHint)}">(${k.cache_read_pct}% ${T.ofItCache})</span></div>`);
+  if (c) {
+    const main = c.main_start ? `${T.main} <b>${fmtTok(c.main_start)}</b>` +
+      (c.main_base ? ` <span class="muted small">(${T.fixedStart} ${fmtTok(c.main_base)}${c.main_start - c.main_base > 2000 ? ` + ${fmtTok(c.main_start - c.main_base)} ${T.priorConv}` : ""})</span>` : "") : "";
+    const subs = c.sub_start ? `${T.subsEach} ~<b>${fmtTok(c.sub_start)}</b>` : "";
+    rows.push(`<div><b>${T.ctxRead}</b> ${fmtTok(c.read)} · ${c.requests} ${T.requestsN}</div>`);
+    rows.push(`<div class="muted small">${T.carried}: ${[main, subs].filter(Boolean).join(" · ")} — <b>${c.fixed_pct}%</b> ${T.fixedShare}</div>`);
+  }
+  return `<div class="card" style="margin-top:16px">${rows.join("")}</div>`;
 }
 function usageTables(d) {
   const u = d.usage; if (!u) return "";
   const ph = (u.phases || []).map((p) => `<tr><td>${esc(T.phases[PHASE_ALIAS[p.phase] || p.phase] || p.phase)}</td><td>${fmtDur(p.active_s)}</td><td>${fmtTok(p.tokens)}</td></tr>`).join("");
   const bm = Object.entries(u.by_model || {}).sort((a, b) => (b[1].tokens || 0) - (a[1].tokens || 0)).map(([m, r]) => `<tr><td><code>${esc(m)}</code></td><td>${fmtTok(r.tokens)}</td><td>${fmtTok(r.cache_read)}</td></tr>`).join("");
-  return `<div class="grid2" style="grid-template-columns:1fr 1fr;margin-top:16px">
+  return `${costCard(u)}<div class="grid2" style="grid-template-columns:1fr 1fr;margin-top:16px">
     <div class="card"><h2>${T.byPhase}</h2><table class="ev"><tr><th>${T.phase}</th><th>${T.time}</th><th>${T.tokens}</th></tr>${ph || `<tr><td colspan=3 class="muted">—</td></tr>`}</table></div>
     <div class="card"><h2>${T.byModel}</h2><table class="ev"><tr><th>${T.model}</th><th>${T.tokens}</th><th>${T.cache}</th></tr>${bm || `<tr><td colspan=3 class="muted">—</td></tr>`}</table></div></div>`;
 }
@@ -673,7 +698,7 @@ function agentsSummary(d) {
   const ag = [...d.activity.agents].sort((a, b) => (a.kind === "main" ? -1 : b.kind === "main" ? 1 : (a.runtime?.start || 0) - (b.runtime?.start || 0)));
   if (!ag.some((a) => a.context || a.runtime)) return "";
   const row = (a) => { const m = agentMeta(d, a), c = a.context;
-    return `<tr><td>${esc(a.kind === "main" ? T.main : a.label)}${m.model ? ` <span class="muted small">${esc(m.model)}</span>` : ""}</td><td>${a.runtime ? `${esc(hhmm(new Date(a.runtime.start)))} · ${esc(runtimeText(a))}` : "—"}</td>
+    return `<tr><td>${esc(a.kind === "main" ? mainName(d, a) : a.label)}${m.model ? ` <span class="muted small">${esc(m.model)}</span>` : ""}</td><td>${a.runtime ? `${esc(hhmm(new Date(a.runtime.start)))} · ${esc(runtimeText(a))}` : "—"}</td>
       <td>${fmtTok(m.tokens)}</td><td>${c ? `${fmtTok(c.now)}${c.window ? ` (${Math.round(c.pct)}%)` : ""}` : "—"}</td><td>${c ? fmtTok(c.peak) : "—"}</td>
       <td>${c ? (c.compactions.length ? `<span class="pill warn">${c.compactions.length}×</span>` : "0") : "—"}</td></tr>`; };
   return `<div class="card" style="margin-top:16px"><h2>${T.agentsSummary}</h2><table class="ev"><tr><th>${T.agent}</th><th>${T.runtime}</th><th>${T.tokens}</th><th>${T.ctxNow}</th><th>${T.peak}</th><th>${T.compactions}</th></tr>${ag.map(row).join("")}</table></div>`;

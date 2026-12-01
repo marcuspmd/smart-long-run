@@ -4,7 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { describe as envDescribe } from "../scripts/env.mjs";
-import { decide, windowMs } from "../scripts/prompt-hook.mjs";
+import { DASHBOARD_RE, dashboardReply, decide, windowMs } from "../scripts/prompt-hook.mjs";
+import { findRunning } from "../scripts/open-dashboard.mjs";
+import http from "node:http";
 import { project } from "./helpers.mjs";
 
 let p;
@@ -102,5 +104,38 @@ describe("prompt hook", () => {
     assert.match(out.hookSpecificOutput.additionalContext, /ended PARTIAL/);
     const none = p.run("prompt-hook.mjs", ["--env", "claude-code"], { input: "not json" });
     assert.deepEqual([none.status, none.stdout], [0, ""]);
+  });
+});
+
+describe("dashboard command", () => {
+  it("only the bare command opens the dashboard; anything after it is a real request", () => {
+    for (const ok of ["/smart-long-run dashboard", "  /long-run dashboard ", "/long-run-dashboard", "/Smart-Long-Run Dashboard"]) assert.ok(DASHBOARD_RE.test(ok), ok);
+    for (const no of ["/smart-long-run dashboard and fix D3", "/smart-long-run", "open the dashboard", "/long-run build the dashboard page", "dashboard"])
+      assert.ok(!DASHBOARD_RE.test(no), no);
+  });
+
+  it("blocks the prompt (the model never sees it) and tells the user the URL", async () => {
+    const seen = [];
+    const open = async (root) => (seen.push(root), { url: "http://127.0.0.1:4777/", started: false, error: null });
+    const r = await dashboardReply({ session_id: "s", cwd: p.root, prompt: "/smart-long-run dashboard" }, {}, "claude-code", open);
+    assert.deepEqual(r, { decision: "block", reason: "smart-long-run: dashboard já estava rodando — aberto no navegador · http://127.0.0.1:4777/" });
+    assert.deepEqual(seen, [p.root]);
+    const fail = async () => ({ url: null, started: true, error: "no long-run runs found" });
+    assert.match((await dashboardReply({ session_id: "s", cwd: p.root, prompt: "/long-run-dashboard" }, {}, "claude-code", fail)).reason, /não consegui abrir o dashboard — no long-run runs found/);
+    assert.equal(await dashboardReply({ session_id: "s", cwd: p.root, prompt: "faça os testes" }, {}, "claude-code", open), null);
+    assert.equal(await dashboardReply({ session_id: "s", agent_id: "a", cwd: p.root, prompt: "/long-run-dashboard" }, {}, "claude-code", open), null, "never a subagent's prompt");
+  });
+
+  it("finds a dashboard already serving this project, not one serving another", async () => {
+    const other = path.join(p.tmp, "other");
+    const server = http.createServer((req, res) => res.end(JSON.stringify([{ id: "r", dir: path.join(p.root, ".longrun", "r") }])));
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const port = server.address().port;
+    try {
+      assert.equal(await findRunning(p.root, { first: port, count: 1 }), port);
+      assert.equal(await findRunning(other, { first: port, count: 1 }), null);
+    } finally {
+      server.close();
+    }
   });
 });

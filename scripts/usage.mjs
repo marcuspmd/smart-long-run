@@ -220,6 +220,52 @@ function add(acc, row) {
   for (const [k, v] of Object.entries(row)) acc[k] = (acc[k] || 0) + v;
 }
 
+// ---------- what the context costs ----------
+
+/**
+ * Every request re-reads the whole context, so what a run costs is mostly context size × requests, not the
+ * "tokens" total (input + output + cache writes). In billing-e2e-realistic: 396k tokens, 44M of context read
+ * by the main session alone — 92k of it was there before the first word (system prompt, tools, MCP servers,
+ * skills), re-read by each of its 209 requests: 43% of everything it read.
+ */
+export function contextStats(mains, subagents) {
+  const agents = [...mains.map((m) => ({ ...m, kind: "main" })), ...subagents.map((x) => ({ ...x, kind: "subagent" }))]
+    .filter((a) => a.requests > 0 && a.ctx_start);
+  const read = agents.reduce((s, a) => s + a.context_read, 0);
+  if (!read) return null;
+  const fixed = agents.reduce((s, a) => s + a.ctx_start * a.requests, 0);
+  const main = agents.filter((a) => a.kind === "main");
+  const sub = agents.filter((a) => a.kind === "subagent");
+  return {
+    read, requests: agents.reduce((s, a) => s + a.requests, 0),
+    fixed, fixed_pct: Math.round((fixed / read) * 100),
+    main_start: main.length ? Math.max(...main.map((a) => a.ctx_start)) : null,
+    main_base: main.some((a) => a.ctx_base) ? Math.max(...main.map((a) => a.ctx_base || 0)) : null,
+    sub_start: sub.length ? Math.round(sub.reduce((s, a) => s + a.ctx_start, 0) / sub.length) : null,
+  };
+}
+
+// relative prices, input = 1 (Claude: cache write 1.25× with the 5-min cache, cache read 0.1×, output 5×)
+export const DEFAULT_COST_WEIGHTS = { input: 1, cache_write: 1.25, cache_read: 0.1, output: 5 };
+
+function costWeights(d) {
+  const w = { ...DEFAULT_COST_WEIGHTS };
+  for (const k of Object.keys(w)) {
+    const v = parseFloat(cfg(d, `usage.cost_weights.${k}`, ""));
+    if (Number.isFinite(v) && v >= 0) w[k] = v;
+  }
+  return w;
+}
+
+/** The run's cost in input-token equivalents, and how much of it is cache reads. */
+export function relativeCost(byModel, w = DEFAULT_COST_WEIGHTS) {
+  const t = { input: 0, output: 0, cache_write: 0, cache_read: 0 };
+  for (const u of Object.values(byModel)) for (const k of Object.keys(t)) t[k] += u[k] || 0;
+  const part = Object.fromEntries(Object.keys(t).map((k) => [k, t[k] * (w[k] ?? 0)]));
+  const total = Object.values(part).reduce((a, b) => a + b, 0);
+  return { total: Math.round(total), cache_read_pct: total ? Math.round((part.cache_read / total) * 100) : 0, weights: w };
+}
+
 // ---------- measure ----------
 
 function limits(d, state) {
@@ -251,6 +297,7 @@ export function measure(d, meta = null, now = null) {
   const total = {};
   const windowAcc = {};
   const main = {};
+  const mains = new Map(); // per main session: a resumed run has one main card per session
   const subagents = [];
   const counted = new Set(); // a resumed session may repeat messages in a second file
   const scans = [];
@@ -269,6 +316,8 @@ export function measure(d, meta = null, now = null) {
     const acc = {};
     const perModel = {};
     let n = 0;
+    let firstReq = null; // the context of this agent's first request: what it carried before doing anything
+    let ctxRead = 0;
     for (const r of rows) {
       const k = `${session}|${kind === "subagent" ? info.id : ""}|${r.key}`;
       if (counted.has(k)) continue;
@@ -279,16 +328,39 @@ export function measure(d, meta = null, now = null) {
       add(total, row);
       add(acc, row);
       perModel[r.model] = (perModel[r.model] || 0) + row.tokens;
+      const ctx = (row.input || 0) + (row.cache_write || 0) + (row.cache_read || 0);
+      ctxRead += ctx;
+      if (ctx > 0 && (!firstReq || r.ts < firstReq.ts)) firstReq = { ts: r.ts, ctx };
       if (r.ts >= since.getTime()) add(windowAcc, row);
     }
     scans.push({ file, provider: provider.name, kind, session, lines, skipped, model_calls: n, untracked });
-    if (kind === "main") add(main, acc);
+    if (kind === "main") {
+      add(main, acc);
+      // the session's very first request (before the run, too): the fixed part — system prompt, tools, MCP, skills
+      let base = null;
+      try {
+        const c = typeof provider.context === "function" ? provider.context(file) : null;
+        base = c?.series?.[0]?.[1] || null;
+      } catch {
+        base = null;
+      }
+      const m = mains.get(session) || { session, tokens: 0, cache_read: 0, perModel: {}, requests: 0, context_read: 0, ctx_start: null, startTs: null };
+      m.tokens += acc.tokens || 0;
+      m.cache_read += acc.cache_read || 0;
+      m.requests += n;
+      m.context_read += ctxRead;
+      if (firstReq && (m.startTs === null || firstReq.ts < m.startTs)) [m.startTs, m.ctx_start] = [firstReq.ts, firstReq.ctx];
+      if (base && (!m.ctx_base || base < m.ctx_base)) m.ctx_base = base;
+      for (const [k, v] of Object.entries(perModel)) m.perModel[k] = (m.perModel[k] || 0) + v;
+      mains.set(session, m);
+    }
     else if (n || events.length) { // a transcript without token fields (older agents, the Antigravity IDE) still proves the subagent ran
       const top = Object.entries(perModel).sort((a, b) => b[1] - a[1])[0];
       subagents.push({
         id: info.id || "", description: info.description || "", type: info.type || "",
         model: top ? top[0] : "?", provider: provider.name,
         tokens: acc.tokens || 0, cache_read: acc.cache_read || 0,
+        requests: n, context_read: ctxRead, ctx_start: firstReq ? firstReq.ctx : null,
         duration_s: events.length > 1 ? (hi - lo) / 1000 : 0,
         // when it ran (ms): plan.mjs and verification.mjs match subagents to the steps and rounds that claim one
         start: events.length ? lo : null, end: events.length ? hi : null,
@@ -312,10 +384,17 @@ export function measure(d, meta = null, now = null) {
     tokens: hasTokens ? total.tokens || 0 : null,
     cache_read: hasTokens ? total.cache_read || 0 : null,
     main_tokens: hasTokens ? main.tokens || 0 : null,
+    // the model that spent most in each main session ("?" when its transcript has no token fields)
+    mains: [...mains.values()].map(({ perModel, startTs, ...m }) => ({
+      ...m, tokens: hasTokens ? m.tokens : null,
+      model: Object.entries(perModel).sort((a, b) => b[1] - a[1])[0]?.[0] || "?",
+    })),
     untracked_calls: untracked,
     by_model: byModel,
     subagents: subagents.sort((a, b) => b.tokens - a.tokens),
     sessions: meta.sessions.map((s) => s.id ?? null),
+    context: hasTokens ? contextStats([...mains.values()], subagents) : null,
+    cost: hasTokens ? relativeCost(byModel, costWeights(d)) : null,
     window: {
       active_s: hasData ? activeSeconds(winEvents) : (end - since) / 1000,
       tokens: hasTokens ? windowAcc.tokens || 0 : null,
@@ -429,6 +508,55 @@ export function checkpoint(d, sid = null, transcriptPath = null, { attach: attac
   return r;
 }
 
+/**
+ * `usage.mjs --check`, also run by `plan.mjs done` (one tool call less per step: each call re-reads the whole
+ * context). Seals the contract once the gate is recorded, snapshots the phase, prints the budget line and the
+ * warnings. A warning already shown in this run is repeated as one short line — the same paragraph after every
+ * step only grows the context (`--all-warnings` prints them in full).
+ */
+export async function budgetCheck(d, { session = null, allWarnings = false } = {}) {
+  const out = [];
+  if (!session && !currentSession()) {
+    // this agent does not export its session id: leave a one-time token in the transcript instead
+    const meta = loadMeta(d);
+    if (!meta.sessions.length && !meta.claims.length) out.push(attach(d).line);
+  }
+  try { // seal the contract as soon as the gate is recorded, without relying on the agent to remember
+    (await import("./guard.mjs")).autoSeal(d);
+  } catch {
+    /* integrity checks are additive: never break the budget check */
+  }
+  const r = checkpoint(d, session?.id || null, null, { attach: true, provider: session?.provider });
+  out.push(checkLine(r));
+  const warnings = [];
+  try {
+    for (const x of (await import("./waves.mjs")).planWarnings(d)) warnings.push(x);
+    // hooks installed by an older version: the stop hook alone lets the main session do the parallel work itself
+    const root = projectRoot(d);
+    const missing = missingHooks(root, resolveEnvironment(root)[0]);
+    if (missing.length) warnings.push(`the ${missing.join(", ")} is not installed — \`bash ${path.join(SCRIPTS_DIR, "install-hook.sh")}\`, then start a new session`);
+  } catch {
+    /* scheduling hints never break the budget check */
+  }
+  if (!warnings.length) return out;
+  const meta = loadMeta(d);
+  const seen = new Set(meta.warned || []);
+  const again = [];
+  for (const w of warnings) {
+    if (allWarnings || !seen.has(w)) out.push(`WARNING: ${w}`);
+    else again.push(w);
+  }
+  if (again.length) {
+    out.push(`WARNING (still open, shown before): ${again.map((w) => w.replace(/\s*[—:(].*$/, "").slice(0, 70)).join(" · ")} — \`usage.mjs --check --all-warnings\` for the text`);
+  }
+  const fresh = warnings.filter((w) => !seen.has(w));
+  if (fresh.length) {
+    meta.warned = [...seen, ...fresh].slice(-50);
+    saveMeta(d, meta);
+  }
+  return out;
+}
+
 // ---------- output ----------
 
 export function totalsLine(r) {
@@ -482,6 +610,7 @@ export function markdown(r) {
       : "n/a (no transcript of an attached session — see `usage.mjs --doctor`)";
   out.push(`- **Active time:** ${fmtDur(r.active_s)} (wall clock ${fmtDur(r.wall_s)} since start)`);
   out.push(`- **Tokens:** ${tok}`);
+  for (const l of costLines(r)) out.push(`- ${l}`);
   if (r.subagents.length && r.tokens !== null) {
     const sub = r.subagents.reduce((s, x) => s + x.tokens, 0);
     out.push(`- **Main session vs subagents:** ${fmtTok(r.main_tokens)} / ${fmtTok(sub)} (${r.subagents.length} subagent(s))`);
@@ -513,6 +642,29 @@ export function markdown(r) {
     if (r.subagents.length > 20) out.push(`| … ${r.subagents.length - 20} more | | | | |`);
   }
   return out.join("\n");
+}
+
+/** "Relative cost" and "Context" lines (markdown bold labels); [] without token data. */
+export function costLines(r, { bold = true } = {}) {
+  const b = (x) => (bold ? `**${x}:**` : `${x}:`);
+  const out = [];
+  if (r.cost) {
+    const w = r.cost.weights;
+    out.push(`${b("Relative cost")} ≈ ${fmtTok(r.cost.total)} input-token equivalents — ${r.cost.cache_read_pct}% of it cache reads ` +
+      `(weights: input 1, cache write ${w.cache_write}, cache read ${w.cache_read}, output ${w.output}; \`usage.cost_weights\`)`);
+  }
+  const c = r.context;
+  if (c) {
+    const parts = [];
+    if (c.main_start) {
+      const prior = c.main_base && c.main_start - c.main_base > 2000 ? `, ${fmtTok(c.main_start - c.main_base)} of it conversation from before the run` : "";
+      parts.push(`main session ${fmtTok(c.main_start)}${c.main_base ? ` (fixed start ${fmtTok(c.main_base)}: system prompt, tools, MCP servers, skills${prior})` : ""}`);
+    }
+    if (c.sub_start) parts.push(`subagents ~${fmtTok(c.sub_start)} each`);
+    out.push(`${b("Context")} ${fmtTok(c.read)} read over ${c.requests} request(s). Carried in before any run work: ${parts.join("; ")} — ` +
+      `re-read by every request, ${c.fixed_pct}% of all context read`);
+  }
+  return out;
 }
 
 export function sourceLine(r) {
@@ -550,6 +702,7 @@ export function doctor(d) {
 export function human(r) {
   const lines = [`usage: ${totalsLine(r)} (wall clock ${fmtDur(r.wall_s)} since ${r.started})`];
   if (r.tokens !== null) lines.push(`  cache reads (not counted): ${fmtTok(r.cache_read)} · sessions: ${r.sessions.length}`);
+  for (const l of costLines(r, { bold: false })) lines.push(`  ${l}`);
   lines.push("  " + checkLine(r));
   for (const p of r.phases) lines.push(`  phase ${p.phase}: ${fmtDur(p.active_s)} · ${fmtTok(p.tokens)} tok`);
   for (const [m, u] of Object.entries(r.by_model).sort((a, b) => b[1].tokens - a[1].tokens)) {
@@ -586,32 +739,12 @@ async function main(argv) {
     return 0;
   }
   const check = argv.includes("--check");
-  if (check && !session && !currentSession()) {
-    // this agent does not export its session id: leave a one-time token in the transcript instead
-    const meta = loadMeta(d);
-    if (!meta.sessions.length && !meta.claims.length) console.log(attach(d).line);
-  }
   if (check) {
-    try { // seal the contract as soon as the gate is recorded, without relying on the agent to remember
-      (await import("./guard.mjs")).autoSeal(d);
-    } catch {
-      /* integrity checks are additive: never break the budget check */
-    }
+    for (const l of await budgetCheck(d, { session, allWarnings: argv.includes("--all-warnings") })) console.log(l);
+    return 0;
   }
-  const r = checkpoint(d, session?.id || null, null, { attach: check, provider: session?.provider });
-  if (check) {
-    console.log(checkLine(r));
-    try {
-      for (const x of (await import("./waves.mjs")).planWarnings(d)) console.log(`WARNING: ${x}`);
-      // hooks installed by an older version: the stop hook alone lets the main session do the parallel work itself
-      const root = projectRoot(d);
-      const missing = missingHooks(root, resolveEnvironment(root)[0]);
-      if (missing.length) console.log(`WARNING: the ${missing.join(", ")} is not installed — \`bash ${path.join(SCRIPTS_DIR, "install-hook.sh")}\`, then start a new session`);
-    } catch {
-      /* scheduling hints never break the budget check */
-    }
-  }
-  else if (argv.includes("--markdown")) console.log(markdown(r));
+  const r = checkpoint(d, session?.id || null, null, { attach: false, provider: session?.provider });
+  if (argv.includes("--markdown")) console.log(markdown(r));
   else if (argv.includes("--oneline")) console.log(oneline(r));
   else console.log(human(r));
   return 0;

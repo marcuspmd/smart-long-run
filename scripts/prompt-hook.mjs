@@ -15,6 +15,9 @@
  * It never adds anything for a run IN_PROGRESS (the stop hook holds it), PAUSED or WAITING_USER, or for a
  * subagent. Anything unexpected adds nothing: a broken hook must never block the prompt.
  *
+ * `/smart-long-run dashboard` / `/long-run-dashboard` alone on the line: opens the dashboard (open-dashboard.mjs) and
+ * blocks the prompt, so it never reaches the model (DASHBOARD_RE).
+ *
  * Usage (installed by install-hook.sh):  node prompt-hook.mjs --env claude-code  < payload
  * Node.js 18+, built-in modules only.
  */
@@ -25,6 +28,7 @@ import { isFile, isMain, readText, SCRIPTS_DIR } from "./lib.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { normalize } from "./stop-hook.mjs";
+import { openDashboard } from "./open-dashboard.mjs";
 
 export const FINAL = new Set(["DONE", "PARTIAL", "BLOCKED"]);
 const SEEN = ".followup_seen.json";
@@ -114,12 +118,44 @@ export function decide(payload, environ = process.env, envFlag = null) {
     `reaches its log, its verification or its report. If the message is about something else, ignore this note.`;
 }
 
-export function main(argv = process.argv.slice(2)) {
+/**
+ * `/smart-long-run dashboard`, `/long-run dashboard` or `/long-run-dashboard`, alone on the line: open the
+ * dashboard here and block the prompt — the model never sees it, so it costs nothing and does not interrupt
+ * or redirect the run in progress. Anything else after "dashboard" is a real request and goes through.
+ */
+export const DASHBOARD_RE = /^\s*\/(?:(?:smart-long-run|long-run)\s+dashboard|long-run-dashboard)\s*$/i;
+
+export async function dashboardReply(payload, environ = process.env, envFlag = null, open = openDashboard) {
+  if (payload?.agent_id || !DASHBOARD_RE.test(String(payload?.prompt ?? ""))) return null;
+  const n = normalize(payload, envFlag, environ);
+  const r = await open(n.base || process.cwd());
+  // shown to the user only; "block" erases the prompt, so the conversation never sees it
+  const reason = r.url
+    ? `smart-long-run: dashboard ${r.started ? "aberto" : "já estava rodando — aberto no navegador"} · ${r.url}`
+    : `smart-long-run: não consegui abrir o dashboard — ${r.error}`;
+  return { decision: "block", reason };
+}
+
+export async function main(argv = process.argv.slice(2)) {
   const i = argv.indexOf("--env");
   const envFlag = i >= 0 && argv[i + 1] === "claude-code" ? "claude-code" : null;
+  let payload = {};
+  try {
+    payload = JSON.parse(fs.readFileSync(0, "utf8")) || {};
+  } catch {
+    payload = {};
+  }
+  try {
+    const block = await dashboardReply(payload, process.env, envFlag);
+    if (block) {
+      console.log(JSON.stringify(block));
+      return 0;
+    }
+  } catch {
+    /* fall through: a broken hook must never block the prompt */
+  }
   let ctx = null;
   try {
-    const payload = JSON.parse(fs.readFileSync(0, "utf8")) || {};
     ctx = decide(payload, process.env, envFlag);
   } catch {
     ctx = null;
@@ -128,4 +164,4 @@ export function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (isMain(import.meta.url)) process.exitCode = main();
+if (isMain(import.meta.url)) main().then((c) => (process.exitCode = c));

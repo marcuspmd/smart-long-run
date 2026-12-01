@@ -42,7 +42,7 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 | Command               | When                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------ |
-| `usage.mjs --check`    | after every step (Golden rule) — one line: `budget: OK \| WARN \| EXCEEDED \| NONE — …`; also attaches the session that runs it |
+| `usage.mjs --check`    | after every step — `plan.mjs done` runs it for you (Golden rule); by hand only outside a step. One line: `budget: OK \| WARN \| EXCEEDED \| NONE — …`; also attaches the session that runs it. A warning already shown in the run comes back as one short "still open" line (`--all-warnings` for the full text) |
 | `usage.mjs`            | when the user asks "how much did it spend?"                                                |
 | `usage.mjs --markdown` | phase 6 → the `## Usage` section of REPORT.md (totals, per phase, per model, per subagent) |
 | `usage.mjs --oneline`  | phase 6 → the memory Run History line (`2h10 · 1.9M tok`)                                  |
@@ -147,3 +147,15 @@ does not eat the time budget.
 - **Heavy commands one at a time**: full test suite, build, docker / compose, e2e / browsers, dependency installs, compilers. Never two at once, and never while a parallel subagent may be running one — subagents launched together should be read-only or light, with at most one allowed to run heavy commands. `heavy: wait` → let the running one finish first.
 - **Scope during the loop**: run the module's tests while working; the full suite at stage ends and in verification. Cap test-runner parallelism when the project allows it (`--maxWorkers=50%`, `pytest -n 2`, `--parallel 2`) and record the flag in memory (Project Commands).
 - **No watchers** (`--watch`, dev servers left running) unless the task needs them. A background process you start (`… &`): note its PID in `LOG.md`, stop it when the step that needed it ends, and check none are left before the report.
+
+## What a run really costs: the context
+
+The token budget counts input + output + cache writes. The bill is mostly something else: **every request re-reads the whole context** (cache reads, ~0.1× the input price on Claude). In billing-e2e-realistic: 396k "tokens", but 22.5M of cache reads; the main session started at 92k before any work (system prompt, tools, MCP servers, skills) and re-read it on every one of its requests. `usage.mjs` and the report show it: **Relative cost** (input-token equivalents, weights in `usage.cost_weights`) and **Context** (read, carried in before any work, share of all context read).
+
+What lowers it, biggest first:
+
+1. **The fixed start.** Plugins, MCP servers and skills the project does not use are re-read by every request of every agent. Disable them for the project (agent settings); the report's "fixed start" shows the effect.
+2. **Start the run in a fresh session.** Conversation from before the run is carried into it (49k in billing-e2e-realistic): `/clear`, then `/long-run …` or "continua de onde parou".
+3. **Long output to a file:** `quiet.mjs <state_dir> -- <cmd>` keeps the full output in `tmp/out/` and gives you the failures and the tail.
+4. **Heavy steps in subagents** once the main context passes `limits.handoff_context` (150k): `plan.mjs start` says so. A subagent pays the fixed start too, so it pays off for long steps (test runs, builds), not for a quick edit.
+5. **Fewer calls.** Batch independent commands in one call; `plan.mjs done` already runs the budget check.

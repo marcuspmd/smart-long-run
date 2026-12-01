@@ -88,6 +88,7 @@ export function agentDetails(provider, file, { root, state, now = Date.now(), ca
     const compactAt = ctx.compactions.length ? Math.max(0, ...ctx.compactions.map((c) => c.pre || 0)) || null : null;
     context = {
       model: ctx.model, now: ctx.now, peak: ctx.peak, requests: ctx.requests,
+      start: ctx.series?.[0]?.[1] || null, // the first request: what the agent carried before doing anything
       window: w?.tokens || null, window_source: w?.source || null,
       free: w ? Math.max(0, w.tokens - ctx.now) : null,
       pct: w ? Math.round((ctx.now / w.tokens) * 1000) / 10 : null,
@@ -101,6 +102,26 @@ export function agentDetails(provider, file, { root, state, now = Date.now(), ca
   const running = state !== "done";
   const runtime = start ? { start, end, running, seconds: Math.max(0, Math.round(((running ? now : end || now) - start) / 1000)) } : null;
   return { context, runtime };
+}
+
+/** The main session's context now (tokens of its last request), or null — the largest across attached sessions. */
+export function mainContextNow(d) {
+  let best = null;
+  for (const s of loadMeta(d).sessions || []) {
+    if (!SID_RE.test(String(s.id ?? ""))) continue;
+    try {
+      const provider = providerOf(s);
+      if (typeof provider.context !== "function") continue;
+      for (const f of provider.locate(s)) {
+        if (f.kind !== "main") continue;
+        const c = provider.context(f.file);
+        if (c?.now && (!best || c.now > best.now)) best = { now: c.now, start: c.series?.[0]?.[1] || null, file: f.file };
+      }
+    } catch {
+      /* no transcript: no number */
+    }
+  }
+  return best;
 }
 
 export function collect(d, { limit = 60, now = Date.now(), cache = undefined, live = undefined } = {}) {

@@ -181,10 +181,12 @@ A session that is not attached to a run is never held by the hook and never coun
 node scripts/dashboard.mjs --open &      # http://127.0.0.1:4777/ — every run of the project, live
 ```
 
+In Claude Code, type `/smart-long-run dashboard` (or `/long-run-dashboard`, from `install-commands.sh`): the prompt hook (`install-hook.sh`) opens the dashboard that is already serving the project, or starts one in the background, and blocks the prompt — no model call, nothing added to the conversation. Typed while a run is working, it is handled like any queued message. Without the hook, `/long-run-dashboard` asks the agent to run `scripts/open-dashboard.mjs` and nothing else.
+
 One page instead of opening `STATE.md`, `DONE.md`, `LOG.md` and `evidence.jsonl` by hand, refreshed as the files and the agents' transcripts change:
 
 - **Overview:** phase stepper with time and tokens per phase, in progress / next step, **progress %** (steps done), budget bars, integrity, the **plan** (each stage marked parallel ⇉ or sequential →, its steps with who ran them and what each delivered) and the criteria board. Each criterion shows its `verify.mjs` result, the verdict of the latest verifier round, its history across rounds and where it stands in the schedule (`waits for D3` / `ready` / `next batch`). An `[x]` the verifier rejected is flagged.
-- **Agents:** the main session and every subagent (the verifier included), each with a live feed of its commands, file reads and edits, messages and spawns, read from the transcripts by `activity.mjs`. Each card shows how long the agent ran and its **context**: in use now, peak, free, a curve of every request with the compactions marked, and a table of all agents. The window comes from `context_window` in the config, the agent itself (Codex), the Claude Code status line (`scripts/install-statusline.sh`, offered by `init.sh` — Claude Code reports the window nowhere else) or where the session compacted; `context-window.mjs` also learns where each model compacted before on this machine (Claude Code, Antigravity), shown as a hint.
+- **Agents:** the main session (one card per session when the run was resumed, each with its own model and tokens) and every subagent (the verifier included, with its model), each with a live feed of its commands, file reads and edits, messages and spawns, read from the transcripts by `activity.mjs`. Each card shows how long the agent ran and its **context**: in use now, peak, free, a curve of every request with the compactions marked, and a table of all agents. The window comes from `context_window` in the config, the agent itself (Codex), the Claude Code status line (`scripts/install-statusline.sh`, offered by `init.sh` — Claude Code reports the window nowhere else) or where the session compacted; `context-window.mjs` also learns where each model compacted before on this machine (Claude Code, Antigravity), shown as a hint.
 - **Timeline:** the diary, every `verify.mjs` run (with the output tail), verification rounds, spawns and user messages, filterable and searchable.
 - **Verification:** criteria × rounds matrix, plus each verifier answer in full.
 - **Evidence:** a gallery of screenshots, recordings and e2e HTML reports by criterion (click to enlarge, ← →), then every `verify.mjs` run. `verify.mjs` keeps what an e2e command writes (Playwright `test-results/` and `playwright-report/`, Cypress `screenshots/` and `videos/`…); browser screenshots go in with `evidence.mjs attach <state_dir> D17 shot.png --caption "…"`.
@@ -239,8 +241,9 @@ This makes shortcuts **visible, not impossible**: the files are on the agent's o
 ### Usage and budget
 
 ```bash
-node scripts/usage.mjs --check      # budget: WARN — active 2h31/3h (84%) · tokens 1.9M/5M (38%) → wrap up: ...
-node scripts/usage.mjs --markdown   # ## Usage — totals, per phase, per model, per subagent (goes into REPORT.md)
+node scripts/usage.mjs --check      # budget: WARN — active 2h31/3h (84%) · tokens 1.9M/5M (38%) → wrap up: ... (plan.mjs done runs it after every step)
+node scripts/usage.mjs --markdown   # ## Usage — totals, relative cost, context, per phase, per model, per subagent (goes into REPORT.md)
+node scripts/quiet.mjs .longrun/x -- make test   # [quiet] exit 1 · 41s · 2318 line(s) → .longrun/x/tmp/out/… then only the failures and the tail
 node scripts/resources.mjs          # machine: 10 CPUs · load(1m) 7.0 (70% per CPU) · free memory 30%
                                       # parallel: 1 (lowered from 2: load 7.0 on 10 CPUs) · heavy: ok
 ```
@@ -256,6 +259,8 @@ Tokens = uncached input + output (thinking included) + cache writes, of the main
 | Gemini CLI  | `~/.gemini/tmp/<project>/chats/session-*.jsonl` + subagents                               | the recording code of the released package and fixtures in its format (0.71.1) — **not run live**          |
 | Codex       | `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` + `spawn_agent` threads           | the rollout and hook formats of the released binary and fixtures in that format (0.162) — **not run live** |
 | others      | —                                                                                         | wall clock only; tokens `n/a`, only the time limit applies                                                 |
+
+**What a run really costs is the context.** Every request re-reads it, so the bill is mostly cache reads, which the token budget leaves out. The report adds **Relative cost** (input-token equivalents, `usage.cost_weights`) and **Context**: everything read, and how much was there before any work. In billing-e2e-realistic the main session carried 92k of system prompt, tools, MCP servers and skills plus 49k of earlier conversation, and that was 64% of all context read. The levers, biggest first, are in [`references/budget-and-models.md`](references/budget-and-models.md#what-a-run-really-costs-the-context): fewer plugins/MCP servers in the project, a fresh session for the run, `quiet.mjs` for long output, heavy steps in subagents (`plan.mjs start` suggests it past `limits.handoff_context`), fewer calls.
 
 Older Antigravity versions and its IDE write transcripts without token counts: those runs are reported as time only, never as zero tokens. `node scripts/usage.mjs --doctor` shows the sessions, files and lines behind every number. See [`references/budget-and-models.md`](references/budget-and-models.md).
 

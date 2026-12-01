@@ -2,6 +2,9 @@
 # Expose smart-long-run's goal mode and requirements interview as slash commands:
 #   /long-run <task>    run a task unattended until it is verifiably done (references/goal.md)
 #   /grill-me [task]    interview me on requirements and design (references/grill-me.md)
+#   /long-run-dashboard open the live dashboard. With the prompt hook installed (install-hook.sh) it never
+#                       reaches the model: the hook opens it and blocks the prompt (also /smart-long-run dashboard).
+#                       Without the hook the command asks the model to run open-dashboard.mjs and nothing else.
 # The commands are thin: they load the skill and point it at the protocol.
 #
 # The goal-mode command is NOT called /goal: Claude Code has a built-in /goal (a model-judged
@@ -67,7 +70,7 @@ remove_cmd() { # remove_cmd <name> [note]
 }
 
 if [ "$ACTION" = "uninstall" ]; then
-  remove_cmd long-run; remove_cmd grill-me; remove_cmd goal; exit 0
+  remove_cmd long-run; remove_cmd grill-me; remove_cmd long-run-dashboard; remove_cmd goal; exit 0
 fi
 
 remove_cmd goal "replaced by /long-run"
@@ -81,6 +84,11 @@ write_cmd grill-me "Interview me to lock requirements and design before a long r
 "Use the smart-long-run skill and run its grill-me interview: follow references/grill-me.md (recon first, decision tree, one decision at a time with a recommended answer, distill into SPEC.md and DONE.md, then the post_grill_me hook). If no task is given, grill the active run in .longrun/ (node scripts/status.mjs).
 
 Task:"
+
+write_cmd long-run-dashboard "Open the live dashboard of this project's runs (smart-long-run)" "" \
+"Run \`node $SCRIPT_DIR/open-dashboard.mjs\` and answer with the URL it prints, nothing else. Do not read, change or report on any run; if a run is in progress, carry on with it right after.
+
+"
 
 [ "$ENVNAME" = "claude-code" ] && echo "[install-commands] New commands appear in Claude Code right away (or after a restart)."
 exit 0

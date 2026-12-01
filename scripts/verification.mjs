@@ -46,7 +46,7 @@ import { parseDone, parsePlan, parseState } from "./state.mjs";
 import { attribute, canSpawn, changedFiles, independentVerifier, transcriptsReadable, validReason } from "./plan.mjs";
 import { resolveEnvironment } from "./env.mjs";
 import { ENV_PROVIDER, loadMeta } from "./session.mjs";
-import { measure } from "./usage.mjs";
+import { checkpoint, measure } from "./usage.mjs";
 import { globRe } from "./waves.mjs";
 import { hookPending } from "./hook.mjs";
 import { PROVIDERS } from "./providers/index.mjs";
@@ -336,6 +336,15 @@ function applyToDone(d, rec, parsed) {
   fs.writeFileSync(f, text, "utf8");
 }
 
+/** Usage snapshots the phase now, not at the end of the turn (plan.mjs setPhase says why). */
+function snapPhase(d) {
+  try {
+    checkpoint(d);
+  } catch {
+    /* usage is a report, never a reason to fail */
+  }
+}
+
 /** STATE.md phase: <phase> (and updated:). */
 export function setPhase(d, phase) {
   const f = path.join(d, "STATE.md");
@@ -343,6 +352,7 @@ export function setPhase(d, phase) {
   const t = readText(f).replace(/^(\s*phase\s*:\s*)([^#\n]*?)(\s*(?:#.*)?)$/m, (_, a, _v, c) => `${a}${phase}${c}`)
     .replace(/^(\s*updated\s*:\s*)([^#\n]*?)(\s*(?:#.*)?)$/m, (_, a, _v, c) => `${a}${fmtLocal()}${c}`);
   fs.writeFileSync(f, t, "utf8");
+  snapPhase(d);
 }
 
 // STATE.md's verification_round counts regular rounds only: early rounds judge part of the work while it runs
@@ -554,7 +564,10 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   };
   fs.appendFileSync(path.join(dir, INDEX), JSON.stringify(rec) + "\n", "utf8");
   applyToDone(d, rec, parsed);
-  if (!early) applyToState(d, rec); // early: the run is still executing; the round limit counts regular rounds only
+  if (!early) {
+    applyToState(d, rec); // early: the run is still executing; the round limit counts regular rounds only
+    snapPhase(d);
+  }
   fs.rmSync(path.join(dir, PENDING), { force: true });
   if (deviation) appendLog(d, `deviation: verification round ${round} by self-check`, `- why: ${deviation}`);
   const body = [`By: ${by}${model ? ` (${model})` : ""}${subagent ? ` · confirmed: ${subagent.provider} ${subagent.id.slice(0, 8)}` : ""}` +

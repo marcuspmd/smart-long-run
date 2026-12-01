@@ -38,7 +38,7 @@ Any task (code, research, documents, 3D parts); "test" = "objective check". Stat
 2. Plan  →  3. Execution loop  →  4. Verification (yours, verify.mjs, an independent verifier)
    →  (failed?) 5. Rework → back to 3/4
 6. Report (DONE | PARTIAL | BLOCKED | PAUSED) · integrity · usage · memory
-   (after every step: usage.mjs --check — over budget → PAUSED)
+   (after every step: plan.mjs done checks the budget — over budget → PAUSED)
 ```
 
 The **only mandatory gate with the user ends phase 1.** After it, work alone: no permission to continue, no progress stops. Except an irreversible decision (deleting data, publishing, spending, production): prepare it, set `WAITING_USER`, stop.
@@ -51,7 +51,7 @@ The **only mandatory gate with the user ends phase 1.** After it, work alone: no
 
 `bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates a run in its own folder; runs live side by side.
 
-**Golden rule:** `plan.mjs start`/`done` around every step (they update `STATE.md`), then `usage.mjs <state_dir> --check`.
+**Golden rule:** `plan.mjs start`/`done` around every step (they update `STATE.md`; `done` prints the budget check — no separate `usage.mjs --check`).
 
 ## What holds the run mechanically
 
@@ -98,6 +98,8 @@ Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (fa
 
 **Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
+**Context is cost** (every request re-reads it): run long-output commands (tests, builds, benchmarks, SQL) via `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` — output to a file, failures and tail to you.
+
 **Scope:** needed, not in SPEC → do it, log it; nice to have → SPEC "Out-of-scope ideas". **Budget:** `WARN` → no new stage; `EXCEEDED` → pause; never skip verification for one more step.
 
 ## Phase 4 — Verification
@@ -128,8 +130,4 @@ An approved criterion that proves wrong or impossible: log it, mark it `[?]` wit
 2. **Memory** (`references/memory-guide.md`): the 0–3 durable learnings and the Run History line (`date · slug · status · passed/total · ` + `usage.mjs --oneline`) that calibrates the next budget. Unconfirmed assumptions are never Standing Decisions.
 3. Stop every background process you started. The run stays in `.longrun/`.
 
-## Scripts
-
-`new-run.sh` · `session.mjs` · `status.mjs` · `usage.mjs` · `verify.mjs` · `log.mjs` · `report.mjs` · `plan.mjs` · `waves.mjs` · `verification.mjs` · `guard.mjs` · `dashboard.mjs` (offer at the gate) · `evidence.mjs` · `env.mjs` · `resources.mjs` · `install-*.sh` · `load-config.sh`, `*-memory.sh`, `init.sh`.
-
-Extras: `references/optional.md`.
+Scripts: `scripts/` (`dashboard.mjs`: offer at the gate). Extras: `references/optional.md`.

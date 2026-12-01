@@ -96,6 +96,36 @@ describe("measure", () => {
     assert.ok(usage.markdown(r).includes("| map module | Explore | flash-lite | 50 | 3m |"));
   });
 
+  it("a run resumed in another session lists each main session with its own tokens and model", () => {
+    p.writeState();
+    p.writeTranscript("s1", [user(at(minutes(1))), assistant(at(minutes(2)), "a", { model: "opus" })]);
+    p.writeTranscript("s2", [user(at(minutes(3))), assistant(at(minutes(4)), "b", { model: "sonnet", i: 0, o: 40, cw: 0 })]);
+    p.register("s1", "s2");
+    const r = usage.measure(p.state);
+    assert.equal(r.main_tokens, 1110 + 40);
+    assert.deepEqual(r.mains.map((m) => [m.session, m.tokens, m.model]), [["s1", 1110, "opus"], ["s2", 40, "sonnet"]]);
+  });
+
+  it("context read, what was carried in before any work, and the relative cost", () => {
+    p.writeState();
+    // main: 2 requests of context 6110 (i 10 + cw 1000 + cr 5000 + … ) — first one is the fixed start
+    p.writeTranscript("s1", [user(at(minutes(1))), assistant(at(minutes(2)), "a"), assistant(at(minutes(3)), "b", { cr: 9000 })]);
+    p.writeTranscript("s1", [user(at(minutes(2))), assistant(at(minutes(4)), "c", { i: 0, o: 10, cw: 0, cr: 2000 })], { subagent: "x" });
+    p.register("s1");
+    const r = usage.measure(p.state);
+    assert.equal(r.context.read, 6010 + 10010 + 2000);
+    assert.equal(r.context.requests, 3);
+    assert.equal(r.context.main_start, 6010);
+    assert.equal(r.context.sub_start, 2000);
+    assert.equal(r.context.fixed, 6010 * 2 + 2000);
+    assert.equal(r.context.fixed_pct, Math.round(((6010 * 2 + 2000) / 18020) * 100));
+    // input 20, output 210, cache writes 2000, cache reads 16000
+    assert.equal(r.cost.total, Math.round(20 + 210 * 5 + 2000 * 1.25 + 16000 * 0.1));
+    const md = usage.markdown(r);
+    assert.match(md, /\*\*Relative cost:\*\* ≈ [\d.]+k input-token equivalents — \d+% of it cache reads/);
+    assert.match(md, /\*\*Context:\*\* 18k read over 3 request\(s\)\. Carried in before any run work: main session 6k \(fixed start 6k: system prompt[^)]*\); subagents ~2k each — re-read by every request, 78% of all context read/);
+  });
+
   it("a session that is not attached to the run is never counted", () => {
     p.writeState({ started: new Date(Date.now() - minutes(10)) });
     p.writeTranscript("s9", [user(new Date(Date.now() - minutes(5))), assistant(new Date(Date.now() - minutes(4)), "x")]);
@@ -212,5 +242,34 @@ describe("checkpoint", () => {
     fs.writeFileSync(path.join(p.state, "usage.json"), JSON.stringify(m));
     fs.appendFileSync(f, JSON.stringify(assistant(at(minutes(10)), "later", { o: 7777 })) + "\n"); // after the run ended
     assert.equal(usage.measure(p.state).tokens, 1110);
+  });
+});
+
+describe("budget check", () => {
+  let p;
+  beforeEach(() => { p = project(); });
+  afterEach(() => p.cleanup());
+
+  it("a warning already shown in the run comes back as one short line", async () => {
+    p.writeState();
+    p.register("s1");
+    const w = ["PLAN.md is still the template: run `plan.mjs draft --force`, then detail every step"];
+    const meta = p.meta();
+    // simulate: shown once
+    meta.warned = w;
+    fs.writeFileSync(path.join(p.state, "usage.json"), JSON.stringify(meta));
+    const waves = await import("../scripts/waves.mjs");
+    const first = waves.planWarnings(p.state);
+    const lines = await usage.budgetCheck(p.state, { session: { id: "s1" } });
+    assert.match(lines[0], /^budget: /);
+    for (const x of first) {
+      const full = lines.some((l) => l === `WARNING: ${x}`);
+      assert.equal(full, !w.includes(x), x);
+    }
+    const again = await usage.budgetCheck(p.state, { session: { id: "s1" } });
+    assert.ok(!again.some((l) => l.startsWith("WARNING: ")), "nothing repeated in full");
+    if (first.length) assert.ok(again.some((l) => l.startsWith("WARNING (still open, shown before): ")));
+    const all = await usage.budgetCheck(p.state, { session: { id: "s1" }, allWarnings: true });
+    assert.equal(all.filter((l) => l.startsWith("WARNING: ")).length, first.length);
   });
 });
