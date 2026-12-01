@@ -16,7 +16,8 @@
  * subagent. Anything unexpected adds nothing: a broken hook must never block the prompt.
  *
  * `/smart-long-run dashboard` / `/long-run-dashboard` alone on the line: opens the dashboard (open-dashboard.mjs) and
- * blocks the prompt, so it never reaches the model (DASHBOARD_RE).
+ * blocks the prompt, so it never reaches the model (DASHBOARD_RE). `/smart-long-run footprint` / `/long-run-footprint`:
+ * the same, with footprint.mjs's report (what every request carries, how to turn off what the project does not use).
  *
  * Usage (installed by install-hook.sh):  node prompt-hook.mjs --env claude-code  < payload
  * Node.js 18+, built-in modules only.
@@ -125,6 +126,27 @@ export function decide(payload, environ = process.env, envFlag = null) {
  */
 export const DASHBOARD_RE = /^\s*\/(?:(?:smart-long-run|long-run)\s+dashboard|long-run-dashboard)\s*$/i;
 
+/** `/smart-long-run footprint` (or `/long-run-footprint`): the context-footprint report, also without a model call. */
+export const FOOTPRINT_RE = /^\s*\/(?:(?:smart-long-run|long-run)\s+footprint|long-run-footprint)\s*$/i;
+
+export async function footprintReply(payload, environ = process.env, envFlag = null, report = null) {
+  if (payload?.agent_id || !FOOTPRINT_RE.test(String(payload?.prompt ?? ""))) return null;
+  const n = normalize(payload, envFlag, environ);
+  const root = n.base || process.cwd();
+  let text;
+  try {
+    if (report) text = await report(root);
+    else {
+      const fp = await import("./footprint.mjs");
+      const lang = /^pt/i.test(String(cfgGet("language", root, null) || environ.LANG || "")) ? "pt" : "en";
+      text = fp.render(fp.inventories(fp.projectRootOf(root)), fp.projectRootOf(root), lang);
+    }
+  } catch (e) {
+    text = `smart-long-run footprint: ${e?.message || e}`;
+  }
+  return { decision: "block", reason: text };
+}
+
 export async function dashboardReply(payload, environ = process.env, envFlag = null, open = openDashboard) {
   if (payload?.agent_id || !DASHBOARD_RE.test(String(payload?.prompt ?? ""))) return null;
   const n = normalize(payload, envFlag, environ);
@@ -146,7 +168,7 @@ export async function main(argv = process.argv.slice(2)) {
     payload = {};
   }
   try {
-    const block = await dashboardReply(payload, process.env, envFlag);
+    const block = (await dashboardReply(payload, process.env, envFlag)) || (await footprintReply(payload, process.env, envFlag));
     if (block) {
       console.log(JSON.stringify(block));
       return 0;

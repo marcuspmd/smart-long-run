@@ -154,7 +154,7 @@ The token budget counts input + output + cache writes. The bill is mostly someth
 
 What lowers it, biggest first:
 
-1. **The fixed start.** Plugins, MCP servers and skills the project does not use are re-read by every request of every agent. Disable them for the project (agent settings); the report's "fixed start" shows the effect.
+1. **The fixed start.** `node {baseDir}/scripts/footprint.mjs` (or `/smart-long-run footprint` in Claude Code with the prompt hook — answered without a model call) shows, for Claude Code, Codex and Antigravity, what each request carries before any work: the measured first request, the instruction files with their biggest sections, the skill listing, plugins and MCP servers, marked "used here" or not from this project's transcripts — and the command that turns each unused one off for this project (`footprint.mjs disable …`: Claude Code `.claude/settings.local.json`, Codex `.codex/config.toml` in a trusted project, Antigravity `agy … disable`, global). In gia the biggest item was not a plugin but a 38.7k `CLAUDE.md`: move what is not needed on every task into a skill or a doc opened on demand.
 2. **Start the run in a fresh session.** Conversation from before the run is carried into it (49k in billing-e2e-realistic): `/clear`, then `/long-run …` or "continua de onde parou".
 3. **Long output to a file:** `quiet.mjs <state_dir> -- <cmd>` keeps the full output in `tmp/out/` and gives you the failures and the tail.
 4. **Heavy steps in subagents** once the main context passes `limits.handoff_context` (150k): `plan.mjs start` says so. A subagent pays the fixed start too, so it pays off for long steps (test runs, builds), not for a quick edit.

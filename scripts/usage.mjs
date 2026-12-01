@@ -662,7 +662,7 @@ export function costLines(r, { bold = true } = {}) {
     }
     if (c.sub_start) parts.push(`subagents ~${fmtTok(c.sub_start)} each`);
     out.push(`${b("Context")} ${fmtTok(c.read)} read over ${c.requests} request(s). Carried in before any run work: ${parts.join("; ")} — ` +
-      `re-read by every request, ${c.fixed_pct}% of all context read`);
+      `re-read by every request, ${c.fixed_pct}% of all context read${c.fixed_pct >= 30 ? " (what it is and how to turn off what the project does not use: `footprint.mjs`)" : ""}`);
   }
   return out;
 }

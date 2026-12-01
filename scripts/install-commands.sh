@@ -5,6 +5,7 @@
 #   /long-run-dashboard open the live dashboard. With the prompt hook installed (install-hook.sh) it never
 #                       reaches the model: the hook opens it and blocks the prompt (also /smart-long-run dashboard).
 #                       Without the hook the command asks the model to run open-dashboard.mjs and nothing else.
+#   /long-run-footprint what every request carries before any work (footprint.mjs) — same hook, same fallback.
 # The commands are thin: they load the skill and point it at the protocol.
 #
 # The goal-mode command is NOT called /goal: Claude Code has a built-in /goal (a model-judged
@@ -70,7 +71,7 @@ remove_cmd() { # remove_cmd <name> [note]
 }
 
 if [ "$ACTION" = "uninstall" ]; then
-  remove_cmd long-run; remove_cmd grill-me; remove_cmd long-run-dashboard; remove_cmd goal; exit 0
+  remove_cmd long-run; remove_cmd grill-me; remove_cmd long-run-dashboard; remove_cmd long-run-footprint; remove_cmd goal; exit 0
 fi
 
 remove_cmd goal "replaced by /long-run"
@@ -87,6 +88,11 @@ Task:"
 
 write_cmd long-run-dashboard "Open the live dashboard of this project's runs (smart-long-run)" "" \
 "Run \`node $SCRIPT_DIR/open-dashboard.mjs\` and answer with the URL it prints, nothing else. Do not read, change or report on any run; if a run is in progress, carry on with it right after.
+
+"
+
+write_cmd long-run-footprint "What every request carries before any work, and how to turn off what this project does not use (smart-long-run)" "" \
+"Run \`node $SCRIPT_DIR/footprint.mjs\` and show its output as is, nothing else. Do not change any setting yourself: the user runs the disable commands it prints.
 
 "
 
