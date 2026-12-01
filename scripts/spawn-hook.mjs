@@ -23,6 +23,7 @@ import { projectRoot } from "./config_get.mjs";
 import { normalize } from "./edit-guard.mjs";
 import { CLASSES, models } from "./env.mjs";
 import { isFile, isMain, readText } from "./lib.mjs";
+import { frame, markSpawn, missingFrom } from "./inbox.mjs";
 import { appendEntry } from "./log.mjs";
 import { parseState, runStatus } from "./state.mjs";
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
@@ -105,17 +106,44 @@ export function decide(payload, environ = process.env, envFlag = null) {
   return null;
 }
 
+/**
+ * Claude Code: the spawn's input with the user's dashboard notes (inbox.mjs) its prompt does not carry yet, or null.
+ * plan.mjs briefs already carry them ([note nN] markers); this covers every other spawn. Never for the verifier:
+ * it judges the contract, and a note is not part of it. Codex cannot change a spawn's input: there the briefs carry them.
+ */
+export function withNotes(payload, environ = process.env, envFlag = null) {
+  const n = normalize(payload, envFlag, environ);
+  if (n.agent || n.env !== "claude-code" || !SPAWN_TOOLS.has(n.tool) || !n.sessionId) return null;
+  const d = runOf(n);
+  if (!d || classOf(n.input) === "verifier") return null;
+  const key = typeof n.input.prompt === "string" ? "prompt" : null;
+  if (!key) return null;
+  const list = missingFrom(d, n.input.prompt);
+  if (!list.length) return null;
+  markSpawn(d, list, n.sessionId);
+  return { ...n.input, prompt: `${n.input.prompt}\n\n${frame(list)}` };
+}
+
 export function main(argv = process.argv.slice(2)) {
   const i = argv.indexOf("--env");
   const envFlag = i >= 0 && ["claude-code", "codex"].includes(argv[i + 1]) ? argv[i + 1] : null;
   let reason = null;
+  let input = null;
   try {
     const payload = JSON.parse(fs.readFileSync(0, "utf8")) || {};
     reason = decide(payload, process.env, envFlag);
+    if (!reason) {
+      try {
+        input = withNotes(payload, process.env, envFlag);
+      } catch {
+        input = null; // notes are additive: never block a spawn
+      }
+    }
   } catch {
     reason = null;
   }
   if (reason) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
+  else if (input) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: input } }));
   return 0;
 }
 

@@ -67,6 +67,8 @@ bash {baseDir}/scripts/install-hook.sh --user               # every project
 bash {baseDir}/scripts/install-hook.sh --uninstall [--env …] [--user]
 ```
 
+**Dashboard notes** (`inbox-hook.mjs`, PostToolUse, Claude Code and Codex). A note the user writes in the dashboard reaches the main session that owns the run at its next tool call, as added context. Subagent tool calls are skipped (`agent_id`, or a thread that is not attached). Without the hook, as in Antigravity and Gemini CLI, a note arrives at the next `plan.mjs start`/`done`, or with a continuation the stop hook sends. Subagents get the notes in the briefs `plan.mjs` prints. In Claude Code, `spawn-hook.mjs` also appends missing notes to any other spawn's prompt through `updatedInput`, but never to the verifier's. Notes are delivered only while the run is `IN_PROGRESS`. A note never changes the contract (`scripts/inbox.mjs`).
+
 Codex loads `.codex/hooks.json` only in a **trusted** project (otherwise use `--user`), and may ask to review a new hook in `/hooks` before it runs — approve it there. Versions before hooks became stable need `[features] codex_hooks = true` in `~/.codex/config.toml`.
 
 It merges into the existing file, replaces an older smart-long-run entry (including the pre-1.3 `status.mjs --hook`) and never touches other hooks. Without a run owned by the stopping session it does nothing, so it is safe to leave on. Ask the user before installing — it is their agent's configuration.

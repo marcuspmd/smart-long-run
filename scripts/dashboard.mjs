@@ -5,16 +5,19 @@
  * the files change, instead of opening STATE.md, DONE.md, LOG.md, evidence.jsonl … by hand.
  *
  * Usage:
- *   node dashboard.mjs [dir] [--port 4777] [--open]   serve http://127.0.0.1:<port>/ (read-only)
+ *   node dashboard.mjs [dir] [--port 4777] [--open]   serve http://127.0.0.1:<port>/
  *   node dashboard.mjs [dir] --snapshot [--run <slug>] print the JSON the page shows, then exit
  *
- * Read-only: it never writes to the state folder. It listens on 127.0.0.1 only and answers only
- * requests addressed to localhost. The page is told to refresh (server-sent events) when a file of
+ * It writes one thing: the user's notes to the agent (inbox.mjs → <state>/inbox.jsonl), through
+ * POST /api/inbox and /api/inbox/cancel. Nothing else in the state folder is ever written.
+ * It listens on 127.0.0.1 only and answers only requests addressed to localhost; a POST also needs
+ * the page's own Origin and the token the server put in the page it served (no other site can write). The page is told to refresh (server-sent events) when a file of
  * the run or a transcript of one of its sessions changes; it polls them every 1.5 s.
  * Run it in the background (`… &`) and stop it when the run is over.
  * Node.js 18+, built-in modules only.
  */
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -22,10 +25,11 @@ import { collect } from "./activity.mjs";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
 import { curated, describe, embed, EVIDENCE_DIR } from "./evidence.mjs";
 import * as guard from "./guard.mjs";
+import * as inbox from "./inbox.mjs";
 import { isFile, isMain, parseArgs, readText, SCRIPTS_DIR } from "./lib.mjs";
 import { providerOf } from "./providers/index.mjs";
 import { loadMeta } from "./session.mjs";
-import { parseDone, parseState } from "./state.mjs";
+import { parseDone, parseState, runStatus } from "./state.mjs";
 import { waves } from "./waves.mjs";
 import { findAllStateDirs } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
@@ -139,6 +143,7 @@ export function snapshot(d) {
     log: parseLog(isFile(path.join(d, "LOG.md")) ? readText(path.join(d, "LOG.md")) : ""),
     docs,
     activity: safe(() => collect(d, { limit: 200 }), { agents: [] }),
+    inbox: { notes: safe(() => inbox.notes(d), []), accepts: inbox.ACCEPTS.has(runStatus(state)), live: runStatus(state) === "IN_PROGRESS" },
     usage: u && { ...u, scans: undefined },
   };
 }
@@ -173,7 +178,48 @@ export function servable(d, rel) {
   }
 }
 
-export function serve(start, { port = 4777, host = "127.0.0.1", onListen = null } = {}) {
+const MAX_BODY = 16 * 1024;
+
+/** The JSON body of a request (≤ MAX_BODY), or throws. */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(Object.assign(new Error("body too large"), { code: 413 }));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+      } catch {
+        reject(Object.assign(new Error("invalid JSON"), { code: 400 }));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+/** A write is allowed only from the page this server served: same origin, its token, a JSON body. */
+export function writeAllowed(req, token) {
+  const origin = String(req.headers.origin || "");
+  const host = String(req.headers.host || "");
+  let o;
+  try {
+    o = new URL(origin);
+  } catch {
+    return false;
+  }
+  return o.protocol === "http:" && o.host === host && LOCAL_HOSTS.has(o.hostname) &&
+    /^application\/json\b/i.test(String(req.headers["content-type"] || "")) &&
+    typeof req.headers["x-longrun-token"] === "string" && req.headers["x-longrun-token"].length === token.length &&
+    crypto.timingSafeEqual(Buffer.from(req.headers["x-longrun-token"]), Buffer.from(token));
+}
+
+export function serve(start, { port = 4777, host = "127.0.0.1", onListen = null, token = crypto.randomBytes(24).toString("hex") } = {}) {
   const cache = new Map(); // id → {sig, data}
   const clients = new Set();
   const dirOf = (id) => runsOf(start).find((r) => r.id === id)?.dir || null;
@@ -221,9 +267,34 @@ export function serve(start, { port = 4777, host = "127.0.0.1", onListen = null 
       res.end(JSON.stringify(body));
     };
     try {
+      if (req.method === "POST") {
+        if (!writeAllowed(req, token)) {
+          json(403, { error: "forbidden" });
+          return;
+        }
+        const d = dirOf(url.searchParams.get("id") || "");
+        if (!d) {
+          json(404, { error: "unknown run" });
+          return;
+        }
+        if (url.pathname !== "/api/inbox" && url.pathname !== "/api/inbox/cancel") {
+          json(404, { error: "not found" });
+          return;
+        }
+        readBody(req).then((body) => {
+          try {
+            if (url.pathname === "/api/inbox") json(200, inbox.add(d, body.text));
+            else json(200, { cancelled: inbox.cancel(d, String(body.note || "")) });
+            cache.delete(d);
+          } catch (e) {
+            json(409, { error: String(e?.message || e) });
+          }
+        }, (e) => json(e.code || 400, { error: String(e?.message || e) }));
+        return;
+      }
       if (url.pathname === "/") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-        res.end(readText(PAGE));
+        res.end(readText(PAGE).replace("__LONGRUN_TOKEN__", token));
       } else if (url.pathname === "/api/runs") json(200, runsOf(start));
       else if (url.pathname === "/api/run") {
         const d = dirOf(url.searchParams.get("id") || "");
@@ -314,7 +385,7 @@ function main(argv) {
       port, host: a.host,
       onListen: (p) => {
         const url = `http://${a.host === "localhost" ? "localhost" : "127.0.0.1"}:${p}/`;
-        console.log(`[dashboard] ${runs.length} run(s) · ${url}  (read-only; Ctrl+C to stop)`);
+        console.log(`[dashboard] ${runs.length} run(s) · ${url}  (writes only notes to the agent; Ctrl+C to stop)`);
         if (a.open) openBrowser(url);
       },
     });

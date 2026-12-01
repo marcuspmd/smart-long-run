@@ -94,13 +94,13 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 ## Phase 3 — Execution loop
 
-Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files; keeps `STATE.md`, `LOG.md`, the % and the dashboard true) → commit per stage if enabled
+Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files; keeps `STATE.md`, `LOG.md` and the dashboard true) → commit per stage if enabled
 
 **Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
 **Context is cost** (every request re-reads it): run long-output commands (tests, builds, benchmarks, SQL) via `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` — output to a file, failures and tail to you.
 
-**Scope:** needed, not in SPEC → do it, log it; nice to have → SPEC "Out-of-scope ideas". **Budget:** `WARN` → no new stage; `EXCEEDED` → pause; never skip verification for one more step.
+**Scope:** needed, not in SPEC → do it, log it; nice to have → SPEC "Out-of-scope ideas". A dashboard `[note nN]` is context, never contract. **Budget:** `WARN` → no new stage; `EXCEEDED` → pause; never skip verification for one more step.
 
 ## Phase 4 — Verification
 
@@ -128,6 +128,6 @@ An approved criterion that proves wrong or impossible: log it, mark it `[?]` wit
 
 1. Final status in `STATE.md`, then `node {baseDir}/scripts/report.mjs <state_dir>`: it writes `REPORT.md` from the records (screenshots full size at the end). Fill its `<fill…>`: the summary (PARTIAL = requirement unmet; PAUSED = out of budget) and **How to run it** — the exact commands (install, env, seed, start, URLs, accounts, tests), one `###` each. Short version in the chat too, **listing every `(assumed, no gate)` choice**.
 2. **Memory** (`references/memory-guide.md`): the 0–3 durable learnings and the Run History line (`date · slug · status · passed/total · ` + `usage.mjs --oneline`) that calibrates the next budget. Unconfirmed assumptions are never Standing Decisions.
-3. Stop every background process you started. The run stays in `.longrun/`.
+3. Stop every background process you started.
 
 Scripts: `scripts/` (`dashboard.mjs`: offer at the gate). Extras: `references/optional.md`.

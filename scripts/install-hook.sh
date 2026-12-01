@@ -8,14 +8,17 @@
 #
 #   agent         events                  project file                    --user file
 #   claude-code   Stop + PreToolUse       .claude/settings.local.json     ~/.claude/settings.json
+#                 + PostToolUse
 #                 + UserPromptSubmit
 #                                         (--shared: .claude/settings.json)
 #   gemini-cli    AfterAgent              .gemini/settings.json           ~/.gemini/settings.json
 #   antigravity   Stop + PreToolUse       .agents/hooks.json              ~/.gemini/config/hooks.json
-#   codex         Stop + PreToolUse       .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
+#   codex         Stop + Pre/PostToolUse  .codex/hooks.json               ${CODEX_HOME:-~/.codex}/hooks.json
 # PreToolUse runs edit-guard.mjs: the main session may not write the files of a parallel step; Claude Code and
 # Codex also get spawn-hook.mjs on the subagent tool (every spawn logged with its model; a too-strong one refused).
 # Claude Code also gets prompt-hook.mjs on UserPromptSubmit: a message after a run ended is linked back to it.
+# Claude Code and Codex get inbox-hook.mjs on PostToolUse: the user's dashboard notes reach the main session at its
+# next tool call (inbox.mjs).
 #
 # Usage:
 #   bash install-hook.sh                    agent from env.mjs (config or detection), this project
@@ -84,11 +87,14 @@ SPAWN_CMD="${CMD//stop-hook.mjs/spawn-hook.mjs}"
 # …and (Claude Code) a UserPromptSubmit hook (prompt-hook.mjs): a message that arrives after the run ended — in the
 # same session or a new one after /clear — is told which run it was and how to reopen it as a follow-up.
 PROMPT_CMD="${CMD//stop-hook.mjs/prompt-hook.mjs}"
+# …and (Claude Code, Codex) a PostToolUse hook (inbox-hook.mjs): the notes the user writes in the dashboard reach the
+# main session at its next tool call, without interrupting it.
+INBOX_CMD="${CMD//stop-hook.mjs/inbox-hook.mjs}"
 
-node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" "$PROMPT_CMD" <<'JS'
+node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" "$PROMPT_CMD" "$INBOX_CMD" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [target, action, cmd, env, guardCmd, spawnCmd, promptCmd] = process.argv.slice(2);
+const [target, action, cmd, env, guardCmd, spawnCmd, promptCmd, inboxCmd] = process.argv.slice(2);
 const MARK = "smart-long-run";
 // the three agents register hooks differently; `ours` recognises what this script wrote
 const shape = {
@@ -105,9 +111,11 @@ const antigravity = { // seconds; one named hook per key
 const extra = {
   "claude-code": [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } },
     { event: "PreToolUse", entry: { matcher: "Agent|Task", hooks: [{ type: "command", command: spawnCmd }] } },
-    { event: "UserPromptSubmit", entry: { hooks: [{ type: "command", command: promptCmd }] } }],
+    { event: "UserPromptSubmit", entry: { hooks: [{ type: "command", command: promptCmd }] } },
+    { event: "PostToolUse", entry: { matcher: "*", hooks: [{ type: "command", command: inboxCmd }] } }],
   codex: [{ event: "PreToolUse", entry: { matcher: "apply_patch|Edit|Write|Bash|shell|local_shell|exec_command|unified_exec", hooks: [{ type: "command", command: guardCmd, timeout: 20 }] } },
-    { event: "PreToolUse", entry: { matcher: "spawn_agent", hooks: [{ type: "command", command: spawnCmd, timeout: 20 }] } }],
+    { event: "PreToolUse", entry: { matcher: "spawn_agent", hooks: [{ type: "command", command: spawnCmd, timeout: 20 }] } },
+    { event: "PostToolUse", entry: { matcher: "*", hooks: [{ type: "command", command: inboxCmd, timeout: 20 }] } }],
 }[env] || [];
 if (action === "print") {
   const hooks = {};

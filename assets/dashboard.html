@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="longrun-token" content="__LONGRUN_TOKEN__">
 <title>smart-long-run · live</title>
 <style>
 :root {
@@ -280,6 +281,19 @@ table.ev td code { overflow-wrap: anywhere; }
 .rstep h3 { margin: 4px 0 6px; font-size: 15px; } .rstep .md p:first-child { margin-top: 0; }
 .rsec { margin: 22px 0 10px; display: flex; align-items: baseline; gap: 10px; } .rsec h2 { margin: 0; font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--text); }
 .rempty { text-align: center; padding: 50px 20px; color: var(--muted); } .rempty b { display: block; font-size: 40px; margin-bottom: 8px; }
+/* notes to the agent */
+.notes textarea { width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel-2); font: inherit; color: inherit; }
+.notes textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.notes .acts { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.notes .acts .spacer { flex: 1; }
+.notes button.apply { border: 0; background: var(--accent); color: #fff; border-radius: 8px; padding: 6px 16px; cursor: pointer; font-weight: 600; }
+.notes button.apply:disabled { opacity: .5; cursor: default; }
+.notes ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.notes li { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--line); align-items: start; }
+.notes li .txt { white-space: pre-wrap; word-break: break-word; }
+.notes li.cancelled .txt { text-decoration: line-through; color: var(--faint); }
+.notes li button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 1px 8px; cursor: pointer; color: var(--muted); font-size: 12px; }
+.notes .err { color: var(--bad); }
 @media print {
   header.top, .tabs, .kpis, .now, .stepper, .rhero .acts, .codewrap .copy { display: none !important; }
   body { background: #fff; } main { padding: 0; } .card, .rstep { break-inside: avoid; }
@@ -337,6 +351,10 @@ const I18N = {
     roundsShort: "verifier rounds", evidenceShort: "evidence", restReport: "Full report", open: "open", appendix: "Appendix — screenshots", fileAppendix: "Appendix — files (first lines)",
     viewAll: "view all", download: "download", openTab: "open", lines: "lines", firstLines: "first lines", moreLines: "more lines in the file",
     noPreview: "Binary or large file: open it or download it.", reportNote: "HTML report: opens in a new tab.", traceNote: "Playwright trace: open it with npx playwright show-trace.",
+    notes: "Notes to the agent", notesHint: "Forgot something? It reaches the agent at its next step — extra context, it never changes the approved contract.",
+    notesPlaceholder: "e.g. the CSV may come with a BOM", apply: "Apply", notePending: "pending", noteDelivered: "delivered", noteVia: "via", noteCancelled: "cancelled",
+    noteSubagents: "only in subagent briefs", cancel: "cancel", notesWaiting: "The run is waiting or paused: the note is delivered when it continues.",
+    notesClosed: "The run has ended: ask in the session — it becomes a follow-up.",
     types: {} },
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
@@ -370,6 +388,10 @@ const I18N = {
     roundsShort: "rodadas do verificador", evidenceShort: "evidências", restReport: "Relatório completo", open: "abrir", appendix: "Anexo — evidências visuais", fileAppendix: "Anexo — arquivos (primeiras linhas)",
     viewAll: "ver inteiro", download: "baixar", openTab: "abrir", lines: "linhas", firstLines: "primeiras linhas", moreLines: "linhas a mais no arquivo",
     noPreview: "Arquivo binário ou grande: abra ou baixe.", reportNote: "Relatório HTML: abre em nova aba.", traceNote: "Trace do Playwright: abra com npx playwright show-trace.",
+    notes: "Recados para a IA", notesHint: "Esqueceu algo? Chega à IA no próximo passo — é contexto a mais, nunca muda o contrato aprovado.",
+    notesPlaceholder: "ex.: o CSV pode vir com BOM", apply: "Aplicar", notePending: "pendente", noteDelivered: "entregue", noteVia: "via", noteCancelled: "cancelado",
+    noteSubagents: "só nos briefs dos subagentes", cancel: "cancelar", notesWaiting: "A run está esperando você ou pausada: o recado é entregue quando ela continuar.",
+    notesClosed: "A run terminou: fale na sessão — vira um follow-up.",
     types: { text: "texto", output: "saída", "CSV table": "tabela CSV", "TSV table": "tabela TSV", "HTML report": "relatório HTML", archive: "arquivo compactado",
       screenshot: "captura", video: "vídeo", "JSON lines": "JSON (linhas)", spreadsheet: "planilha", "HAR (network)": "HAR (rede)", file: "arquivo" } },
 };
@@ -377,7 +399,8 @@ let T = I18N.en;
 const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework", "report"];
 const PHASE_ALIAS = { contrato: "contract", plano: "plan", execucao: "execution", "execução": "execution", verificacao: "verification", "verificação": "verification", retrabalho: "rework", relatorio: "report", "relatório": "report" };
 
-const ui = { runs: [], id: null, data: null, tab: location.hash.slice(1) || "overview", open: new Set(), filter: "all", q: "",
+const TOKEN = document.querySelector('meta[name="longrun-token"]')?.content || "";
+const ui = { notes: {}, noteErr: "", runs: [], id: null, data: null, tab: location.hash.slice(1) || "overview", open: new Set(), filter: "all", q: "",
   round: null, doc: "REQUEST.md", lastFetch: 0, connected: false, seen: new Set(), firstPaint: true };
 
 const $ = (s) => document.querySelector(s);
@@ -489,6 +512,8 @@ function render() {
   document.title = `${s.run || d.id} · ${s.plan?.total ? s.plan.pct + "% · " : ""}${s.criteria.passed}/${s.total} · smart-long-run`;
   const scroll = window.scrollY;
   const feeds = [...document.querySelectorAll(".feed")].map((f) => f.scrollTop);
+  // a note being typed keeps its focus and caret across the live refreshes
+  const ae = document.activeElement; ui.noteFocus = ae && ae.id === "note-text" ? ae.selectionStart : null;
   $("#app").innerHTML = stepper(d) + nowCards(d) + kpis(d) + tabs(d) + `<div id="view">${view(d)}</div>`;
   document.querySelectorAll(".feed").forEach((f, i) => { if (feeds[i] != null) f.scrollTop = feeds[i]; });
   window.scrollTo(0, scroll);
@@ -904,6 +929,30 @@ function planBoard(d) {
     <span class="muted small">${p.done}/${p.total} ${T.steps}${p.activeTasks.length ? ` · ${T.now}: ${p.activeTasks.map((t) => esc(t.id)).join(", ")}` : ""}${p.next.length ? ` · ${T.next}: ${p.next.map((t) => esc(t.id)).join(", ")}` : ""}</span></div>${stages}</div>`;
 }
 
+/* notes to the agent: written here, delivered by the hooks / plan.mjs (scripts/inbox.mjs) */
+function notesCard(d) {
+  const ib = d.inbox || { notes: [], accepts: false };
+  const draft = ui.notes[d.id] || "";
+  const items = [...ib.notes].reverse().map((n) => {
+    const st = n.cancelled ? `<span class="pill">${esc(T.noteCancelled)}</span>`
+      : n.delivered ? `<span class="pill ok" title="${esc(n.delivered.at)}">${esc(T.noteDelivered)} ${esc(hhmm(toDate(String(n.delivered.at).slice(0, 19))))} · ${esc(T.noteVia)} ${esc(n.delivered.via)}</span>`
+      : `<span class="pill warn">${esc(T.notePending)}</span>${n.deliveries.length ? ` <span class="muted small">${esc(T.noteSubagents)}</span>` : ""}`;
+    const cancel = !n.cancelled && !n.delivered ? `<button data-note-cancel="${esc(n.id)}">${esc(T.cancel)}</button>` : "";
+    return `<li class="${n.cancelled ? "cancelled" : ""}"><b class="mono">${esc(n.id)}</b><div><div class="txt">${esc(n.text)}</div><div style="margin-top:4px">${st}</div></div>${cancel}</li>`;
+  }).join("");
+  const note = !ib.accepts ? T.notesClosed : !ib.live ? T.notesWaiting : T.notesHint;
+  return `<div class="card notes"><div class="muted small" style="margin-bottom:8px">${esc(note)}</div>
+    ${ib.accepts ? `<textarea id="note-text" maxlength="4000" placeholder="${esc(T.notesPlaceholder)}">${esc(draft)}</textarea>
+    <div class="acts">${ui.noteErr ? `<span class="err small">${esc(ui.noteErr)}</span>` : ""}<span class="spacer"></span><button class="apply" id="note-apply"${draft.trim() ? "" : " disabled"}>${esc(T.apply)}</button></div>` : ""}
+    ${items ? `<ul>${items}</ul>` : ""}</div>`;
+}
+async function postNote(path, body) {
+  const r = await fetch(`${path}?id=${encodeURIComponent(ui.id)}`, { method: "POST", headers: { "content-type": "application/json", "x-longrun-token": TOKEN }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
 /* overview */
 function overview(d) {
   // "agents now": the ones still working — a subagent that answered goes to the Agents tab, under finished
@@ -912,7 +961,8 @@ function overview(d) {
   const recent = timelineItems(d).slice(0, 12);
   const pl = d.summary.plan;
   return `<h2>${T.plan}${pl?.total ? ` <span class="pill">${pl.done}/${pl.total} · ${pl.pct}%</span>` : ""}</h2>${planBoard(d)}<div class="grid2"><div><h2>${T.criteria} <span class="pill">${d.summary.criteria.passed}/${d.summary.total}</span></h2>${criteriaBoard(d)}</div>
-    <div class="stack"><div><h2>${T.agentsNow}${nDone ? ` <span class="pill">${nDone} ${T.finishedShort}</span>` : ""}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
+    <div class="stack"><div><h2>${T.notes}${(d.inbox?.notes || []).some((n) => !n.cancelled && !n.delivered) ? ` <span class="pill warn">${d.inbox.notes.filter((n) => !n.cancelled && !n.delivered).length}</span>` : ""}</h2>${notesCard(d)}</div>
+    <div><h2>${T.agentsNow}${nDone ? ` <span class="pill">${nDone} ${T.finishedShort}</span>` : ""}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
     <div><h2>${T.recent}</h2>${timelineList(d, recent)}</div></div></div>`;
 }
 
@@ -932,6 +982,23 @@ function bind() {
   document.querySelectorAll("[data-lb]").forEach((el) => el.onclick = () => lightbox(el));
   document.querySelectorAll("[data-text]").forEach((el) => el.onclick = (e) => { if (e.target.closest("a") && !e.target.hasAttribute("data-noop")) return; e.preventDefault(); textViewer(el); });
   document.querySelectorAll(".fcard a:not([data-noop])").forEach((el) => el.addEventListener("click", (e) => e.stopPropagation()));
+  const nt = $("#note-text");
+  if (nt) {
+    nt.oninput = () => { ui.notes[ui.id] = nt.value; const b = $("#note-apply"); if (b) b.disabled = !nt.value.trim(); };
+    if (ui.noteFocus != null) { nt.focus(); nt.setSelectionRange(ui.noteFocus, ui.noteFocus); }
+  }
+  const ap = $("#note-apply");
+  if (ap) ap.onclick = async () => {
+    const text = (ui.notes[ui.id] || "").trim(); if (!text) return;
+    ap.disabled = true;
+    try { await postNote("/api/inbox", { text }); ui.notes[ui.id] = ""; ui.noteErr = ""; ui.noteFocus = null; }
+    catch (e) { ui.noteErr = e.message; }
+    await loadRun();
+  };
+  document.querySelectorAll("[data-note-cancel]").forEach((b) => b.onclick = async () => {
+    try { await postNote("/api/inbox/cancel", { note: b.dataset.noteCancel }); ui.noteErr = ""; } catch (e) { ui.noteErr = e.message; }
+    await loadRun();
+  });
   const q = $("#q"); if (q) { q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); }; }
 }
 

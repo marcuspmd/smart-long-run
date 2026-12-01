@@ -26,6 +26,8 @@
  *                                                                limits.max_hook_continues_total in all (200)
  *   every criterion [x] but status still IN_PROGRESS            → keep going (at most twice): integrity check,
  *                                                                verify.mjs, REPORT.md, final status
+ * A continuation of a run IN_PROGRESS also carries the user's undelivered dashboard notes (inbox.mjs); notes never
+ * make it continue on their own — a note left pending arrives at the next step or when the run continues.
  * Env overrides: LONGRUN_MAX_CONTINUES, LONGRUN_MAX_CONTINUES_TOTAL.
  * Node.js 18+, built-in modules only.
  */
@@ -38,6 +40,7 @@ import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mj
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
+import { deliver as deliverNotes } from "./inbox.mjs";
 import { closingGaps, progressLine } from "./plan.mjs";
 import { isTemplate, refresh } from "./report.mjs";
 import { planWarnings, waves } from "./waves.mjs";
@@ -323,6 +326,15 @@ export function main(argv = process.argv.slice(2)) {
       const d = ownedRun(n.base, session);
       const background = n.env === "claude-code" ? runningBackgroundAgents(n.transcript).length : 0;
       if (d) reason = decide(d, session, n.base, { background });
+      // the user's dashboard notes ride on a continuation the hook already decided — never a reason to continue by themselves
+      if (d && reason) {
+        try {
+          const notes = deliverNotes(d, session.id, "hook");
+          if (notes) reason += "\n\n" + notes;
+        } catch {
+          /* notes are additive: never break the hook */
+        }
+      }
     }
   } catch {
     reason = null; // a broken hook must never trap the agent

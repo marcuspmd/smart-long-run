@@ -41,6 +41,8 @@ import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
 import { hookPending } from "./hook.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { budgetCheck, checkpoint, measure, parseTokens } from "./usage.mjs";
+import { briefLines, deliver as deliverNotes } from "./inbox.mjs";
+import { currentSession } from "./session.mjs";
 import { mainContextNow } from "./activity.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
 
@@ -541,6 +543,25 @@ export function inParallelGroup(d, t) {
 
 // ---------- subagent brief ----------
 
+/** The user's dashboard notes for a brief (inbox.mjs); never breaks the brief. */
+function safeNotes(d) {
+  try {
+    return briefLines(d);
+  } catch {
+    return [];
+  }
+}
+
+/** Print the dashboard notes this session has not received yet (inbox.mjs) — the path every agent has. */
+function printNotes(d) {
+  try {
+    const text = deliverNotes(d, currentSession()?.id || null, "plan");
+    if (text) console.log("\n" + text + "\n");
+  } catch {
+    /* notes are additive: never break a step */
+  }
+}
+
 /** The prompt to hand a subagent for one step: what to build, the only files it may touch, how it is checked. */
 export function subagentBrief(d, t) {
   const crit = parseDone(d).filter((c) => t.criteria.includes(c.id));
@@ -561,6 +582,7 @@ export function subagentBrief(d, t) {
       ? ["The main session already explored the code: start from the files and interfaces under `context:` and do not survey the rest of the repo — open anything else only when the step cannot be done without it."]
       : []),
     "Work test-first: write the failing test, implement, make it pass. Follow the project's conventions.",
+    ...safeNotes(d),
     `Run only your own check${checks.length ? `: ${checks.map((x) => `\`${x}\``).join(", ")}` : ""} — no full suite, build or install.`,
     "Answer with: what you built (behaviour, functions/components), the files you created or changed, and the output of your check.",
     `----- end brief ${t.id} -----`,
@@ -950,6 +972,7 @@ function main(argv) {
       }
       const p = syncState(d);
       console.log(`[plan] started ${newIds.join(", ")} · ${progressLine(p)}`);
+      printNotes(d);
       handoffHint(d, started.filter((t) => /^main/i.test(t.by || "main")));
       const subs = started.filter((t) => /subagent/i.test(t.by));
       if (subs.length) {
@@ -1066,6 +1089,7 @@ function main(argv) {
       if (!recorded.length) return 0;
       const p = syncState(d);
       console.log(`[plan] done ${recorded.join(", ")} · ${progressLine(p)}`);
+      printNotes(d);
       if (p.ready.length) {
         const ids2 = p.ready.map((t) => t.id);
         console.log(`[plan] ready NOW — their dependencies are done, do not wait for the rest of the stage: ${ids2.join(", ")}. ` +

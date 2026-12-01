@@ -193,7 +193,9 @@ One page instead of opening `STATE.md`, `DONE.md`, `LOG.md` and `evidence.jsonl`
 - **Report:** `REPORT.md` as a page — a hero with the status and the numbers, the **How to run it** runbook as numbered steps with a copy button on every command (install, migrations, start, URLs, test accounts, tests), the visual evidence, then the full report; download the `.md`, copy it, or print to PDF.
 - **Contract** (REQUEST, SPEC, PLAN, REPORT and the integrity findings).
 
-It is read-only and listens on 127.0.0.1 only. `--snapshot` prints the same data as JSON.
+- **Notes to the agent** (Overview): forgot something after the run left? Write it and click **Apply**. The agent gets it at its next tool call (Claude Code, Codex: `inbox-hook.mjs`) or at its next `plan.mjs start`/`done` (every agent), and subagents get it in their briefs. A note is extra context, never a contract change. One that contradicts an approved criterion is logged and goes to the report as a follow-up. A note written while the run waits for you or is paused is delivered when it continues. Until the agent receives it, it can be cancelled. Every note shows in `LOG.md` and in the report's "Notes from the user" section (`scripts/inbox.mjs`, `inbox.jsonl`).
+
+The only thing the dashboard writes is these notes. It listens on 127.0.0.1 only, and a write must come from its own page: same origin, a token the server puts in the page, and a JSON body. `--snapshot` prints the same data as JSON.
 
 ### Verification rounds
 

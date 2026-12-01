@@ -8,7 +8,7 @@
  * Filled from the files (no tokens spent): status line, assumptions and corrected provisional criteria,
  * "What was done" (plan.mjs report), the criteria table with each one's last command run and
  * verifier verdict, evidence (evidence.mjs markdown; the screenshots full size in a last appendix), deviations / disputed criteria / integrity acks
- * from LOG.md and DONE.md, the verification rounds, integrity (guard.mjs) and usage (usage.mjs).
+ * from LOG.md and DONE.md, the user's dashboard notes (inbox.mjs) and what was done with each, the verification rounds, integrity (guard.mjs) and usage (usage.mjs).
  * Left as <fill: …> for the agent: the one-sentence summary, "How to run it" (the runbook with the
  * exact commands used during verification) and, when the status needs it, the blocker / pause notes.
  * The web-admin run spent ~4 min of the main model writing a 38 KB report by hand; this is the same
@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as evidence from "./evidence.mjs";
 import * as guard from "./guard.mjs";
+import * as inbox from "./inbox.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { reportMarkdown } from "./plan.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
@@ -112,6 +113,9 @@ export function build(d) {
     .map((e) => `- ${e.title}${e.body ? ` — ${one(e.body, 300)}` : ""}`);
   const disputed = crits.filter((c) => c.status === "disputed").map((c) => `- ${c.id} [?] — ${one(c.text)} (needs your decision; see LOG.md)`);
   out.push("## Deviations and disputed criteria", "", ...(devs.length || disputed.length ? [...disputed, ...devs] : ["- none"]), "");
+  // what the user added from the dashboard while the run was going, and what the agent did with each (LOG.md)
+  const notes = safe(() => inbox.markdown(d), "");
+  if (notes) out.push(notes, "");
 
   if (status === "BLOCKED") out.push("## Blocker", "", "- What blocks: <fill>", "- Already tried: <fill>", "- To unblock, I need you to: <fill>", "");
   if (status === "PAUSED") {
@@ -149,7 +153,7 @@ export const unfilled = (text) => (String(text).replace(/<!--[\s\S]*?-->/g, "").
 export const isTemplate = (text) => !String(text || "").trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(text);
 
 // the "## " sections build() writes from the records: a refresh replaces them; every other section is the agent's
-const GENERATED = /^(⚠ Assumptions made without a gate|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Verification rounds|Integrity|Usage|Appendix — screenshots|Appendix — files)\b/;
+const GENERATED = /^(⚠ Assumptions made without a gate|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Usage|Appendix — screenshots|Appendix — files)\b/;
 // written with <fill…> by build(), then by the agent: kept once filled in
 const FILLED_BY_AGENT = /^(How to run it|Blocker|Paused)\b/;
 
