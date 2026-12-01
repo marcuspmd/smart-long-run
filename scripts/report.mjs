@@ -13,7 +13,9 @@
  * exact commands used during verification) and, when the status needs it, the blocker / pause notes.
  * The web-admin run spent ~4 min of the main model writing a 38 KB report by hand; this is the same
  * report in under a second, plus a few short paragraphs.
- * An existing REPORT.md that is not the template is kept unless --force.
+ * An existing REPORT.md that is not the template is refreshed: the sections above are rebuilt from the records,
+ * the agent's summary sentence, "How to run it" and its own sections are kept (refresh()). --force rewrites it all.
+ * The stop hook refreshes it when the run reaches a final status, so a hand-edited report never closes the run stale.
  * Node.js 18+, built-in modules only.
  */
 import fs from "node:fs";
@@ -143,6 +145,76 @@ export function build(d) {
 /** Placeholders the agent still has to fill. */
 export const unfilled = (text) => (String(text).replace(/<!--[\s\S]*?-->/g, "").match(/<fill[^>]*>/g) || []).length;
 
+/** REPORT.md is still the template (or empty): writing it loses nothing. */
+export const isTemplate = (text) => !String(text || "").trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(text);
+
+// the "## " sections build() writes from the records: a refresh replaces them; every other section is the agent's
+const GENERATED = /^(⚠ Assumptions made without a gate|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Verification rounds|Integrity|Usage|Appendix — screenshots|Appendix — files)\b/;
+// written with <fill…> by build(), then by the agent: kept once filled in
+const FILLED_BY_AGENT = /^(How to run it|Blocker|Paused)\b/;
+
+/** { pre, sections: [{head, text}] } — "## " headings outside code fences. */
+function sections(text) {
+  const lines = String(text).split("\n");
+  const out = { pre: [], sections: [] };
+  let cur = null;
+  let fence = false;
+  for (const line of lines) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (!fence && /^## (?!#)/.test(line)) {
+      cur = { head: line.slice(3).trim(), lines: [line] };
+      out.sections.push(cur);
+      continue;
+    }
+    (cur ? cur.lines : out.pre).push(line);
+  }
+  return { pre: out.pre.join("\n"), sections: out.sections.map((s) => ({ head: s.head, text: s.lines.join("\n").replace(/\s+$/, "") })) };
+}
+
+/** The agent's one-sentence summary in an existing report's status line, or null. */
+function summaryOf(text) {
+  const line = String(text).split("\n").find((l) => /^\*\*Status: [^*]+\*\* — /.test(l));
+  if (!line) return null;
+  const rest = line.replace(/^\*\*Status: [^*]+\*\* — /, "");
+  const cut = rest.search(/ · \d+\/\d+ criteria passed/);
+  const s = (cut === -1 ? rest : rest.slice(0, cut)).trim();
+  return s && !/<fill/.test(s) ? s : null;
+}
+
+/**
+ * REPORT.md rebuilt from the records, keeping what the agent wrote: the summary sentence, "How to run it",
+ * a filled Blocker / Paused note and every section of its own ("Bugs found", "Limits", …, placed after
+ * "How to run it"). all-tests-green: the agent edited REPORT.md by hand after the last round and closed the run
+ * on a header that still said "0/19 criteria passed", every criterion ⏳ and the usage of 40 min earlier.
+ */
+export function refresh(d, current = null) {
+  const f = path.join(d, "REPORT.md");
+  const cur = current ?? (isFile(f) ? readText(f) : "");
+  const fresh = build(d);
+  if (isTemplate(cur)) return fresh;
+  const old = sections(cur);
+  const neu = sections(fresh);
+  const had = new Map(old.sections.filter((s) => FILLED_BY_AGENT.test(s.head)).map((s) => [s.head.match(FILLED_BY_AGENT)[1], s.text]));
+  const own = old.sections.filter((s) => !GENERATED.test(s.head) && !FILLED_BY_AGENT.test(s.head)).map((s) => s.text);
+  const sum = summaryOf(cur);
+  // a refresh adds no <fill…> the agent had not been given: a report without a summary sentence stays without one
+  const pre = sum ? neu.pre.replace("<fill: one sentence on the result>", sum.replace(/\$/g, "$$$$"))
+    : /^\*\*Status: [^*]+\*\* — <fill/m.test(cur) ? neu.pre : neu.pre.replace("<fill: one sentence on the result> · ", "");
+  const out = [pre.replace(/\s+$/, "")];
+  let placed = false;
+  for (const s of neu.sections) {
+    const k = s.head.match(FILLED_BY_AGENT)?.[1];
+    if (k && had.has(k)) out.push(/<fill/.test(had.get(k)) ? s.text : had.get(k));
+    else if (!k) out.push(s.text);
+    if (k === "How to run it") {
+      out.push(...own);
+      placed = true;
+    }
+  }
+  if (!placed) out.splice(2, 0, ...own);
+  return out.join("\n\n") + "\n";
+}
+
 function main(argv) {
   let a;
   let pos;
@@ -160,19 +232,21 @@ function main(argv) {
     console.log("no long-run state (.longrun/…/STATE.md) here or above");
     return 1;
   }
-  const text = build(d);
+  const f = path.join(d, "REPORT.md");
+  const cur = isFile(f) ? readText(f) : "";
+  const kept = !isTemplate(cur) && !a.force;
+  const text = kept ? refresh(d, cur).replace(/\n$/, "") : build(d);
   if (a.stdout) {
     console.log(text);
     return 0;
   }
-  const f = path.join(d, "REPORT.md");
-  const cur = isFile(f) ? readText(f) : "";
-  const template = !cur.trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(cur);
-  if (!template && !a.force) {
-    console.error("report.mjs: REPORT.md already has content — pass --force to regenerate it (or --stdout to see the draft)");
-    return 3;
-  }
   fs.writeFileSync(f, text + "\n", "utf8");
+  if (kept) {
+    const n = unfilled(text);
+    console.log(`[report] REPORT.md refreshed from the records — your summary, "How to run it" and your own sections were kept` +
+      (n ? `; ${n} <fill…> placeholder(s) left` : "") + " (--force rewrites it from scratch)");
+    return 0;
+  }
   const n = unfilled(text);
   console.log(`[report] REPORT.md written (${Math.round(Buffer.byteLength(text) / 1024)} KB)` +
     (n ? ` — fill the ${n} <fill…> placeholder(s): the one-sentence summary and "How to run it" (exact commands)` : ""));

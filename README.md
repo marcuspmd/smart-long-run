@@ -195,7 +195,7 @@ It is read-only and listens on 127.0.0.1 only. `--snapshot` prints the same data
 
 ### Verification rounds
 
-The verifier's answer is never left in the chat: `verification.mjs record <state_dir> --file answer.md` keeps it in `verification/round-<n>.md` and applies it. Failed criteria become `[!]` with one more attempt, the round goes under "Independent verification" in `DONE.md`, `STATE.md` moves to `rework`, and `LOG.md` gets the failures. Marking `[x]` again without a new approved round is a blocking `rejected:D<n>` finding, and so is finishing with no round at all (`unreviewed`).
+The verifier's answer is never left in the chat: `verification.mjs record <state_dir>` reads it from the verifier's own transcript, verbatim, keeps it in `verification/round-<n>.md` and applies it (`--file answer.md` where transcripts cannot be read; a pasted answer that disagrees with the transcript, or reads like a summary, is refused). Failed criteria become `[!]` with one more attempt, the round goes under "Independent verification" in `DONE.md`, `STATE.md` moves to `rework`, and `LOG.md` gets the failures. Marking `[x]` again without a new approved round is a blocking `rejected:D<n>` finding, and so is finishing with no round at all (`unreviewed`).
 
 ### Parallel work
 

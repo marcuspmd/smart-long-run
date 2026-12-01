@@ -135,10 +135,17 @@ function baseline(root, stateBase, globs) {
   if (head.ok && head.out.trim()) {
     // files that already differ from HEAD at the gate are not the run's doing: remember their content
     const dirty = {};
+    // every file that already differs from HEAD at the gate, protected or not: the work of an earlier run left
+    // uncommitted (all-tests-green listed 15 files of e2e-flows as its own, and credited them to its steps)
+    const before = {};
+    const state = path.relative(root, stateBase).split(path.sep).join("/");
     for (const p of lines(git(root, ["ls-files", "-m", "-d", "-o", "--exclude-standard"]).out)) {
-      if (isProtected(p) && !TOOLING.test(p)) dirty[p] = fileSha(path.join(root, p));
+      if (TOOLING.test(p) || (state && (p === state || p.startsWith(state + "/")))) continue;
+      const sha = fileSha(path.join(root, p));
+      if (isProtected(p)) dirty[p] = sha;
+      if (Object.keys(before).length < 20000) before[p] = sha;
     }
-    return { kind: "git", head: head.out.trim(), dirty };
+    return { kind: "git", head: head.out.trim(), dirty, before };
   }
   const files = {};
   for (const p of walkProtected(root, isProtected, stateBase)) files[p] = fileSha(path.join(root, p));

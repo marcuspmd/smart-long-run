@@ -53,6 +53,8 @@ describe("spawn hook", () => {
     assert.equal(classOf({ description: "verificação final" }), "verifier");
     assert.equal(classOf({ description: "x", prompt: "You are an independent verifier." }), "verifier");
     assert.equal(classOf({ description: "[explore] map the payment module" }), "explore");
+    assert.equal(classOf({ description: "T1.3 ai-modules e2e fix", prompt: "[implement] T1.3 Repo … make the spec pass" }), "implement");
+    assert.equal(classOf({ description: "T1.3 fix", prompt: "Fix it. Notes: [implement] later" }), null, "only a tag opening the brief");
     assert.deepEqual(stepIds({ description: "T3.10, T3.11", prompt: "and T3.12" }), ["T3.10", "T3.11", "T3.12"]);
   });
 

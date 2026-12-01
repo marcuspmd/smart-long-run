@@ -4,7 +4,7 @@ Use this prompt when spawning a subagent in phase 4, with the model `env.mjs` pr
 
 **From the second round on, pass the scope.** `node {baseDir}/scripts/verification.mjs scope <state_dir>` lists what the round judges: what did not pass, what the rework touched (`files:`), and the manual end-to-end criteria; the rest carry their PASSED over and only have their commands re-run. A file outside every criterion's `files:` is judged with the criteria of the step that built it (its `plan.mjs done` record in LOG.md); only a file no glob and no step owns makes it a full round — so always record steps with `plan.mjs done` (and `--files` when git cannot see them); `--full` forces one (say, when the rework was large). `record` fills the carried verdicts in.
 
-**Start during execution (early rounds).** Waiting for the last step costs the whole verification on the critical path (~10 min a round in the web-admin run). When `plan.mjs done` reports a stage delivered, run `node {baseDir}/scripts/verification.mjs scope <state_dir> --early`: it lists the delivered criteria with `files:` that were not passed yet or changed since (end-to-end criteria and "Nothing broken" wait for the end). Spawn this same prompt **in the background** with that scope, tell it to judge only those (no browser walk of the whole app), and keep executing. When it answers: `verification.mjs record <state_dir> --early --file <answer>`. An early round can reject — FAILED becomes `[!]`, fix it while the rest runs — but never approves: the guard holds `DONE` until a regular round. That final round (`scope` without `--early`) then judges only what the early rounds left: end-to-end, "Nothing broken", and whatever changed after them. `scope` remembers when each round began, so files changed while a verifier was reading count for the next one. Several early rounds are fine; do not start one while another is still running.
+**Start during execution (early rounds).** Waiting for the last step costs the whole verification on the critical path (~10 min a round in the web-admin run). When `plan.mjs done` reports a stage delivered, run `node {baseDir}/scripts/verification.mjs scope <state_dir> --early`: it lists the delivered criteria with `files:` that were not passed yet or changed since (end-to-end criteria and "Nothing broken" wait for the end). Spawn this same prompt **in the background** with that scope, tell it to judge only those (no browser walk of the whole app), and keep executing. When it answers: `verification.mjs record <state_dir> --early` (its answer is read from its transcript, verbatim; `--file` only where transcripts cannot be read). An early round can reject — FAILED becomes `[!]`, fix it while the rest runs — but never approves: the guard holds `DONE` until a regular round. That final round (`scope` without `--early`) then judges only what the early rounds left: end-to-end, "Nothing broken", and whatever changed after them. `scope` remembers when each round began, so files changed while a verifier was reading count for the next one. Several early rounds are fine; do not start one while another is still running.
 
 ---
 
@@ -21,7 +21,7 @@ Read:
 - This round's scope (from round 2 on): <output of verification.mjs scope> — judge in full only the criteria it lists; for the carried ones only re-run the commands it names (one that fails is FAILED) and list them as PASSED with that output
 
 For each criterion D1..Dn:
-1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now. If it is a file, open and read it. If it is a measurement, measure.
+1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now (through `node <baseDir>/scripts/verify.mjs <state dir> D<n> --verifier` when you want it recorded; the main session waits while your round is open). If it is a file, open and read it. If it is a measurement, measure.
 2. Actively look for reasons to fail it.
    - In documents, start with the summary and the conclusion: comparative and superlative claims ("the only one that…", "the cheapest", "always", "none") are the ones most often wrong, because they condense several sources into one sentence. Check each against the document's own data and its sources.
    - In code: edge cases (malformed input right before a valid one, empty, huge, encoding), a criterion met only to the letter, a test that does not test what it says, a mock of the very object under test, a hardcoded value, files changed outside the scope.
@@ -60,9 +60,14 @@ APPROVED | REJECTED (<failed criteria>)
 
 ## Using the answer
 
-- **Record it, whole, before anything else:** save the answer to a file and run
-  `node {baseDir}/scripts/verification.mjs record <state_dir> --file <answer.md> --model <model>`
-  (or pipe it on stdin; `--by self-check` for the adversarial self-check — see "Without subagents"). Before it writes
+- **Record it, whole, before anything else:** run `node {baseDir}/scripts/verification.mjs record <state_dir>`.
+  The answer is read from the verifier's own transcript, verbatim — never rewrite, shorten or merge its lines
+  (e2e-flows / all-tests-green: the main session wrote "D{i}: PASSED — rodada 2 (opus)" in a loop and the verifier's
+  evidence per criterion was lost). Where transcripts cannot be read, save its answer as it came and pass
+  `--file <answer.md> --model <model>` (or stdin); a pasted answer that disagrees with the transcript, or reads like a
+  summary ("D1..D11: PASSED", one evidence on every line, a pointer to the round file), is refused. A round that
+  leaves criteria of its scope unjudged is INCOMPLETE, not APPROVED. `--by self-check` for the adversarial
+  self-check — see "Without subagents". Before it writes
   anything it checks who judged the round against the run's own transcripts (every agent): a round recorded as the
   verifier needs a subagent that ran for it since `scope` opened the round (exit 3 otherwise; the round keeps
   `subagent: {provider, id}`), and give the verifier a description that says so ("verifier — round 2"). It keeps the answer in

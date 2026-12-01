@@ -32,11 +32,13 @@
  * Node.js 18+, built-in modules only.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { SCRIPTS_DIR, fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
+import { hookPending } from "./hook.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { measure } from "./usage.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
@@ -332,8 +334,11 @@ function git(root, args) {
 export function changedFiles(d) {
   const root = projectRoot(d);
   let head = null;
+  let before = {}; // files already changed at the gate → their content then (guard.mjs seal)
   try {
-    head = JSON.parse(readText(path.join(d, "contract.lock.json"))).baseline?.head || null;
+    const b = JSON.parse(readText(path.join(d, "contract.lock.json"))).baseline || {};
+    head = b.head || null;
+    before = b.before || {};
   } catch {
     head = null;
   }
@@ -366,7 +371,18 @@ export function changedFiles(d) {
     }
     out.set(p, { path: p, status: "A", added: n, deleted: 0 });
   }
-  return [...out.values()].filter((f) => !f.path.startsWith(stateRel + "/")).sort((a, b) => a.path.localeCompare(b.path));
+  // a file as it was at the gate is not this run's work (an earlier run left it uncommitted)
+  const untouched = (f) => {
+    if (!(f.path in before)) return false;
+    let now = null;
+    try {
+      now = createHash("sha256").update(fs.readFileSync(path.join(root, f.path))).digest("hex").slice(0, 16); // guard.mjs fileSha
+    } catch {
+      now = null;
+    }
+    return now === before[f.path];
+  };
+  return [...out.values()].filter((f) => !f.path.startsWith(stateRel + "/") && !untouched(f)).sort((a, b) => a.path.localeCompare(b.path));
 }
 
 const IGNORE = new Set([".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".longrun", ".ai", ".claude", ".agents", ".gemini", ".codex"]);
@@ -681,7 +697,7 @@ export function closingGaps(d, { u = null, provider = null } = {}) {
   const closing = rounds.filter((r) => !r.early).at(-1);
   if (closing && /self/i.test(String(closing.by || "")) && !closing.deviation && canSpawn(provider, u) && independentVerifier(d)) {
     gaps.push(`verification round ${closing.round} is a self-check, but this agent can start subagents — the closing round needs the independent verifier ` +
-      "(references/verifier.md): spawn it, then `verification.mjs record --file <answer>`. Only if spawning is impossible here: `--by self-check --deviation \"why\"`");
+      "(references/verifier.md): spawn it, then `verification.mjs record` (its answer is read from its transcript). Only if spawning is impossible here: `--by self-check --deviation \"why\"`");
   }
   return gaps;
 }
@@ -805,6 +821,14 @@ function main(argv) {
     }
     if (cmd === "start") {
       const plan = parsePlan(d);
+      // the plan review comes before the first step (e2e-flows, all-tests-green: configured, never run)
+      const review = plan.tasks.every((t) => t.status === "pending") ? hookPending(d, "post_plan") : "";
+      if (review) {
+        console.error(`plan.mjs start: the post_plan review (${review}) has not run for this plan — \`hook.mjs run post_plan ${d}\` says how, ` +
+          `then \`hook.mjs done post_plan ${d} --evidence "what it found and what changed in PLAN.md"\`. ` +
+          `Only if it cannot run here: \`hook.mjs skip post_plan ${d} --reason "why"\` (a logged deviation).`);
+        return 3;
+      }
       const chosen = [];
       const again = [];
       for (const id of ids) {
@@ -833,6 +857,17 @@ function main(argv) {
       }
       for (const t of again) console.log(`[plan] ${t.id} is already started (by: ${t.by || "main"}) — nothing logged again; when it is finished: \`plan.mjs done ${t.id} --summary "…"\``);
       if (!chosen.length) return 0;
+      // at most limits.max_parallel_agents subagents at once (all-tests-green: 7 running with 6 configured)
+      const cap = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
+      const running = plan.tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
+      const asked = chosen.filter(([, by]) => /subagent/i.test(by));
+      if (cap > 0 && asked.length && running + asked.length > cap && !a.force) {
+        const room = Math.max(0, cap - running);
+        console.error(`plan.mjs start: ${running} subagent step(s) already running and limits.max_parallel_agents is ${cap} — ` +
+          (room ? `start ${asked.slice(0, room).map(([id]) => id).join(" ")} now and the rest as each one finishes` : "wait for one to finish (\`plan.mjs done\`)") +
+          ". More at once slows every one of them (shared CPU, test databases).");
+        return 3;
+      }
       const newIds = chosen.map(([id]) => id);
       for (const [id, by, stage, parallel] of chosen) {
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);

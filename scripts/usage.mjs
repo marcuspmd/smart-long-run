@@ -292,6 +292,7 @@ export function measure(d, meta = null, now = null) {
         duration_s: events.length > 1 ? (hi - lo) / 1000 : 0,
         // when it ran (ms): plan.mjs and verification.mjs match subagents to the steps and rounds that claim one
         start: events.length ? lo : null, end: events.length ? hi : null,
+        file, // its transcript: verification.mjs reads a verifier's answer from it, verbatim
       });
     }
   }

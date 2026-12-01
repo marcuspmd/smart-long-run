@@ -300,13 +300,22 @@ describe("incremental rounds (scope)", () => {
     const rec = JSON.parse(fs.readFileSync(path.join(q.state, "verification", "rounds.jsonl"), "utf8").trim());
     assert.deepEqual([rec.early, rec.final, rec.started], [true, "PARTIAL", started]);
     assert.ok(!fs.existsSync(pend));
+    assert.equal(parseState(q.state).phase, "execution", "an early scope leaves the phase alone");
   });
 
-  it("CLI: the final round's scope asks for the post_verification review first, until the log shows it ran", () => {
+  it("CLI: a regular scope moves the phase to verification (round 2 is not counted as rework)", () => {
+    q.writeState({ phase: "rework" });
+    assert.match(q.run("verification.mjs", ["scope", q.state]).stdout, /judges all 5 criteria[\s\S]*do not re-run the suite/);
+    assert.equal(parseState(q.state).phase, "verification");
+  });
+
+  it("CLI: the final round's scope asks for the post_verification review first, until done or skipped is recorded", () => {
     q.write(".ai/long-run.yml", 'hooks:\n  post_verification: "smart-code-review"\n');
     assert.match(q.run("verification.mjs", ["scope", q.state]).stdout, /run the post_verification review now[\s\S]*smart-code-review[\s\S]*regression test/);
     assert.doesNotMatch(q.run("verification.mjs", ["scope", q.state, "--early"]).stdout, /post_verification/, "early rounds are not held");
     assert.equal(q.run("hook.mjs", ["run", "post_verification", q.state]).status, 0);
+    assert.match(q.run("verification.mjs", ["scope", q.state]).stdout, /post_verification review now/, "handing it over is not running it");
+    assert.equal(q.run("hook.mjs", ["skip", "post_verification", q.state, "--reason", "no reviewer skill can run in this sandbox"]).status, 0);
     assert.doesNotMatch(q.run("verification.mjs", ["scope", q.state]).stdout, /post_verification review now/);
   });
 
@@ -317,6 +326,21 @@ describe("incremental rounds (scope)", () => {
     const r = record(q.state, "- D1: PASSED — fixed\n\n## Final verdict\nAPPROVED\n");
     assert.deepEqual(r.missing, ["D2", "D4"]);
     assert.match(q.read(".longrun/LOG.md"), /not judged although in scope: D2, D4/);
+  });
+});
+
+describe("verify --lint: weak checks", () => {
+  it("flags a repeat the command does not do, a file inspection for a behaviour, and a checker the run writes", async () => {
+    const { weakCriterion } = await import("../scripts/verify.mjs");
+    const w = (text, command, tracked = () => true) => weakCriterion({ text, command }, p.root, tracked);
+    assert.match(w("Suíte e2e passa, repetida uma segunda vez sem flakiness", "npx jest --config jest.e2e.config.js")[0], /runs once/);
+    assert.deepEqual(w("e2e passes twice", "npx jest -c e2e && npx jest -c e2e"), []);
+    assert.match(w("known-failures vazio e check-e2e-baseline reprova qualquer falha",
+      "node -e \"process.exit(require('./k.json').suites.length?1:0)\"")[0], /inspects a file .* behaviour \("reprova"\)/);
+    assert.deepEqual(w("coverage-summary.json exists", "test -f coverage/combined/coverage-summary.json"), []);
+    assert.match(w("Suíte sem regressão", "node tools/check-e2e-baseline.js", () => false)[0], /tools\/check-e2e-baseline\.js, a checker this run writes/);
+    assert.deepEqual(w("Suíte sem regressão", "node tools/check-e2e-baseline.js"), [], "a checker already in git");
+    assert.deepEqual(w("flow passes", "npx jest test/e2e/flow-x.e2e-spec.ts", () => false), [], "a new test file run by the project's runner is the work itself");
   });
 });
 
@@ -354,5 +378,43 @@ describe("round budget lines", () => {
     } finally {
       q.cleanup();
     }
+  });
+});
+
+describe("parseVerdict: ranges and lists", () => {
+  it("expands D1..D11, D13 a D15 and D2, D5 e D7 (all-tests-green round 1 read as 1 criterion judged)", () => {
+    const r = parseVerdict("- D1..D3: PASSED\n- D4: FAILED — tools fora do combinado\n- D5 a D6: PASSOU\n- D7, D9 e D8: PASSED — ok\n- D10–D11: PASSED\n");
+    assert.deepEqual(r.criteria.map((c) => `${c.id}:${c.verdict}`),
+      ["D1:PASSED", "D2:PASSED", "D3:PASSED", "D4:FAILED", "D5:PASSED", "D6:PASSED", "D7:PASSED", "D8:PASSED", "D9:PASSED", "D10:PASSED", "D11:PASSED"]);
+    assert.equal(r.final, "REJECTED");
+    assert.equal(parseVerdict("- D3 — PASSED — a D5 check\n").criteria.length, 1);
+  });
+  it("a regular round that leaves criteria in scope unjudged is INCOMPLETE, not APPROVED", () => {
+    const r = record(p.state, "- D1: PASSED — parser.js:10\n- D2: PASSED — Dashboard.tsx:8\n\n## Final verdict\nAPPROVED\n");
+    assert.deepEqual(r.missing, ["D3"]);
+    assert.equal(r.rec.final, "INCOMPLETE");
+    assert.equal(parseState(p.state).phase, "rework");
+  });
+});
+
+describe("verify.mjs while a verification round is open", () => {
+  it("holds the commands that took ≥ 60 s; the verifier (--verifier) and --force run them; early rounds hold nothing", () => {
+    fs.writeFileSync(path.join(p.state, "DONE.md"), "# Done criteria\n\n## Task-specific\n" +
+      "- [ ] D1 — suite | verify: `node -e 0` exits 0 | attempts: 0\n- [ ] D2 — lint | verify: `node -e 0` exits 0 | attempts: 0\n");
+    fs.writeFileSync(path.join(p.state, "evidence.jsonl"), JSON.stringify({ id: "D1", cmd: "node -e 0", exit: 0, duration_s: 380 }) + "\n" +
+      JSON.stringify({ id: "D2", cmd: "node -e 0", exit: 0, duration_s: 14 }) + "\n");
+    const pend = path.join(p.state, "verification", "pending.json");
+    fs.mkdirSync(path.dirname(pend), { recursive: true });
+    fs.writeFileSync(pend, JSON.stringify({ started: new Date().toISOString(), early: false }));
+    const held = p.run("verify.mjs", [p.state]);
+    assert.equal(held.status, 3);
+    assert.match(held.stderr, /verification round is open .* not re-running D1 \(/);
+    assert.equal(p.run("verify.mjs", [p.state, "D2"]).status, 0, "the light ones still run");
+    assert.equal(p.run("verify.mjs", [p.state, "--verifier"]).status, 0);
+    assert.equal(p.run("verify.mjs", [p.state, "--force"]).status, 0);
+    fs.writeFileSync(pend, JSON.stringify({ started: new Date().toISOString(), early: true }));
+    assert.equal(p.run("verify.mjs", [p.state]).status, 0);
+    fs.writeFileSync(pend, JSON.stringify({ started: new Date(Date.now() - 4 * 3600_000).toISOString(), early: false }));
+    assert.equal(p.run("verify.mjs", [p.state]).status, 0, "an abandoned round holds nothing");
   });
 });

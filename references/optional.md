@@ -21,7 +21,7 @@ node {baseDir}/scripts/hook.mjs list                      # what is configured (
 node {baseDir}/scripts/hook.mjs run post_plan <state_dir> # at that moment of the run
 ```
 
-- The value is a **skill name** (no spaces or shell characters, e.g. `smart-plan-review`): the script answers `invoke_skill` — run that skill now and fold its findings into `SPEC.md` / `PLAN.md` / the code before going on.
+- The value is a **skill name** (no spaces or shell characters, e.g. `smart-plan-review`): the script answers `invoke_skill` and names the skill's `SKILL.md` wherever it is installed (`.claude/skills`, `.agents/skills`, `~/.claude/skills`, …) — run that skill now (if your skill tool does not list it, read that file and follow it) and fold its findings into `SPEC.md` / `PLAN.md` / the code before going on. Then record it: `hook.mjs done <hook> <state_dir> --evidence "what it found and what changed"`. Running the hook only hands the skill over: until `done` (or `skip --reason`, a logged deviation, when it truly cannot run here) the hook is pending — `plan.mjs start` refuses the first step while `post_plan` is pending, and `verification.mjs scope` keeps asking for `post_verification`.
 - The value is a **command** (has a space, a path separator, or ends in `.sh` / `.py` / `.js` / `.mjs`): it runs from the project root with `LONGRUN_RUN` (and, as before, `LONGRUN_DIR`) = the state dir, `LONGRUN_SLUG` and `HOOK_NAME` set; a non-zero exit is reported, not fatal.
 - Every trigger is appended to `LOG.md`.
 

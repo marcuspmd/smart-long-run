@@ -235,6 +235,27 @@ export function activity(file) {
   return out;
 }
 
+/** The whole text of the thread's last agent message (a subagent's answer), or null. */
+export function finalText(file) {
+  let text;
+  try {
+    text = readRollout(file);
+  } catch {
+    return null;
+  }
+  let last = null;
+  for (const line of text.split("\n")) {
+    if (!line.includes("agent_message")) continue;
+    try {
+      const o = JSON.parse(line);
+      if (o?.type === "event_msg" && o.payload?.type === "agent_message" && o.payload.message) last = String(o.payload.message);
+    } catch {
+      /* skip */
+    }
+  }
+  return last ? last.trim() : null;
+}
+
 /**
  * Context use (see claude.mjs context()): token_count events carry info.last_token_usage (the last request:
  * input_tokens includes cached) and info.model_context_window; a `compacted` record (or event_msg

@@ -84,11 +84,30 @@ describe("lifecycle hooks", () => {
 
   it("CLI run prints the skill to invoke", () => {
     p.write(".ai/long-run.yml", 'hooks:\n  post_plan: "smart-plan-review"\n');
+    const missing = p.run("hook.mjs", ["run", "post_plan", p.state]);
+    assert.equal(missing.status, 0, missing.stderr);
+    assert.match(missing.stdout, /'smart-plan-review' \(hook post_plan\) is not installed[\s\S]*hook\.mjs skip post_plan/);
+    // e2e-flows: installed in .agents/skills, which Claude Code's Skill tool does not list — "not installed", skipped
+    p.write(".agents/skills/smart-plan-review/SKILL.md", "---\nname: smart-plan-review\n---\n");
     const r = p.run("hook.mjs", ["run", "post_plan", p.state]);
-    assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.includes("Run skill 'smart-plan-review'"));
+    assert.match(r.stdout, /read .*\.agents\/skills\/smart-plan-review\/SKILL\.md and follow it/);
     assert.equal(p.run("hook.mjs", ["get", "post_plan"]).stdout.trim(), "smart-plan-review");
     assert.equal(p.run("hook.mjs", ["get", "post_contract"]).status, 1);
+  });
+
+  it("a skill hook is pending until done or skipped is recorded; running it is not doing it", () => {
+    p.write(".ai/long-run.yml", 'hooks:\n  post_plan: "smart-plan-review"\n  post_execution: "node -e 0"\n');
+    assert.equal(hook.hookPending(p.state, "post_plan"), "smart-plan-review");
+    p.run("hook.mjs", ["run", "post_plan", p.state]);
+    assert.equal(hook.hookPending(p.state, "post_plan"), "smart-plan-review", "the delegation line is not the review");
+    assert.equal(p.run("hook.mjs", ["done", "post_plan", p.state]).status, 2, "done needs --evidence");
+    assert.equal(p.run("hook.mjs", ["done", "post_plan", p.state, "--evidence", "2 findings, both fixed"]).status, 0);
+    assert.equal(hook.hookPending(p.state, "post_plan"), "");
+    assert.equal(hook.hookPending(p.state, "post_execution"), "node -e 0");
+    p.run("hook.mjs", ["run", "post_execution", p.state]);
+    assert.equal(hook.hookPending(p.state, "post_execution"), "", "a command counts once executed");
+    assert.equal(hook.hookPending(p.state, "post_contract"), "");
   });
 });
 

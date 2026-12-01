@@ -113,6 +113,38 @@ export function scan(file, since = null, until = null) {
   return { events, rows: [...rows.values()], lines, skipped };
 }
 
+/**
+ * The whole text of the last assistant message in a transcript — for a subagent, its answer to the main session
+ * (verification.mjs records a verifier's round from it, verbatim). null when there is none.
+ */
+export function finalText(file) {
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return null;
+  }
+  let lastId = null;
+  const parts = new Map();
+  for (const line of text.split("\n")) {
+    if (!line.includes('"assistant"')) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
+    const texts = o.message.content.filter((b) => b?.type === "text" && b.text?.trim()).map((b) => b.text);
+    if (!texts.length) continue;
+    const id = o.message.id || o.uuid || String(parts.size);
+    if (!parts.has(id)) parts.set(id, []);
+    parts.get(id).push(...texts);
+    lastId = id;
+  }
+  return lastId ? parts.get(lastId).join("\n\n").trim() : null;
+}
+
 /** [{ts, kind, name, detail}] — the user's messages, the agent's text and its tool calls (activity.mjs). */
 export function activity(file) {
   const out = [];

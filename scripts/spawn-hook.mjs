@@ -36,7 +36,9 @@ const family = (m) => (String(m || "").toLowerCase().match(/fable|opus|sonnet|ha
 export function classOf(input = {}) {
   const desc = String(input.description || input.name || "");
   const prompt = String(input.prompt || input.message || input.task || "").slice(0, 4000);
-  const tag = desc.match(new RegExp(`\\b(${CLASSES.join("|")})\\b`, "i")) || prompt.match(new RegExp(`\\bclass[:\\s]+(${CLASSES.join("|")})\\b`, "i"));
+  // also a "[implement]" tag opening the brief (all-tests-green: every brief began with one, every spawn was logged unclassified)
+  const tag = desc.match(new RegExp(`\\b(${CLASSES.join("|")})\\b`, "i")) || prompt.match(new RegExp(`\\bclass[:\\s]+(${CLASSES.join("|")})\\b`, "i")) ||
+    prompt.match(new RegExp(`^\\s*\\[(${CLASSES.join("|")})\\]`, "i"));
   if (tag) return tag[1].toLowerCase();
   if (/\bverif(ier|ication|icador|ica[çc][aã]o)\b/i.test(desc) || /independent verifier|verificador independente/i.test(prompt)) return "verifier";
   return null;

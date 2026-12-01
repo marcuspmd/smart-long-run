@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { closingGaps } from "../scripts/plan.mjs";
-import { build, unfilled } from "../scripts/report.mjs";
+import { build, refresh, unfilled } from "../scripts/report.mjs";
 import { project } from "./helpers.mjs";
 
 let p;
@@ -38,8 +38,35 @@ describe("report.mjs", () => {
     assert.ok(closingGaps(p.state).some((g) => /4 <fill…> placeholder/.test(g)));
     fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/<fill[^>]*>/g, "done"));
     assert.ok(!closingGaps(p.state).some((g) => /placeholder/.test(g)));
-    assert.equal(p.run("report.mjs", [p.state]).status, 3);
+    assert.equal(p.run("report.mjs", [p.state]).status, 0); // refreshed, not refused
+    assert.ok(!closingGaps(p.state).some((g) => /placeholder/.test(g)), "a refresh keeps what the agent filled in");
     assert.equal(p.run("report.mjs", [p.state, "--force"]).status, 0);
+    assert.equal(unfilled(fs.readFileSync(f, "utf8")), 4);
+  });
+  it("refresh rebuilds the record sections and keeps the summary, How to run it and the agent's own sections", () => {
+    // all-tests-green: edited by hand after the last round, closed on "0/19 criteria passed" and every criterion ⏳
+    const f = path.join(p.state, "REPORT.md");
+    fs.writeFileSync(f, build(p.state)
+      .replace("<fill: one sentence on the result>", "tudo verde e test:all criado")
+      .replace(/### Install\n```bash\n<fill: command>/, "### Install\n```bash\nnpm ci")
+      .replace(/<fill[^>]*>/g, "npm run test:all")
+      .replace("## Criteria", "## Bugs encontrados\n\n- pressão sem barra\n\n## Criteria"));
+    fs.writeFileSync(path.join(p.state, "DONE.md"), "# Done criteria\n\n## Task-specific\n" +
+      "- [x] D1 — dashboard totals | verify: `node -e 0` exits 0 | attempts: 0\n" +
+      "- [x] D2 — docs mention demo mode | verify: open README.md | attempts: 0\n");
+    const t = refresh(p.state);
+    assert.match(t, /\*\*Status: DONE\*\* — tudo verde e test:all criado · 2\/2 criteria passed/);
+    assert.match(t, /\| D2 \| docs mention demo mode \| ✅ \|/);
+    assert.match(t, /## How to run it[\s\S]*npm ci[\s\S]*## Bugs encontrados\n\n- pressão sem barra[\s\S]*## Criteria/);
+    assert.equal((t.match(/## Bugs encontrados/g) || []).length, 1);
+    assert.equal(unfilled(t), 0);
+    assert.equal(refresh(p.state, t), t, "a second refresh changes nothing");
+  });
+  it("refresh adds no placeholder the hand-written report did not have", () => {
+    const hand = "# Report\n\n## What was done\n\nD1 built: x.ts with the parser and its tests.\n";
+    const t = refresh(p.state, hand);
+    assert.equal(unfilled(t), 0);
+    assert.match(t, /\*\*Status: DONE\*\* — 1\/2 criteria passed/);
   });
 });
 

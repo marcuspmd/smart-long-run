@@ -4,11 +4,14 @@
  *
  * Usage:
  *   node verification.mjs record [dir] [--file <answer.md>] [--by verifier|self-check] [--model <m>]
- *        (without --file the verifier's answer is read from stdin)
+ *        the verifier's answer is read from its own transcript (the subagent that ran for the round), verbatim;
+ *        --file / stdin is only needed where transcripts cannot be read, and must agree with it when they can.
+ *        A pasted answer that reads like a summary ("D1..D11: PASSED", the same evidence on every line, evidence
+ *        pointing to the round file) is refused: the round keeps the verifier's own evidence per criterion.
  *   node verification.mjs list [dir] [--json]
  *   node verification.mjs show [dir] [<round>]
  *   node verification.mjs scope [dir] [--full|--early] [--json]   which criteria the next round judges
- *   node verification.mjs record [dir] --early --file <answer.md>      an early round, during execution
+ *   node verification.mjs record [dir] --early                          an early round, during execution
  *
  * `record` keeps the verifier's whole answer and makes it count:
  *   - <state dir>/verification/round-<n>.md   the answer, verbatim, with a header line
@@ -45,7 +48,9 @@ import { resolveEnvironment } from "./env.mjs";
 import { ENV_PROVIDER, loadMeta } from "./session.mjs";
 import { measure } from "./usage.mjs";
 import { globRe } from "./waves.mjs";
-import { getHookConfig } from "./hook.mjs";
+import { hookPending } from "./hook.mjs";
+import { PROVIDERS } from "./providers/index.mjs";
+import { weakCriteria } from "./verify.mjs";
 
 /**
  * The configured post_verification review (a code review, usually) that has not run yet in this run, or null.
@@ -53,16 +58,7 @@ import { getHookConfig } from "./hook.mjs";
  * reopened the run, the rework broke two criteria and the run closed on its last allowed round.
  */
 export function pendingReview(d) {
-  let value = "";
-  try {
-    value = getHookConfig("post_verification", projectRoot(d));
-  } catch {
-    return null;
-  }
-  if (!value) return null;
-  const log = path.join(d, "LOG.md");
-  const ran = isFile(log) && /^## .*(?:post_verification|hook_post_verification)/im.test(readText(log));
-  return ran ? null : value;
+  return hookPending(d, "post_verification") || null;
 }
 
 export const VERIFICATION_DIR = "verification";
@@ -91,11 +87,23 @@ const WORDS = {
   "NOT VERIFIABLE": "NOT_VERIFIABLE", NOT_VERIFIABLE: "NOT_VERIFIABLE", "NÃO VERIFICÁVEL": "NOT_VERIFIABLE",
   "NAO VERIFICAVEL": "NOT_VERIFIABLE", "NÃO VERIFICAVEL": "NOT_VERIFIABLE",
 };
-const VERDICT_RE = /^\s*(?:[-*+]\s*)?(?:\*\*)?(D\d+)(?:\*\*)?\s*(?:\([^)]*\)\s*)?[:—–-]\s*(?:\*\*)?(NOT[ _]VERIFIABLE|N[ÃA]O VERIFIC[ÁA]VEL|PASSED|PASSOU|PASS|APROVADO|FAILED|FALHOU|FAIL|FALHA|REPROVADO|OK)\b(?:\*\*)?\s*(?:[—–:-]\s*)?(.*)$/i;
+// one id ("D3"), a range ("D1..D11", "D1–D11", "D13 a D19", "D1 to D4") or a list ("D2, D5 e D7")
+const IDS = String.raw`D\d+(?:\s*(?:\.\.\.?|–|—|-|\bto\b|\ba\b|\baté\b)\s*D\d+|(?:\s*(?:,|\be\b|\band\b)\s*D\d+)+)?`;
+const VERDICT_RE = new RegExp(String.raw`^\s*(?:[-*+]\s*)?(?:\*\*)?(${IDS})(?:\*\*)?\s*(?:\([^)]*\)\s*)?[:—–-]\s*(?:\*\*)?(NOT[ _]VERIFIABLE|N[ÃA]O VERIFIC[ÁA]VEL|PASSED|PASSOU|PASS|APROVADO|FAILED|FALHOU|FAIL|FALHA|REPROVADO|OK)\b(?:\*\*)?\s*(?:[—–:-]\s*)?(.*)$`, "i");
 const FINAL_HEAD_RE = /^#+\s*(final verdict|veredito final|veredicto final)/i;
 const FINAL_RE = /\b(APPROVED|REJECTED|APROVADO|REPROVADO|REJEITADO)\b/i;
 
-/** { criteria: [{id, verdict, evidence}], final: 'APPROVED' | 'REJECTED' | null, failed: [ids] } */
+/** "D1..D4" → [D1, D2, D3, D4]; "D2, D5" → [D2, D5]; "D3" → [D3]. */
+export function expandIds(s) {
+  const ids = String(s).toUpperCase().match(/D\d+/g) || [];
+  if (ids.length === 2 && !/,|\bE\b|\bAND\b/i.test(s)) {
+    const [a, b] = ids.map((x) => +x.slice(1));
+    if (b >= a && b - a < 200) return Array.from({ length: b - a + 1 }, (_, i) => `D${a + i}`);
+  }
+  return ids;
+}
+
+/** { criteria: [{id, verdict, evidence, grouped}], final: 'APPROVED' | 'REJECTED' | null, failed: [ids] } */
 export function parseVerdict(text) {
   const byId = new Map();
   let final = null;
@@ -105,7 +113,8 @@ export function parseVerdict(text) {
     const m = line.match(VERDICT_RE);
     if (m && !inFinal) {
       const verdict = WORDS[m[2].toUpperCase().replace(/\s+/g, " ")] || "FAILED";
-      byId.set(m[1].toUpperCase(), { id: m[1].toUpperCase(), verdict, evidence: m[3].trim() });
+      const ids = expandIds(m[1]);
+      for (const id of ids) byId.set(id, { id, verdict, evidence: m[3].trim(), ...(ids.length > 1 ? { grouped: true } : {}) });
       continue;
     }
     if (inFinal && !final) {
@@ -271,12 +280,15 @@ export function scopeText(s) {
       ...(s.carry.length ? [`  carried over (PASSED, untouched since): ${s.carry.map((c) => c.id).join(", ")}`] : []),
       ...(s.pending.length ? [`  left for the final round (not delivered yet, end to end or "Nothing broken"): ${s.pending.join(", ")}`] : []),
       `  Spawn the verifier in the background now (judge only ${s.judge.map((j) => j.id).join(", ")}; no browser pass of the whole app), ` +
-        "keep executing, and when it answers: `verification.mjs record <state_dir> --early --file <answer>`. A FAILED one becomes [!]: fix it before the final round.",
+        "keep executing, and when it answers: `verification.mjs record <state_dir> --early`. A FAILED one becomes [!]: fix it before the final round.",
     ];
   }
   const review = s.review ? [`  Before spawning the verifier: run the post_verification review now (\`hook.mjs run post_verification <state_dir>\` → ${s.review}), ` +
-    "fix its blocking findings and give each one a new criterion D<n> whose verify: runs a regression test written for it — this round then judges the fixes, instead of a review reopening an approved run."] : [];
-  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...review];
+    "fix its blocking findings and give each one a new criterion D<n> whose verify: runs a regression test written for it — this round then judges the fixes, instead of a review reopening an approved run. " +
+    "Then `hook.mjs done post_verification <state_dir> --evidence \"…\"` (or `skip --reason` if it cannot run here)."] : [];
+  // while the verifier runs, the main session waits: the suite twice at once doubles load and time (all-tests-green)
+  const hold = "  While it runs, do not re-run the suite or the other long commands yourself (verify.mjs holds those until `record`): wait for its answer.";
+  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, hold, ...review];
   if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`, ...review];
   const cmds = s.carry.filter((c) => c.command).map((c) => c.id);
   return [
@@ -284,8 +296,9 @@ export function scopeText(s) {
     ...s.judge.map((j) => `  - ${j.id} — ${j.why}`),
     ...(s.carry.length ? [`  carried over (PASSED, files untouched since): ${s.carry.map((c) => `${c.id} (round ${c.from})`).join(", ")}`] : []),
     ...(s.changed.length ? [`  changed since round ${s.round - 1}: ${s.changed.slice(0, 12).join(", ")}${s.changed.length > 12 ? ` (+${s.changed.length - 12})` : ""}`] : []),
+    hold,
     `  Tell the verifier: judge only ${s.judge.map((j) => j.id).join(", ")} in full; for end-to-end criteria focus on the flows the changed files touch.` +
-      (cmds.length ? ` For the carried ones, only re-run their commands as a regression check (\`verify.mjs <state_dir> ${cmds.join(" ")}\`) — no review; one that fails is FAILED.` : ""),
+      (cmds.length ? ` For the carried ones, only re-run their commands as a regression check (\`verify.mjs <state_dir> ${cmds.join(" ")} --verifier\`) — no review; one that fails is FAILED.` : ""),
     ...review,
   ];
 }
@@ -321,6 +334,15 @@ function applyToDone(d, rec, parsed) {
   const before = text.slice(0, cut).replace(/\s*$/, "\n");
   text = before + entry.join("\n") + "\n" + text.slice(cut).replace(/^\n*/, next === -1 ? "" : "\n");
   fs.writeFileSync(f, text, "utf8");
+}
+
+/** STATE.md phase: <phase> (and updated:). */
+export function setPhase(d, phase) {
+  const f = path.join(d, "STATE.md");
+  if (!isFile(f)) return;
+  const t = readText(f).replace(/^(\s*phase\s*:\s*)([^#\n]*?)(\s*(?:#.*)?)$/m, (_, a, _v, c) => `${a}${phase}${c}`)
+    .replace(/^(\s*updated\s*:\s*)([^#\n]*?)(\s*(?:#.*)?)$/m, (_, a, _v, c) => `${a}${fmtLocal()}${c}`);
+  fs.writeFileSync(f, t, "utf8");
 }
 
 // STATE.md's verification_round counts regular rounds only: early rounds judge part of the work while it runs
@@ -413,7 +435,7 @@ export function admit(d, { by = "verifier", deviation = "", early = false } = {}
       ok: false,
       error: (deviation ? `"${deviation}" is not a reason to judge your own work. ` : "") +
         `this agent can start subagents (${providers.join(", ") || "detected"})${seen}: the round needs the independent verifier — ` +
-        "spawn it with the prompt in references/verifier.md, then `verification.mjs record <dir> --file <its answer>`. " +
+        "spawn it with the prompt in references/verifier.md, then `verification.mjs record <dir>` (its answer is read from its transcript). " +
         "Only if spawning is impossible here (no spawn tool, spawning denied or failing): `--by self-check --deviation \"why\"` (logged, shown in the report).",
     };
   }
@@ -424,7 +446,10 @@ export function admit(d, { by = "verifier", deviation = "", early = false } = {}
   const mine = { round, by, at: isoLocal(), ...(pend ? { started: pend.started } : {}) };
   const run = attribute(d, u, { rounds: [...rounds, mine] }).rounds.get(round);
   // the model it really ran on, for a round recorded without --model (chat-web's rounds had none)
-  if (run) return { ok: true, model: run.model || "", subagent: { provider: run.provider || "", id: String(run.id || ""), ...(run.description ? { description: run.description.slice(0, 120) } : {}) } };
+  if (run) {
+    return { ok: true, model: run.model || "", transcript: run.file || null,
+      subagent: { provider: run.provider || "", id: String(run.id || ""), ...(run.description ? { description: run.description.slice(0, 120) } : {}) } };
+  }
   return {
     ok: false,
     error: `recorded as an independent verifier, but no subagent ran for round ${round} in this run's sessions` +
@@ -434,8 +459,67 @@ export function admit(d, { by = "verifier", deviation = "", early = false } = {}
   };
 }
 
+/** The verifier's own answer: the last message in its transcript, or null where the agent cannot be read. */
+export function verifierAnswer(provider, file) {
+  if (!file) return null;
+  const p = PROVIDERS[provider] || null;
+  try {
+    return p?.finalText ? p.finalText(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+const sameVerdicts = (a, b) => {
+  const va = new Map(a.criteria.map((c) => [c.id, c.verdict]));
+  const vb = new Map(b.criteria.map((c) => [c.id, c.verdict]));
+  return [...new Set([...va.keys(), ...vb.keys()])].filter((id) => va.get(id) !== vb.get(id))
+    .map((id) => `${id} (verifier: ${va.get(id) || "not judged"}, yours: ${vb.get(id) || "missing"})`);
+};
+
+/**
+ * Why an answer written down by the main session (not read from the verifier's transcript) looks like a
+ * summary of the verdicts rather than the verifier's answer, or null. e2e-flows / all-tests-green: the main
+ * session wrote every round-2 line with a loop — "D{i}: PASSED — rodada 2 (opus), ver …/round-2.md" — and the
+ * verifier's evidence per criterion (file:line, counts) was lost.
+ */
+export function transcribed(parsed) {
+  const passed = parsed.criteria.filter((c) => c.verdict === "PASSED");
+  if (passed.filter((c) => c.grouped).length >= 3) return "several criteria share one line (\"D1..D11: PASSED\")";
+  if (passed.some((c) => /round-\d+\.md|verification\/round/i.test(c.evidence))) return "the evidence points to the round file itself";
+  const norm = (s) => s.replace(/D\d+/g, "D").replace(/\s+/g, " ").trim().toLowerCase();
+  const counts = new Map();
+  // a terse "ok" is a short answer; the same sentence on every line is a loop
+  for (const c of passed) if (norm(c.evidence).length >= 12) counts.set(norm(c.evidence), (counts.get(norm(c.evidence)) || 0) + 1);
+  const [ev, n] = [...counts].sort((a, b) => b[1] - a[1])[0] || ["", 0];
+  return n >= 3 ? `${n} criteria have the same evidence ("${ev.slice(0, 60)}")` : null;
+}
+
+/**
+ * The text a round records: the verifier's own answer when its transcript can be read (the given one may only
+ * agree with it), else the given text, unless it reads like a summary. → { text, source } | { error }.
+ */
+export function answerFor(given, own, { by = "verifier" } = {}) {
+  const g = given && given.trim() ? parseVerdict(given) : null;
+  if (!isSelf(by) && own && parseVerdict(own).criteria.length) {
+    const diff = g && g.criteria.length ? sameVerdicts(parseVerdict(own), g) : [];
+    if (diff.length) {
+      return { error: `the answer you passed differs from the verifier's own (its transcript): ${diff.slice(0, 8).join("; ")}. ` +
+        "Record without --file: the round is read from the verifier's transcript, verbatim." };
+    }
+    return { text: own, source: "transcript" };
+  }
+  if (!g) return { error: own ? "the verifier's last message has no \"- D<n>: PASSED | FAILED — …\" line; pass its answer with --file" : "empty answer (pass --file or pipe the verifier's answer on stdin)" };
+  const why = !isSelf(by) && g.criteria.length ? transcribed(g) : null;
+  if (why) {
+    return { error: `this reads like a summary, not the verifier's answer: ${why}. Paste the verifier's answer verbatim — ` +
+      "one line per criterion with its own evidence (command and exit, file:line) — or ask it again in the format of references/verifier.md." };
+  }
+  return { text: given, source: "given" };
+}
+
 /** Save the answer as the next round and apply it. Returns {ok, round, parsed, file}. */
-export function record(d, text, { by = "verifier", model = "", early = false, deviation = "", subagent = null } = {}) {
+export function record(d, text, { by = "verifier", model = "", early = false, deviation = "", subagent = null, source = "" } = {}) {
   const dir = path.join(d, VERIFICATION_DIR);
   fs.mkdirSync(dir, { recursive: true });
   const round = (readRounds(d).at(-1)?.round || 0) + 1;
@@ -457,13 +541,15 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   const carried = {};
   for (const c of sc.carry) if (!(c.id in verdicts)) { verdicts[c.id] = "PASSED"; carried[c.id] = c.from; }
   const missing = sc.judge.map((j) => j.id).filter((id) => !(id in verdicts));
+  // a regular round that leaves criteria of its scope unjudged does not approve the run
+  if (!early && missing.length && parsed.final === "APPROVED") parsed.final = "INCOMPLETE";
   const rec = {
     round, by, model: model || undefined, at: isoLocal(), ...(pend ? { started: pend.started } : {}),
     // an early round judges part of the work: it can reject, never approve the run
     final: early ? (parsed.failed.length ? "REJECTED" : "PARTIAL") : parsed.final, failed: parsed.failed,
     verdicts, ...(Object.keys(carried).length ? { carried } : {}), ...(missing.length ? { missing } : {}),
     ...(early ? { early: true, ...(sc.orphans?.length ? { orphans: sc.orphans } : {}) } : {}),
-    ...(deviation ? { deviation } : {}), ...(subagent ? { subagent } : {}),
+    ...(deviation ? { deviation } : {}), ...(subagent ? { subagent } : {}), ...(source ? { source } : {}),
     file: `${VERIFICATION_DIR}/round-${round}.md`,
   };
   fs.appendFileSync(path.join(dir, INDEX), JSON.stringify(rec) + "\n", "utf8");
@@ -471,7 +557,8 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   if (!early) applyToState(d, rec); // early: the run is still executing; the round limit counts regular rounds only
   fs.rmSync(path.join(dir, PENDING), { force: true });
   if (deviation) appendLog(d, `deviation: verification round ${round} by self-check`, `- why: ${deviation}`);
-  const body = [`By: ${by}${model ? ` (${model})` : ""}${subagent ? ` · confirmed: ${subagent.provider} ${subagent.id.slice(0, 8)}` : ""} · ${parsed.criteria.length} criteria judged` +
+  const body = [`By: ${by}${model ? ` (${model})` : ""}${subagent ? ` · confirmed: ${subagent.provider} ${subagent.id.slice(0, 8)}` : ""}` +
+    `${source === "transcript" ? " · answer read from its transcript" : ""} · ${parsed.criteria.length} criteria judged` +
     (Object.keys(carried).length ? ` · ${Object.keys(carried).length} carried over` : "") + ` · full answer: ${rec.file}`];
   if (missing.length) body.push(`- not judged although in scope: ${missing.join(", ")}`);
   for (const c of parsed.criteria) if (c.verdict !== "PASSED") body.push(`- ${c.id}: ${c.verdict.replace("_", " ")} — ${c.evidence.slice(0, 400)}`);
@@ -520,21 +607,35 @@ function main(argv) {
     const s = scope(d, { full: a.full, early: a.early });
     if (!a.early) s.review = pendingReview(d);
     if (s.judge.length) markPending(d, !!a.early);
-    console.log(a.json ? JSON.stringify(s, null, 2) : scopeText(s).join("\n"));
+    // a regular round starts: its time is verification, not the rework that came before (e2e-flows and
+    // all-tests-green logged round 2's verifier as 10–27 min of "rework" — STATE stayed at the rejected round's phase)
+    if (s.judge.length && !a.early) setPhase(d, "verification");
+    const judged = new Set(s.judge.map((j) => j.id));
+    s.weak = weakCriteria(d).filter((w) => judged.has(w.id));
+    const lines = scopeText(s);
+    if (s.weak.length && s.judge.length) {
+      lines.push("  Tell the verifier — these commands can pass without proving the criterion; judge what each criterion says:",
+        ...s.weak.map((w) => `    - ${w.id}: ${w.why}`));
+    }
+    console.log(a.json ? JSON.stringify(s, null, 2) : lines.join("\n"));
     return 0;
   }
   if (action === "record") {
-    const text = a.file ? readText(path.resolve(a.file)) : readStdin();
-    if (!text.trim()) {
-      console.error("verification.mjs: empty answer (pass --file or pipe the verifier's answer on stdin)");
-      return 2;
-    }
+    const given = a.file ? readText(path.resolve(a.file)) : process.stdin.isTTY ? "" : readStdin();
     const ok = admit(d, { by: a.by, deviation: a.deviation, early: !!a.early });
     if (!ok.ok) {
       console.error(`verification.mjs record: ${ok.error}`);
       return 3;
     }
-    const r = record(d, text, { by: a.by, model: a.model || ok.model || "", early: !!a.early, deviation: ok.deviation || "", subagent: ok.subagent || null });
+    const own = verifierAnswer(ok.subagent?.provider, ok.transcript);
+    const ans = answerFor(given, own, { by: a.by });
+    if (ans.error) {
+      console.error(`verification.mjs record: ${ans.error}`);
+      return given.trim() || own ? 3 : 2;
+    }
+    const text = ans.text;
+    const r = record(d, text, { by: a.by, model: a.model || ok.model || "", early: !!a.early, deviation: ok.deviation || "",
+      subagent: ok.subagent || null, source: ans.source });
     const rel = path.relative(process.cwd(), r.file) || r.file;
     if (!r.ok) {
       console.log(`[verification] answer saved to ${rel}, but no "- D<n>: PASSED | FAILED — …" line was found: nothing applied. Ask the verifier for the format in references/verifier.md and record again.`);
@@ -543,7 +644,8 @@ function main(argv) {
     const p = r.parsed;
     console.log(`[verification] round ${r.round}: ${p.final}` + (p.failed.length ? ` (${p.failed.join(", ")})` : "") +
       ` — ${p.criteria.length} criteria judged` + (r.rec.carried ? `, ${Object.keys(r.rec.carried).length} carried over` : "") + `, saved to ${rel}`);
-    if (r.missing.length) console.log(`  ⚠ in scope but not judged: ${r.missing.join(", ")} — ask the verifier for them and record again`);
+    if (ans.source === "transcript") console.log("  answer read from the verifier's own transcript, verbatim");
+    if (r.missing.length) console.log(`  ⚠ in scope but not judged: ${r.missing.join(", ")} — the round does not approve the run (INCOMPLETE): ask the verifier for them and record again`);
     for (const l of budgetLines(d, r.rec, p.failed)) console.log(l);
     return 0;
   }

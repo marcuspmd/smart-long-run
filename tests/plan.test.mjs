@@ -155,6 +155,23 @@ describe("plan.mjs", () => {
     assert.match(md, /`A` packages\/shared\/src\/aircraft\.ts \(\+\d+\/−0\)/);
   });
 
+  it("files an earlier run left uncommitted are not this run's work, unless this run changes them again", () => {
+    // all-tests-green started on e2e-flows' uncommitted work: 15 of its 31 "changed files" were e2e-flows'
+    spawnSync("git", ["init", "-q"], { cwd: p.root });
+    p.write("src/kept.ts", "export const k = 0;\n");
+    spawnSync("git", ["add", "src/kept.ts"], { cwd: p.root });
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base"], { cwd: p.root });
+    p.write("test/flow-old.spec.ts", "it('old run', () => {});\n");
+    p.write("src/kept.ts", "export const k = 1; // earlier run\n");
+    p.write("src/again.ts", "export const a = 1;\n");
+    p.writeState({ phase: "plan", gate: "approved" });
+    assert.equal(spawnSync(process.execPath, [path.join(SCRIPTS, "guard.mjs"), "seal", p.state], { encoding: "utf8" }).status, 0);
+    assert.deepEqual(changedFiles(p.state).map((f) => f.path), [], "nothing is this run's yet");
+    p.write("src/again.ts", "export const a = 2; // this run\n");
+    p.write("src/new.ts", "export const n = 1;\n");
+    assert.deepEqual(changedFiles(p.state).map((f) => f.path), ["src/again.ts", "src/new.ts"]);
+  });
+
   it("folds a criterion that only checks another step's work into that step", () => {
     done(DONE + "- [ ] D6 (R5) — prints 6.21 | verify: `node -e 0` | after: D5 | attempts: 0\n");
     plan("draft", "--parallel", "3");
@@ -351,5 +368,31 @@ describe("the gate is at the step, not only at DONE", () => {
     const r = plan("done", "T2.2", "--summary", "auth page with login form");
     assert.equal(r.status, 3);
     assert.match(r.stderr, /could run in parallel .* without a valid deviation/);
+  });
+});
+
+describe("plan.mjs start: the post_plan review first", () => {
+  it("refuses the first step while a configured post_plan review is pending; done or skip lets it start", () => {
+    p.write(".ai/long-run.yml", 'hooks:\n  post_plan: "smart-plan-review"\n');
+    plan("draft", "--parallel", "3");
+    const no = plan("start", "T1.1");
+    assert.equal(no.status, 3);
+    assert.match(no.stderr, /post_plan review \(smart-plan-review\) has not run/);
+    assert.equal(spawnSync(process.execPath, [path.join(SCRIPTS, "hook.mjs"), "done", "post_plan", p.state, "--evidence", "1 step split, PLAN.md updated"], { encoding: "utf8" }).status, 0);
+    assert.equal(plan("start", "T1.1").status, 0);
+  });
+});
+
+describe("plan.mjs start: limits.max_parallel_agents", () => {
+  it("refuses to run more subagent steps at once than configured, naming the ones that fit", () => {
+    p.write(".ai/long-run.yml", "limits:\n  max_parallel_agents: 2\n");
+    plan("draft", "--parallel", "3");
+    plan("start", "T1.1");
+    plan("done", "T1.1", "--summary", "shared schemas with tests");
+    assert.equal(plan("start", "T2.1").status, 0);
+    const no = plan("start", "T2.2", "T2.3");
+    assert.equal(no.status, 3);
+    assert.match(no.stderr, /1 subagent step\(s\) already running and limits\.max_parallel_agents is 2 — start T2\.2 now/);
+    assert.equal(plan("start", "T2.2").status, 0);
   });
 });

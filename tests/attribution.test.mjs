@@ -273,3 +273,55 @@ describe("guard: the seal follows the gate", () => {
     assert.equal(run("guard.mjs", "seal", p.state).status, 0, "already sealed: the usual message");
   });
 });
+
+describe("verification.mjs record: the verifier's own words", () => {
+  // e2e-flows / all-tests-green: the main session wrote the round file itself with a loop
+  // ("D{i}: PASSED — rodada 2 (opus), ver …/round-2.md") and the verifier's evidence per criterion was lost
+  const VERIFIER = "## Veredito por critério\n- D1: PASSED — `node -e 0` exit 0; packages/shared/index.ts:12 exporta o schema\n" +
+    "- D2: PASSED — apps/web/src/features/aircraft.tsx:40 lista as aeronaves\n- D3: FAILED — auth.tsx:8 não valida a senha\n" +
+    "- D4: PASSED — audit ok\n\n## Final verdict\nREJECTED (D3)\n";
+  const verifier = (text) => {
+    claude([]);
+    const said = assistant(at(minutes(21)), "v1", { model: "claude-opus-5-5" });
+    said.message.content = [{ type: "text", text }];
+    said.message.stop_reason = "end_turn";
+    p.writeTranscript("s1", [user(at(minutes(20))), said], { subagent: "ver", meta: { agentType: "general-purpose", description: "independent verifier" } });
+  };
+  beforeEach(() => p.writeState({ phase: "verification", gate: "approved" }));
+
+  it("reads the round from the verifier's transcript, verbatim, without --file", () => {
+    verifier(VERIFIER);
+    const r = run("verification.mjs", "record", p.state);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /round 1: REJECTED \(D3\)[\s\S]*read from the verifier's own transcript/);
+    assert.match(read("verification/round-1.md"), /packages\/shared\/index\.ts:12 exporta o schema/);
+    assert.equal(JSON.parse(read("verification/rounds.jsonl").trim()).source, "transcript");
+  });
+
+  it("refuses an answer that disagrees with the verifier's, and keeps the verifier's when they agree", () => {
+    verifier(VERIFIER);
+    const f = path.join(p.tmp, "mine.md");
+    fs.writeFileSync(f, ["D1", "D2", "D3", "D4"].map((id) => `- ${id}: PASSED — ok`).join("\n") + "\n\n## Final verdict\nAPPROVED\n");
+    const no = run("verification.mjs", "record", p.state, "--file", f);
+    assert.equal(no.status, 3);
+    assert.match(no.stderr, /differs from the verifier's own .*D3 \(verifier: FAILED, yours: PASSED\)/);
+    assert.ok(!fs.existsSync(path.join(p.state, "verification", "rounds.jsonl")));
+    fs.writeFileSync(f, "- D1: PASSED — ok\n- D2: PASSED — ok\n- D3: FAILED — senha\n- D4: PASSED — ok\n");
+    assert.equal(run("verification.mjs", "record", p.state, "--file", f).status, 0);
+    assert.match(read("verification/round-1.md"), /auth\.tsx:8 não valida a senha/, "the verifier's text, not the paste");
+  });
+
+  it("without a readable answer in the transcript, a pasted summary is refused", () => {
+    claude([]);
+    p.writeTranscript("s1", [user(at(minutes(20))), assistant(at(minutes(21)), "v1")], { subagent: "ver", meta: { description: "independent verifier" } });
+    const f = path.join(p.tmp, "loop.md");
+    fs.writeFileSync(f, ["D1", "D2", "D3", "D4"].map((id) => `- ${id}: PASSED — rodada 1 (opus), ver .longrun/x/verification/round-1.md`).join("\n") + "\n");
+    const loop = run("verification.mjs", "record", p.state, "--file", f);
+    assert.equal(loop.status, 3);
+    assert.match(loop.stderr, /reads like a summary/);
+    fs.writeFileSync(f, "- D1..D4: PASSED\n");
+    assert.match(run("verification.mjs", "record", p.state, "--file", f).stderr, /share one line/);
+    fs.writeFileSync(f, ["D1", "D2", "D3", "D4"].map((id) => `- ${id}: PASSED — verify.mjs + verificador independente (APPROVED)`).join("\n") + "\n");
+    assert.match(run("verification.mjs", "record", p.state, "--file", f).stderr, /4 criteria have the same evidence/);
+  });
+});

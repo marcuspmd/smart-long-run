@@ -39,6 +39,7 @@ import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
 import * as usage from "./usage.mjs";
 import { closingGaps, progressLine } from "./plan.mjs";
+import { isTemplate, refresh } from "./report.mjs";
 import { planWarnings, waves } from "./waves.mjs";
 
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
@@ -153,6 +154,26 @@ export const LAST_MESSAGE =
   " Your final message is the one the user reads: write it for them, not as a reply to this hook — status, what was done, " +
   "every assumption you made without asking, what is open and how to run it. Never \"see above\".";
 
+/**
+ * A run with a final status: rebuild the parts of REPORT.md that come from the records (status line, criteria,
+ * rounds, integrity, usage), keeping what the agent wrote. all-tests-green closed on a report edited by hand
+ * that still said "0/19 criteria passed", every criterion ⏳, no verification round and 40 min less usage.
+ */
+export function refreshReport(d) {
+  const f = path.join(d, "REPORT.md");
+  try {
+    if (!isFile(f)) return false;
+    const cur = readText(f);
+    if (isTemplate(cur)) return false;
+    const next = refresh(d, cur);
+    if (next === cur) return false;
+    fs.writeFileSync(f, next, "utf8");
+    return true;
+  } catch {
+    return false; // the report is additive: never break the hook
+  }
+}
+
 /** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
 export function decide(d, session, base, { background = 0 } = {}) {
   const meta = loadMeta(d);
@@ -169,6 +190,7 @@ export function decide(d, session, base, { background = 0 } = {}) {
     u = null; // usage accounting never breaks the hook
   }
   const s = summarize(d, u);
+  if (s.status === "DONE" || STOP_OK.has(s.status)) refreshReport(d);
   const counter = path.join(d, COUNTER);
   if (STOP_OK.has(s.status) || s.total === 0) {
     fs.rmSync(counter, { force: true });
