@@ -118,7 +118,7 @@ Mark `[x]` with evidence or `[!]`. Verifier disagrees → the stricter view wins
 For each `[!]`: log the evidence and a **root-cause hypothesis** → fix → re-verify it and what it may have affected → increment `attempts` (failed rounds only).
 
 - **3 failures on one criterion** (`limits.max_failures_per_criterion`; `record` warns) → log "CHANGE OF APPROACH" (tried, why it fails, new strategy); `models.complex` from now on. A new reason each round = a moving bar (`verifier.md`); unmeetable as written → `[?]`, ask.
-- **5 regular rounds** (`limits.max_verification_rounds`; `record` prints `regular round n/max`) → BLOCKED. Early rounds never count.
+- **Round limit** (`limits.max_verification_rounds`; `record` prints `regular round n/max`) → BLOCKED. Early rounds never count.
 
 **Never valid rework** ("making it pass", not "making it work"): loosening, deleting or skipping a test or criterion; mocking the very thing under test; hardcoding the expected answer; changing an **approved** criterion's text.
 

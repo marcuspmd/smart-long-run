@@ -41,14 +41,14 @@ adapters:
   grill_me: "auto"
 
 limits:
-  max_verification_rounds: 5      # full verification rounds before status BLOCKED
+  max_verification_rounds: 10     # init writes 10 (without a config: 5); full verification rounds before status BLOCKED
   max_failures_per_criterion: 3   # same-criterion failures before a forced change of approach
   max_hook_continues: 30          # stop hook: forced continuations without progress before it gives up
   max_hook_continues_total: 200   # stop hook: forced continuations per run, progress or not
   max_duration: "3h"              # default active-time budget per run; "none" = no limit; "" or missing = 4h (the gate confirms or changes it)
   max_tokens: "5M"                # default token budget: uncached input + output + cache writes; "none" / 0 = no limit; "" or missing = 10M
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
-  max_parallel_agents: 2          # subagents at once; scripts/resources.mjs lowers it to 1 under load
+  max_parallel_agents: 4          # init writes 4 (without a config: 2); subagents at once; scripts/resources.mjs lowers it to 1 under load
 
 # Context window per model, for the dashboard's "context used / free". Without it the window comes from
 # the agent when it records one (Codex), the Claude Code status line (scripts/install-statusline.sh — the
@@ -127,12 +127,12 @@ memory:
 | `mode` | `auto` |
 | `environment` | `auto` (detected; init writes the concrete one) |
 | `adapters.goal` / `adapters.grill_me` | `auto` (the skill's protocol) |
-| `limits.max_verification_rounds` | 5 |
+| `limits.max_verification_rounds` | 5 (`init` writes 10) |
 | `limits.max_failures_per_criterion` | 3 |
 | `limits.max_hook_continues` / `max_hook_continues_total` | 30 / 200 |
 | `limits.max_duration` / `max_tokens` | `4h` / `10M` (`none` = no limit) |
 | `limits.budget_warn_at` | 0.8 |
-| `limits.max_parallel_agents` | 2 |
+| `limits.max_parallel_agents` | 2 (`init` writes 4) |
 | `limits.handoff_context` | `150k` — above it `plan.mjs start` hands a step that runs alone to a subagent; `--by main` needs `--deviation` (`none` = off) |
 | `limits.quiet_commands` | `true` — the guard denies the main session a test/build/lint outside `quiet.mjs` |
 | `usage.cost_weights.input` / `cache_write` / `cache_read` / `output` | 1 / 1.25 / 0.1 / 5 — relative prices for the report's "Relative cost" |

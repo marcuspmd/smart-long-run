@@ -16,24 +16,23 @@ adapters:
   grill_me: "auto"
 
 limits:
-  max_verification_rounds: 5      # full verification rounds before BLOCKED
+  max_verification_rounds: {{MAX_ROUNDS}}     # full verification rounds before BLOCKED
   max_failures_per_criterion: 3   # failures on the same criterion before a forced change of approach
   max_hook_continues: 30          # stop hook: forced continuations without progress before it gives up
   max_hook_continues_total: 200   # stop hook: forced continuations per run, progress or not
   max_duration: "{{MAX_DURATION}}"              # default active-time budget per run ("90m", "3h"); "none" = no limit; "" = 4h
   max_tokens: "{{MAX_TOKENS}}"               # default token budget per run ("500k", "5M"): uncached input + output + cache writes; "none" = no limit; "" = 10M
   budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
-  max_parallel_agents: 2          # subagents running at once (scripts/resources.mjs lowers it to 1 under load)
-  handoff_context: 150k           # main-session context above which plan.mjs start suggests a subagent for a heavy step; "none" = off
+  max_parallel_agents: {{MAX_AGENTS}}          # subagents running at once (scripts/resources.mjs lowers it to 1 under load)
+  handoff_context: {{HANDOFF_CONTEXT}}           # main-session context above which every step goes to a subagent; "none" = off
+  quiet_commands: true            # the main session runs tests, builds and lint only through scripts/quiet.mjs
 
 # Context window per model, for the dashboard's "context used / free". Without it the window comes from
 # the agent when it records one (Codex), the Claude Code status line (scripts/install-statusline.sh — the
 # only place Claude Code reports it), or where the session itself compacted; otherwise the dashboard shows
 # the context in use, its peak, the compactions and this model's past compaction points, without a %.
 # A number, or {<part of the model id> | antigravity | gemini: tokens, default: tokens}. It wins over the rest.
-# context_window:
-#   opus: 1000000
-#   default: 200000
+{{CONTEXT_WINDOW}}
 
 # Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
 # Claude Code: haiku | sonnet | opus | fable · Gemini CLI: flash-lite | flash | pro · Antigravity: inherit | pro · Codex: inherit

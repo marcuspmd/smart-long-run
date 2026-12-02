@@ -240,6 +240,7 @@ export function describe(root = null, environ = process.env) {
     budget: budget(root),
     models: mdl,
     warnings: modelWarnings(env, mdl),
+    initialized: ["yml", "yaml"].some((x) => isFile(path.join(root, ".ai", `long-run.${x}`))),
   };
   const hook = stopHookInstalled(root, env);
   const missing = missingHooks(root, env);
@@ -284,6 +285,10 @@ export function describe(root = null, environ = process.env) {
   return info;
 }
 
+// not in info.warnings: those are things that are broken; without a config the run still works, on defaults
+const NOT_INITIALIZED = "this project has no .ai/long-run.yml (init was not run). Tell the user now, in one line: " +
+  "`/smart-long-run init` sets up its commands, models, budget and hooks. Do not stop for it: this run uses the defaults";
+
 export function human(info) {
   const lines = [
     `environment: ${info.environment}  (${info.detected_by})`,
@@ -297,6 +302,7 @@ export function human(info) {
     "models:      " + Object.entries(info.models).map(([c, m]) => `${c} → ${m.pass}`).join(" · "),
   ];
   for (const w of info.warnings) lines.push(`WARNING: ${w}`);
+  if (!info.initialized) lines.push(`WARNING: ${NOT_INITIALIZED}`);
   return lines.join("\n");
 }
 

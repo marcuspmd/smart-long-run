@@ -19,6 +19,23 @@ const setup = () => {
 describe("init.sh", () => {
   setup();
 
+  it("writes 4 agents, 10 verification rounds and the context settings, each one overridable", () => {
+    assert.equal(p.run("init.sh", ["--defaults"]).status, 0);
+    assert.deepEqual(["max_parallel_agents", "max_verification_rounds", "handoff_context", "quiet_commands"].map((k) => cfg(`limits.${k}`)), ["4", "10", "150k", "true"]);
+    assert.equal(cfg("context_window"), null, "unset: the dashboard reads it from the agent");
+    const r = p.run("init.sh", ["--defaults", "--force", "--max-agents", "2", "--max-rounds", "3", "--handoff-context", "none", "--context-window", "1M"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(["limits.max_parallel_agents", "limits.max_verification_rounds", "limits.handoff_context", "context_window"].map(cfg), ["2", "3", "none", "1000000"]);
+    assert.notEqual(p.run("init.sh", ["--defaults", "--force", "--max-agents", "many"]).status, 0);
+  });
+
+  it("env.mjs says init was not done until the project has a config", () => {
+    const text = () => env.human(env.describe(p.root, { LONGRUN_ENV: "claude-code" }));
+    assert.match(text(), /WARNING: this project has no \.ai\/long-run\.yml.*\/smart-long-run init/);
+    p.write(".ai/long-run.yml", "language: en\n");
+    assert.doesNotMatch(text(), /init was not run/);
+  });
+
   it("claude-code with every option", () => {
     p.write("package.json", '{"scripts":{"test":"vitest","lint":"eslint ."}}');
     const r = p.run("init.sh", ["--defaults", "--env", "claude-code", "--hooks", "review", "--language", "en",

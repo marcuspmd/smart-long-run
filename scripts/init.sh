@@ -16,6 +16,10 @@
 #                                     smart-code-review after verification · none (default)
 #   bash init.sh --budget-time 3h     default active-time budget per run (default: 4h; "none" = no limit)
 #   bash init.sh --budget-tokens 5M   default token budget per run (default: 10M; "none" = no limit)
+#   bash init.sh --max-agents 4       subagents at once (default 4)
+#   bash init.sh --max-rounds 10      verification rounds before BLOCKED (default 10)
+#   bash init.sh --handoff-context 150k  main-session context above which steps go to subagents ("none" = off)
+#   bash init.sh --context-window 200k   the model's context window, for the dashboard (default: read from the agent)
 #   bash init.sh --unversioned        state.versioned: false and the state dir goes to .gitignore
 #   bash init.sh --criterion "..."    add an always_criteria entry (repeatable)
 #   bash init.sh --no-auto-memory     memory.auto_update: false (only suggest learnings)
@@ -32,7 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/_node.sh"; require_node init
 ROOT="${PWD}"
 DEFAULTS=0; GLOBAL=0; FORCE=0; DETECT_ONLY=0; LANGUAGE=""; MODE=""; AUTO_MEM=""
-ENVNAME=""; HOOKS=""; BUDGET_TIME=""; BUDGET_TOKENS=""; VERSIONED=""; CRITERIA=(); COMPANIONS=""
+ENVNAME=""; HOOKS=""; MAX_AGENTS=""; MAX_ROUNDS=""; HANDOFF=""; CTX_WINDOW=""; BUDGET_TIME=""; BUDGET_TOKENS=""; VERSIONED=""; CRITERIA=(); COMPANIONS=""
 
 die() { echo "[init] $*" >&2; exit 1; }
 need() { # need <flag> <value...>
@@ -49,13 +53,17 @@ while [[ $# -gt 0 ]]; do
     --mode|-m)       need "$@"; MODE="$2"; shift 2 ;;
     --env|-e)        need "$@"; ENVNAME="$2"; shift 2 ;;
     --hooks)         need "$@"; HOOKS="$2"; shift 2 ;;
+    --max-agents)    need "$@"; MAX_AGENTS="$2"; shift 2 ;;
+    --max-rounds)    need "$@"; MAX_ROUNDS="$2"; shift 2 ;;
+    --handoff-context) need "$@"; HANDOFF="$2"; shift 2 ;;
+    --context-window)  need "$@"; CTX_WINDOW="$2"; shift 2 ;;
     --budget-time)   need "$@"; BUDGET_TIME="$2"; shift 2 ;;
     --budget-tokens) need "$@"; BUDGET_TOKENS="$2"; shift 2 ;;
     --criterion)     need "$@"; CRITERIA+=("$2"); shift 2 ;;
     --unversioned)   VERSIONED="false"; shift ;;
     --no-auto-memory) AUTO_MEM="false"; shift ;;
     --companions)    need "$@"; COMPANIONS="$2"; shift 2 ;;
-    -h|--help)       sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help)       sed -n '2,31p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (bash init.sh --help)" ;;
   esac
 done
@@ -140,6 +148,10 @@ if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
   read -r -p "Review hooks: smart-plan-review after grill-me/plan, smart-code-review after verification (review/none) [${HOOKS:-none}]: " a; HOOKS="${a:-${HOOKS:-none}}"
   read -r -p "Default time budget per run (e.g. 3h; 'none' = no limit) [${BUDGET_TIME:-4h}]: " a; BUDGET_TIME="${a:-$BUDGET_TIME}"
   read -r -p "Default token budget per run (e.g. 5M; 'none' = no limit) [${BUDGET_TOKENS:-10M}]: " a; BUDGET_TOKENS="${a:-$BUDGET_TOKENS}"
+  read -r -p "Subagents at once [${MAX_AGENTS:-4}]: " a; MAX_AGENTS="${a:-$MAX_AGENTS}"
+  read -r -p "Verification rounds before BLOCKED [${MAX_ROUNDS:-10}]: " a; MAX_ROUNDS="${a:-$MAX_ROUNDS}"
+  read -r -p "Main-session context above which steps go to subagents ('none' = off) [${HANDOFF:-150k}]: " a; HANDOFF="${a:-$HANDOFF}"
+  read -r -p "Model context window, e.g. 200k or 1M (Enter = read it from the agent) [${CTX_WINDOW}]: " a; CTX_WINDOW="${a:-$CTX_WINDOW}"
   if [ -z "$VERSIONED" ] && [ "$GLOBAL" -ne 1 ]; then
     read -r -p "Commit the run state folder (.longrun/) to git? (Y/n): " a; no "$a" && VERSIONED="false"
   fi
@@ -164,7 +176,8 @@ case "$COMPANIONS" in install|init|skip) ;; *) die "invalid --companions '$COMPA
 
 ARGS=(--language "$LANGUAGE" --mode "$MODE" --env "$ENVNAME" --detected-env "$DETECTED_ENV" --hooks "$HOOKS"
       --test "$TEST" --lint "$LINT" --typecheck "$TYPECHECK" --build "$BUILD"
-      --budget-time "$BUDGET_TIME" --budget-tokens "$BUDGET_TOKENS")
+      --budget-time "$BUDGET_TIME" --budget-tokens "$BUDGET_TOKENS"
+      --max-agents "$MAX_AGENTS" --max-rounds "$MAX_ROUNDS" --handoff-context "$HANDOFF" --context-window "$CTX_WINDOW")
 [ "$VERSIONED" = "false" ] && ARGS+=(--unversioned)
 [ "$AUTO_MEM" = "false" ] && ARGS+=(--no-auto-memory)
 for c in "${CRITERIA[@]+"${CRITERIA[@]}"}"; do ARGS+=(--criterion "$c"); done
