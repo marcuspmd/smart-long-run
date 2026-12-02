@@ -4,11 +4,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { changedFiles, closingGaps, handoffHint, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
+import { changedFiles, closingGaps, overHandoff, progress, progressLine, reportMarkdown } from "../scripts/plan.mjs";
 import { parsePlan } from "../scripts/state.mjs";
 import { decide } from "../scripts/stop-hook.mjs";
 import { overlaps, schedule } from "../scripts/waves.mjs";
-import { SCRIPTS, project } from "./helpers.mjs";
+import { SCRIPTS, project, assistant, at } from "./helpers.mjs";
 
 let p;
 const done = (text) => fs.writeFileSync(path.join(p.state, "DONE.md"), `# Done criteria\n\n## Task-specific\n${text}`);
@@ -126,13 +126,26 @@ describe("plan.mjs", () => {
     assert.match(r.stdout, /^budget: (OK|WARN|EXCEEDED|NONE) — /m);
   });
 
-  it("past limits.handoff_context the main session is told to hand a heavy step to a subagent", () => {
-    const steps = [{ id: "T2.1" }];
-    assert.equal(handoffHint(p.state, steps, { now: 120_000 }), null, "below 150k: nothing");
-    assert.match(handoffHint(p.state, steps, { now: 210_000 }), /context is 210k \(limits\.handoff_context 150k\).*`plan\.mjs start T2\.1 --by subagent`/);
-    assert.equal(handoffHint(p.state, [], { now: 210_000 }), null);
+  it("past limits.handoff_context a step that runs alone goes to a subagent; the main session needs a reason", () => {
+    assert.equal(overHandoff(p.state, { now: 120_000 }), null, "below 150k: nothing");
+    assert.deepEqual(overHandoff(p.state, { now: 210_000 }), { ctx: "210k", limit: "150k" });
+    plan("draft", "--parallel", "3");
+    p.register("s1");
+    p.writeTranscript("s1", [assistant(at(0), "m1", { cr: 200_000 })]);
+    let r = plan("start", "T1.1", "--by", "main");
+    assert.equal(r.status, 3, r.stdout);
+    assert.match(r.stderr, /context is 201k.*T1\.1 goes to a subagent/);
+    r = plan("start", "T1.1");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /----- brief T1\.1 \(subagent/);
+    r = plan("done", "T1.1", "--summary", "shared schemas exported for the web app");
+    assert.equal(r.status, 3, "handed off, but no subagent ran for it");
+    r = plan("start", "T1.1", "--by", "main", "--deviation", "a one-line edit", "--force");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(read("LOG.md"), /context handoff skipped: T1\.1[^\n]*\n- why: a one-line edit/);
+    assert.equal(plan("done", "T1.1", "--summary", "shared schemas exported for the web app").status, 0);
     p.write(".ai/long-run.yml", "limits:\n  handoff_context: none\n");
-    assert.equal(handoffHint(p.state, steps, { now: 900_000 }), null, "none: off");
+    assert.equal(overHandoff(p.state, { now: 900_000 }), null, "none: off");
   });
 
   it("the stop hook names the idle steps of a parallel stage", () => {

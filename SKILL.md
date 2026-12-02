@@ -98,7 +98,7 @@ Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (fa
 
 **Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
-**Context is cost** (every request re-reads it): run long-output commands (tests, builds, benchmarks, SQL) via `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` — output to a file, failures and tail to you.
+**Context is cost**: tests, builds, benchmarks, SQL go through `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` (a guard denies bare ones); past `limits.handoff_context` every step goes to a subagent.
 
 **Scope:** needed, not in SPEC → do it, log it; nice to have → SPEC "Out-of-scope ideas". A dashboard `[note nN]` is context, never contract. **Budget:** `WARN` → no new stage; `EXCEEDED` → pause; never skip verification for one more step.
 

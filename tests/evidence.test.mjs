@@ -46,8 +46,19 @@ describe("evidence", () => {
     assert.equal(r.id, "D17");
     assert.match(r.file, /^evidence\/D17\/.+\/shot-1\.png$/);
     assert.equal(attach(p.state, "D17", path.join(p.root, "missing.png")), null);
-    assert.match(markdown(p.state), /## Evidence\n\n- \*\*D17\*\* — 1 screenshot\(s\)/);
-    assert.match(appendix(p.state), /## Appendix — screenshots\n\n### D17 · 1\/1 — aircraft list at 375px\n\n!\[D17 — aircraft list at 375px\]\(evidence\/D17\/.+shot-1\.png\)/);
+    assert.match(markdown(p.state), /## Evidence\n\n- \*\*D17\*\* \(latest [\d: -]+\) — 1 screenshot\(s\)/);
+    assert.match(appendix(p.state), /## Appendix — screenshots\n\n### \d{4}-\d\d-\d\d \d\d:\d\d · D17 — aircraft list at 375px\n\n!\[D17 — aircraft list at 375px\]\(evidence\/D17\/.+shot-1\.png\)/);
+  });
+
+  it("the report lists evidence newest first, whatever the criterion number", () => {
+    const shot = path.join(p.root, "s.png");
+    fs.writeFileSync(shot, PNG);
+    attach(p.state, "D1", shot, { caption: "old" });
+    attach(p.state, "D2", shot, { caption: "new" });
+    const arts = readArtifacts(p.state);
+    arts[0].at = "2026-01-01T10:00:00-03:00";
+    arts[1].at = "2026-01-02T10:00:00-03:00";
+    for (const text of [markdown(p.state, arts), appendix(p.state, arts)]) assert.ok(text.indexOf("D2") < text.indexOf("D1"), text);
   });
 
   it("a long file name keeps its extension (and so stays an image)", () => {
@@ -120,7 +131,7 @@ describe("evidence", () => {
     const md = markdown(p.state);
     assert.match(md, /📄 \[make benchmark-billing 6\/6\]\(evidence\/D3\/[^)]+\) `final_oracle_checks\.txt` — TXT · \d+ B · 50 lines; first lines in \[Appendix — files\]\(#appendix--files\)/);
     const fa = fileAppendix(p.state);
-    assert.match(fa, /^## Appendix — files\n\n### D3 — make benchmark-billing 6\/6\n\n\[`final_oracle_checks\.txt`\]/);
+    assert.match(fa, /^## Appendix — files\n\n### \d{4}-\d\d-\d\d \d\d:\d\d · D3 — make benchmark-billing 6\/6\n\n\[`final_oracle_checks\.txt`\]/);
     assert.match(fa, /```text\ncheck 1: ok\n[\s\S]*check 40: ok\n```\n\n… 10 more line\(s\) in the file\./);
     assert.ok(!fa.includes("check 41"), "40 lines at most");
     assert.ok(!fa.includes("dump.bin"), "binary files stay out of the appendix");

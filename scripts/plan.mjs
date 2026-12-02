@@ -289,12 +289,11 @@ export const DEFAULT_HANDOFF_CONTEXT = "150k";
 
 /**
  * A step the main session runs itself adds all its output (tests, builds, reads) to a context every later request
- * re-reads. Past `limits.handoff_context` (default 150k; "none" = off), suggest handing a heavy step to a subagent:
- * it starts from a smaller context and the main session keeps only its summary. A subagent also starts with the
- * fixed part (~77k in billing-e2e-realistic), so it pays off for long steps, not for a quick edit.
+ * re-reads. Past `limits.handoff_context` (default 150k; "none" = off) a step that runs alone goes to a subagent:
+ * it starts from a smaller context and the main session keeps only its summary. It was a warning once, and runs
+ * kept going past it (167k → 349k, then compacted). Returns { ctx, limit } in "152k" form, or null.
  */
-export function handoffHint(d, steps, { now = null } = {}) {
-  if (!steps.length) return null;
+export function overHandoff(d, { now = null } = {}) {
   const lim = parseTokens(cfgGet("limits.handoff_context", projectRoot(d), null) ?? DEFAULT_HANDOFF_CONTEXT);
   if (!lim) return null;
   let ctx = now;
@@ -306,13 +305,22 @@ export function handoffHint(d, steps, { now = null } = {}) {
     }
   }
   if (!ctx || ctx < lim) return null;
-  const ids = steps.map((t) => t.id);
   const k = (n) => `${Math.round(n / 1000)}k`;
-  const msg = `[plan] ⚠ the main session's context is ${k(ctx)} (limits.handoff_context ${k(lim)}) and every request re-reads it. ` +
-    `If ${ids.join(", ")} will run tests, builds or long reads, hand ${ids.length > 1 ? "them" : "it"} to a subagent — ` +
-    `\`plan.mjs start ${ids.join(" ")} --by subagent\` prints the brief; you keep only its answer. A quick edit: carry on.`;
-  console.log(msg);
-  return msg;
+  return { ctx: k(ctx), limit: k(lim) };
+}
+
+const HANDOFF = ".plan-handoff.json";
+/** Steps handed to a subagent because of the context: `done` requires the subagent. */
+function handoffs(d, upd = null) {
+  const f = path.join(d, HANDOFF);
+  let o = {};
+  try {
+    o = JSON.parse(readText(f));
+  } catch {
+    o = {};
+  }
+  if (upd) fs.writeFileSync(f, JSON.stringify({ ...o, ...upd }), "utf8");
+  return upd ? { ...o, ...upd } : o;
 }
 
 const STARTS = ".plan-starts.json";
@@ -914,6 +922,9 @@ function main(argv) {
       }
       const chosen = [];
       const again = [];
+      const over = overHandoff(d);
+      const handed = {}; // id → true: handed to a subagent for the context · false: kept in the main session
+      const skipped = [];
       for (const id of ids) {
         const t = plan.tasks.find((x) => x.id === id);
         if (!t) throw new Error(`no step ${id} in PLAN.md`);
@@ -924,7 +935,18 @@ function main(argv) {
         }
         const stage = plan.stages.find((s) => s.n === t.stage);
         const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
-        const by = a.by || (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main");
+        const by = a.by || (!parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
+        if (!parallel && over) {
+          handed[id] = /subagent/i.test(by);
+          if (/^main/i.test(by)) {
+            if (!a.deviation?.trim()) {
+              console.error(`plan.mjs start: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit}) — ${id} goes to a subagent: ` +
+                `\`plan.mjs start ${id}\` prints its brief. To do it here anyway (a quick edit): --by main --deviation "why" (logged).`);
+              return 3;
+            }
+            skipped.push(id);
+          } else console.log(`[plan] ${id} goes to a subagent: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit})`);
+        }
         if (parallel && /^main/i.test(by) && a.deviation && WEAK(a.deviation)) {
           console.error(`plan.mjs start: "${a.deviation}" is not a reason to skip subagents — the user asked for the work to run in parallel. ` +
             "The only valid deviation is that subagents cannot be used here (no spawn tool, spawning denied or failing). Launch them with the briefs `plan.mjs start` prints.");
@@ -956,9 +978,11 @@ function main(argv) {
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
         // a deviation excuses doing a parallel step in the main session; a step that runs alone needs none
         if (a.deviation && /^main/i.test(by) && parallel) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
+        else if (skipped.includes(id)) appendLog(d, `context handoff skipped: ${id} in the main session`, `- why: ${a.deviation}`);
         else if (a.deviation) console.log(`[plan] ${id} runs alone (sequential): it needs no deviation — --deviation ignored, nothing logged`);
       }
       starts(d, Object.fromEntries(newIds.map((id) => [id, Date.now()])));
+      handoffs(d, Object.fromEntries(newIds.map((id) => [id, !!handed[id]])));
       const st = parseState(d);
       const keys = ["contract", "gate", "plan", "contrato", "plano"].includes(String(st.phase || "").toLowerCase()) ? { phase: "execution" } : {};
       const fresh = parsePlan(d);
@@ -973,7 +997,6 @@ function main(argv) {
       const p = syncState(d);
       console.log(`[plan] started ${newIds.join(", ")} · ${progressLine(p)}`);
       printNotes(d);
-      handoffHint(d, started.filter((t) => /^main/i.test(t.by || "main")));
       const subs = started.filter((t) => /subagent/i.test(t.by));
       if (subs.length) {
         console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs. ` +
@@ -1039,7 +1062,7 @@ function main(argv) {
             const run = attribute(d, usage).steps.get(id);
             if (run) {
               byNote = `${t.by} · confirmed: ${run.provider || "subagent"} ${String(run.id || "").slice(0, 8)}${run.description ? ` — ${short(run.description, 50)}` : ""}`;
-            } else if (parallelStep(d, t) && !devs.some((x) => x.valid && x.text.includes(id))) {
+            } else if ((parallelStep(d, t) || handoffs(d)[id]) && !devs.some((x) => x.valid && x.text.includes(id))) {
               const since = starts(d)[id];
               console.error(`plan.mjs done: ${id} is recorded by: subagent, but no subagent ran for it in this run's sessions` +
                 `${since ? ` since it started (${fmtLocal(new Date(since)).slice(11, 16)})` : ""} — ${usage.subagents.length} subagent transcript(s) read, each already matched to another step or round. ` +

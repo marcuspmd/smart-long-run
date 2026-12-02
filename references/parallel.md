@@ -38,7 +38,7 @@ Shared wiring files (a module that registers every feature, a barrel `index.ts`,
 
 **Speed comes from the plan.** A subagent starts cold: without `context:` it spends most of its time and tokens re-reading the repo. Before `start`, write each step's `context:` from what you already explored — the files to open, the pattern to copy, the exact interfaces it uses and exposes (function signatures, types, routes, component props, test helpers) — and a `how:` concrete enough to type from. Split a step that would take a subagent more than ~5 min into steps with disjoint `files:`; the slowest step sets the pace of everything that waits on it.
 
-A **sequential stage** is the same with one step at a time (`--by main`, or one subagent).
+A **sequential stage** is the same with one step at a time (`--by main`, or one subagent). Past `limits.handoff_context` (150k) it goes to a subagent: `--by main` then needs `--deviation "why"`.
 
 The lower-level view, criterion by criterion:
 

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { answer, decide, targets } from "../scripts/edit-guard.mjs";
+import { answer, decide, loudCommand, targets } from "../scripts/edit-guard.mjs";
 import { SCRIPTS, project } from "./helpers.mjs";
 
 let p;
@@ -57,6 +57,23 @@ describe("edit guard", () => {
     assert.ok(call("Write", { file_path: "conv/distancia.py" }));
     p.writeState({ status: "DONE" });
     assert.equal(call("Write", { file_path: "conv/distancia.py" }), null);
+  });
+
+  it("denies the main session a test or build outside quiet.mjs, and only the main session", () => {
+    assert.match(call("Bash", { command: "cd api && pnpm test" }), /quiet\.mjs .* -- <command>/);
+    assert.equal(call("Bash", { command: "pnpm test" }, { agent_id: "a1" }), null);
+    p.write(".ai/long-run.yml", "limits:\n  quiet_commands: false\n");
+    assert.equal(call("Bash", { command: "pnpm test" }), null);
+  });
+
+  it("tells a loud command from a bounded or unrelated one", () => {
+    for (const c of ["npm run build", "pnpm --filter web test:e2e", "CI=1 npx vitest run", "node --test tests/*.test.mjs", "pytest -q 2>&1", "ls; ./gradlew test"]) {
+      assert.ok(loudCommand(c), c);
+    }
+    for (const c of ["node /x/quiet.mjs .longrun -- npm test", 'node quiet.mjs d -- "npm run build && npm test"', "npm test | tail -20",
+      "pnpm build > build.log 2>&1", "tsc --version", "git commit -m 'npm test'", "cat > a.sh <<'EOF'\nnpm test\nEOF", "npm install", "pnpm dev &"]) {
+      assert.equal(loudCommand(c), null, c);
+    }
   });
 
   it("reads write targets out of shell commands", () => {

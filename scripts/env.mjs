@@ -145,6 +145,7 @@ export const SPAWN_ENVS = new Set(["claude-code", "codex"]);
 export const spawnHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /spawn-hook\.mjs$/.test(s)));
 export const promptHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /prompt-hook\.mjs$/.test(s)));
 export const inboxHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /inbox-hook\.mjs$/.test(s)));
+export const resumeHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /resume-hook\.mjs$/.test(s)));
 export const editGuardInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /edit-guard\.mjs$/.test(s)));
 
 /**
@@ -156,6 +157,7 @@ export function missingHooks(root, env) {
   const out = GUARD_ENVS.has(env) && !editGuardInstalled(root, env) ? ["edit guard (PreToolUse)"] : [];
   if (SPAWN_ENVS.has(env) && !spawnHookInstalled(root, env)) out.push("spawn log (PreToolUse on the subagent tool)");
   if (env === "claude-code" && !promptHookInstalled(root, env)) out.push("follow-up hook (UserPromptSubmit)");
+  if (env === "claude-code" && !resumeHookInstalled(root, env)) out.push("compaction resume (SessionStart)");
   if (SPAWN_ENVS.has(env) && !inboxHookInstalled(root, env)) out.push("dashboard notes (PostToolUse)");
   return out;
 }
@@ -245,6 +247,7 @@ export function describe(root = null, environ = process.env) {
     "spawn log (PreToolUse on the subagent tool)": "spawns are not logged with their model and nothing stops a subagent from running on a stronger model than its class",
     "follow-up hook (UserPromptSubmit)": "a message after the run ended (or after /clear) is not linked back to the run, so that work never reaches its log, verification or report",
     "dashboard notes (PostToolUse)": "notes the user writes in the dashboard only arrive at the next plan.mjs start/done instead of the next tool call" };
+  WHY["compaction resume (SessionStart)"] = "after a compaction nothing tells the session where the run stands";
   for (const m of missing) info.warnings.push(`the ${m} is NOT installed (hooks from an older version): ${WHY[m] || "it does not run"} — ` +
     "run `bash scripts/install-hook.sh` again and start a new session");
   const hooked = (event) => hook

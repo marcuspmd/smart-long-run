@@ -19,15 +19,17 @@
  *   - shares a parallel group of DONE.md's schedule with another step (inParallelGroup), and
  *   - is not done, and has no valid `deviation:` in LOG.md (the only valid one: subagents cannot be used).
  * The step's files are its `files:` plus the test files named after them (test_x.py for x.py).
+ * It also denies the main session a test/build/lint command not run through quiet.mjs (loudCommand;
+ * `limits.quiet_commands: false` turns it off) — docs/specs/main-context.md.
  * Bash commands are checked for redirections (`> f`, `>> f`) and `tee f` only — a best effort.
  * Anything unexpected lets the call through: a broken guard must never block the agent.
  * Node.js 18+, built-in modules only.
  */
 import fs from "node:fs";
 import path from "node:path";
-import { isMain } from "./lib.mjs";
+import { isMain, SCRIPTS_DIR } from "./lib.mjs";
 import { deviations, inParallelGroup } from "./plan.mjs";
-import { projectRoot } from "./config_get.mjs";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { parsePlan, parseState, runStatus } from "./state.mjs";
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { ownedRun } from "./stop-hook.mjs";
@@ -49,6 +51,31 @@ function shellFiles(cmd) {
   for (const m of cmd.matchAll(/\btee\s+(?:-a\s+)?(['"]?)([^\s'";|&<>()]+)\1/g)) out.push(m[2]);
   out.push(...patchFiles(cmd));
   return out.filter((p) => !/^\/dev\//.test(p) && p !== "&1" && p !== "&2");
+}
+
+const HEAVY = [
+  /^(npm|pnpm|yarn|bun)(\s+(-r|-w|--recursive|(--filter|-F|--workspace|-C|--dir|--prefix)[=\s]\S+))*\s+(run\s+)?(test|build|lint|typecheck|e2e|bench)(?![\w-])/,
+  /^((npx|bunx|pnpm\s+exec|yarn\s+exec)\s+)?(jest|vitest|tsc|eslint|playwright\s+test|cypress\s+run)(?![\w-])/,
+  /^(python3?\s+-m\s+)?pytest(?![\w-])/,
+  /^node\s+(\S+\s+)*--test(?![\w-])/,
+  /^(mvn|\.\/mvnw|gradle|\.\/gradlew)\s/,
+  /^(cargo|go|dotnet)\s+(test|build|clippy|bench)(?![\w-])/,
+  /^make\s+(\S+\s+)*(test|build|check|lint|bench)/,
+  /^docker(\s+compose|-compose)?\s+build(?![\w-])/,
+];
+
+/** The first test/build/lint command whose whole output would land in the context, or null — a best effort. */
+export function loudCommand(cmd) {
+  const bare = String(cmd)
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, "") // heredoc bodies
+    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""'); // quoted text is data, not a command
+  for (const part of bare.split(/&&|\|\||;|\n/)) {
+    const c = part.trim().replace(/^[({]\s*/, "").replace(/^((\w+=\S*|time|env|nohup|timeout\s+\S+)\s+)+/, "");
+    if (!HEAVY.some((re) => re.test(c)) || /quiet\.mjs|\s--(version|help)\b/.test(c)) continue;
+    if (/\|\s*(tail|head|grep|rg|wc)\b/.test(c) || /(^|[^0-9<>])(1|&)?>{1,2}\s*(?![&\s])\S/.test(c)) continue; // cut, or in a file
+    return part.trim();
+  }
+  return null;
 }
 
 /** Paths a tool call would write, as given (absolute or relative). */
@@ -124,7 +151,9 @@ export function decide(payload, environ = process.env, envFlag = null) {
   const n = normalize(payload, envFlag, environ);
   if (n.agent) return null; // a subagent: exactly who should write these files
   const files = targets(n.tool, n.input);
-  if (!files.length || !n.sessionId) return null;
+  const command = n.input?.command ?? n.input?.CommandLine ?? n.input?.cmd ?? "";
+  const loud = SHELL_TOOLS.has(n.tool) ? loudCommand(Array.isArray(command) ? command.at(-1) : command) : null;
+  if ((!files.length && !loud) || !n.sessionId) return null;
   // Claude Code: same lookup as the stop hook (binds a session whose transcript shows the attach token).
   // Codex and Antigravity export the session id to the shell, so attach already registered the main
   // session — never bind here: a subagent's own thread/conversation must not become an owner.
@@ -133,6 +162,10 @@ export function decide(payload, environ = process.env, envFlag = null) {
     : runOfSession(findAllStateDirs(n.base), n.sessionId);
   if (!d || runStatus(parseState(d)) !== "IN_PROGRESS") return null;
   const root = projectRoot(d);
+  if (loud && String(cfgGet("limits.quiet_commands", root, "true")) !== "false") {
+    return `smart-long-run: \`${loud.slice(0, 80)}\` would put its whole output in the main session's context, re-read by every later request. ` +
+      `Run it as \`node ${path.join(SCRIPTS_DIR, "quiet.mjs")} ${d} -- <command>\`: full output in a file, failures and tail to you.`;
+  }
   // realpath of the nearest existing ancestor (the file itself may not exist yet; /var vs /private/var on macOS)
   const real = (x) => {
     let cur = path.resolve(x);

@@ -253,10 +253,16 @@ export function captionOf(rel) {
   return test && !file.toLowerCase().includes(test.toLowerCase()) ? `${test} — ${file}` : file;
 }
 
+const timeOf = (a) => Date.parse(a.at) || 0;
+/** Timeline order: the most recent evidence first, so what is current is never mixed with what is old. */
+export const newestFirst = (arts) => [...arts].sort((a, b) => timeOf(b) - timeOf(a));
+/** "2026-12-02 09:08" (the local time the record was kept) */
+const when = (a) => String(a.at || "").slice(0, 16).replace("T", " ");
+/** Per criterion, newest first inside each, and the criterion with the newest evidence first. */
 const byCriterion = (arts) => {
   const by = new Map();
-  for (const a of arts) (by.get(a.id) || by.set(a.id, []).get(a.id)).push(a);
-  return [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+  for (const a of newestFirst(arts)) (by.get(a.id) || by.set(a.id, []).get(a.id)).push(a);
+  return [...by];
 };
 const capText = (a) => {
   let c = String(a.caption || path.basename(a.file));
@@ -338,26 +344,24 @@ export function markdown(d, arts = curated(d)) {
   const lines = ["## Evidence", ""];
   for (const [id, list] of byCriterion(arts)) {
     const imgs = list.filter((a) => a.kind === "image").length;
-    lines.push(`- **${id}**${imgs ? ` — ${imgs} screenshot(s), see [${APPENDIX.slice(3)}](#appendix--screenshots)` : ""}`);
+    lines.push(`- **${id}** (latest ${when(list[0])})${imgs ? ` — ${imgs} screenshot(s), see [${APPENDIX.slice(3)}](#appendix--screenshots)` : ""}`);
     for (const a of list.filter((x) => x.kind !== "image")) {
       const x = describe(d, a, { previewLines: 0 });
       const cap = capText(a);
       const name = cap.includes(x.name) ? "" : ` \`${x.name}\``;
-      lines.push(`  - ${{ video: "🎬", report: "📊", trace: "🧭" }[a.kind] || "📄"} [${cap}](${a.file})${name} — ${facts(x)}` +
+      lines.push(`  - ${when(a)} ${{ video: "🎬", report: "📊", trace: "🧭" }[a.kind] || "📄"} [${cap}](${a.file})${name} — ${facts(x)}` +
         (x.text ? `; first lines in [${FILE_APPENDIX.slice(3)}](#appendix--files)` : ""));
     }
   }
   return lines.join("\n") + "\n";
 }
 
-/** The last section of REPORT.md: every kept screenshot at full size, one per block, with its caption. */
+/** The last section of REPORT.md: every kept screenshot at full size, one per block, dated, newest first. */
 export function appendix(d, arts = curated(d)) {
   const imgs = arts.filter((a) => a.kind === "image");
   if (!imgs.length) return "";
   const lines = [APPENDIX, ""];
-  for (const [id, list] of byCriterion(imgs)) {
-    list.forEach((a, i) => lines.push(`### ${id} · ${i + 1}/${list.length} — ${capText(a)}`, "", `![${id} — ${capText(a)}](${a.file})`, ""));
-  }
+  for (const a of newestFirst(imgs)) lines.push(`### ${when(a)} · ${a.id} — ${capText(a)}`, "", `![${a.id} — ${capText(a)}](${a.file})`, "");
   return lines.join("\n");
 }
 
@@ -369,13 +373,11 @@ export function fileAppendix(d, arts = curated(d), { maxLines = 40 } = {}) {
   const files = arts.filter((a) => a.kind === "file").map((a) => describe(d, a, { previewLines: maxLines })).filter((x) => x.text);
   if (!files.length) return "";
   const lines = [FILE_APPENDIX, ""];
-  for (const [id, list] of byCriterion(files)) {
-    for (const x of list) {
-      const fence = x.preview.includes("```") ? "~~~~" : "```";
-      lines.push(`### ${id} — ${capText(x)}`, "", `[\`${x.name}\`](${x.file}) · ${facts(x)}`, "", `${fence}text`, x.preview, fence);
-      if (x.lines > maxLines) lines.push("", `… ${x.lines - maxLines} more line(s) in the file.`);
-      lines.push("");
-    }
+  for (const x of newestFirst(files)) {
+    const fence = x.preview.includes("```") ? "~~~~" : "```";
+    lines.push(`### ${when(x)} · ${x.id} — ${capText(x)}`, "", `[\`${x.name}\`](${x.file}) · ${facts(x)}`, "", `${fence}text`, x.preview, fence);
+    if (x.lines > maxLines) lines.push("", `… ${x.lines - maxLines} more line(s) in the file.`);
+    lines.push("");
   }
   return lines.join("\n");
 }

@@ -322,7 +322,7 @@ const I18N = {
   en: { live: "live", updated: "updated", ago: "ago", reconnecting: "reconnecting…", noRuns: "No runs found.",
     inProgress: "In progress", nextStep: "Next step", criteria: "Criteria", verification: "Verification", activeTime: "Active time",
     tokens: "Tokens", integrity: "Integrity", clean: "clean", blocking: "blocking", round: "round", noRound: "no round recorded",
-    of: "of", noLimit: "no limit", overview: "Overview", agents: "Agents", timeline: "Timeline", evidence: "Evidence", contract: "Contract",
+    of: "of", noLimit: "no limit", overview: "Overview", agents: "Agents", timeline: "Timeline", evidence: "Evidence", latest: "latest", contract: "Contract",
     agentsNow: "Agents now", recent: "Recent", passed: "passed", failed: "failed", pending: "pending", disputed: "disputed",
     attempts: "attempts", verifier: "verifier", selfCheck: "self-check", manual: "manual check", never: "not run yet", conflict: "marked [x] but the latest verification round said",
     stale: "record is for an earlier wording", active: "active", idle: "idle", events: "events", all: "All", log: "Diary", verify: "verify.mjs",
@@ -359,7 +359,7 @@ const I18N = {
   pt: { live: "ao vivo", updated: "atualizado há", ago: "", reconnecting: "reconectando…", noRuns: "Nenhum run encontrado.",
     inProgress: "Em andamento", nextStep: "Próximo passo", criteria: "Critérios", verification: "Verificação", activeTime: "Tempo ativo",
     tokens: "Tokens", integrity: "Integridade", clean: "limpa", blocking: "bloqueando", round: "rodada", noRound: "nenhuma rodada registrada",
-    of: "de", noLimit: "sem limite", overview: "Visão geral", agents: "Agentes", timeline: "Linha do tempo", evidence: "Evidências", contract: "Contrato",
+    of: "de", noLimit: "sem limite", overview: "Visão geral", agents: "Agentes", timeline: "Linha do tempo", evidence: "Evidências", latest: "mais recente", contract: "Contrato",
     agentsNow: "Agentes agora", recent: "Recente", passed: "passaram", failed: "falharam", pending: "pendentes", disputed: "em disputa",
     attempts: "tentativas", verifier: "verificador", selfCheck: "autoverificação", manual: "checagem manual", never: "ainda não rodou", conflict: "marcado [x], mas a última rodada de verificação disse",
     stale: "registro é de uma redação anterior", active: "ativo", idle: "parado", events: "eventos", all: "Tudo", log: "Diário", verify: "verify.mjs",
@@ -804,21 +804,25 @@ function fileCard(a) {
     : `<div class="fnote">${esc(a.kind === "report" ? T.reportNote : a.kind === "trace" ? T.traceNote : T.noPreview)}</div>`;
   const open = a.text ? `data-text="${url}" data-name="${esc(a.name || "")}" data-cap="${esc(a.id + " · " + cap)}" data-facts="${esc(factsTxt(a))}"` : `data-href="${url}"`;
   return `<div class="fcard" ${open} title="${esc(cap)}"><div class="fhead"><span class="fbadge">${esc(badge)}</span><div style="min-width:0">
-    <div class="fcap">${esc(cap)}</div><div class="fmeta">${esc(a.name || "")}${a.name ? " · " : ""}${esc(factsTxt(a))}</div></div></div>${body}
+    <div class="fcap"><b>${esc(a.id)}</b> ${esc(cap)}</div><div class="fmeta">${esc(a.name || "")}${a.name ? " · " : ""}${esc(factsTxt(a))}</div></div></div>${body}
     <div class="facts">${a.text ? `<a href="#" data-noop>${esc(T.viewAll)}</a>` : `<a href="${url}" target="_blank" rel="noopener">${esc(T.openTab)}</a>`}<a href="${url}?download" download>${esc(T.download)}</a></div></div>`;
 }
+/* a timeline: the newest evidence first, grouped by the minute it was kept, so old and current never mix */
+const timeOf = (a) => Date.parse(a.at) || 0;
+const newestFirst = (arts) => [...arts].sort((a, b) => timeOf(b) - timeOf(a));
 function galleryView(d, { empty = true } = {}) {
   const arts = d.artifacts || [];
   if (!arts.length) return empty ? `<div class="card muted small" style="margin-bottom:14px">${esc(T.noArtifacts)} <code>node scripts/evidence.mjs attach ${esc(d.id)} D3 shot.png --caption "…"</code></div>` : "";
-  const by = new Map(); arts.forEach((a, i) => (by.get(a.id) || by.set(a.id, []).get(a.id)).push([a, i]));
+  const by = new Map();
+  newestFirst(arts).forEach((a) => { const k = String(a.at || "").slice(0, 16); (by.get(k) || by.set(k, []).get(k)).push([a, arts.indexOf(a)]); });
   const crit = (id) => d.criteria.find((c) => c.id === id);
-  return [...by].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([id, list]) =>
-    {
-      const media = list.filter(([a]) => a.kind === "image" || a.kind === "video"), other = list.filter(([a]) => a.kind !== "image" && a.kind !== "video");
-      return `<div class="gal-group"><h3>${esc(id)} <span class="muted small">${esc((crit(id)?.text || "").slice(0, 110))}</span></h3>` +
-        (media.length ? `<div class="gallery">${media.map(([a, i]) => shotCard(a, i)).join("")}</div>` : "") +
-        (other.length ? `<div class="files">${other.map(([a]) => fileCard(a)).join("")}</div>` : "") + "</div>";
-    }).join("");
+  return [...by].map(([, list], n) => {
+    const media = list.filter(([a]) => a.kind === "image" || a.kind === "video"), other = list.filter(([a]) => a.kind !== "image" && a.kind !== "video");
+    const ids = [...new Set(list.map(([a]) => a.id))];
+    return `<div class="gal-group"><h3>${esc(dayTime(toDate(list[0][0].at)))}${n === 0 ? ` <span class="pill ok">${esc(T.latest)}</span>` : ""} <span class="muted small">${esc(ids.length === 1 ? ids[0] + " " + (crit(ids[0])?.text || "").slice(0, 110) : ids.join(", "))}</span></h3>` +
+      (media.length ? `<div class="gallery">${media.map(([a, i]) => shotCard(a, i)).join("")}</div>` : "") +
+      (other.length ? `<div class="files">${other.map(([a]) => fileCard(a)).join("")}</div>` : "") + "</div>";
+  }).join("");
 }
 function evidenceView(d) {
   const gal = `<div class="rsec"><h2>${T.gallery}</h2><span class="pill">${(d.artifacts || []).length}</span></div>${galleryView(d)}`;
@@ -879,19 +883,18 @@ function reportView(d) {
 }
 /* the last pages of the PDF: every screenshot full size with its criterion and caption (hidden on screen) */
 function printAppendix(d) {
-  const byId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true });
-  const imgs = (d.artifacts || []).filter((a) => a.kind === "image").sort(byId);
-  const texts = (d.artifacts || []).filter((a) => a.text).sort(byId);
+  const imgs = newestFirst((d.artifacts || []).filter((a) => a.kind === "image"));
+  const texts = newestFirst((d.artifacts || []).filter((a) => a.text));
   if (!imgs.length && !texts.length) return "";
   const crit = (id) => d.criteria.find((c) => c.id === id)?.text || "";
   const shots = imgs.length ? `<section class="print-appendix"><div class="rsec"><h2>📸 ${T.appendix}</h2></div>${imgs.map((a) => {
     const cap = a.caption || a.file.split("/").pop();
-    return `<figure><figcaption><b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(crit(a.id).slice(0, 160))}</span></figcaption><img src="${fileUrl(a.file)}" alt="${esc(cap)}"></figure>`;
+    return `<figure><figcaption>${esc(dayTime(toDate(a.at)))} · <b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(crit(a.id).slice(0, 160))}</span></figcaption><img src="${fileUrl(a.file)}" alt="${esc(cap)}"></figure>`;
   }).join("")}</section>` : "";
   const files = texts.length ? `<section class="print-appendix"><div class="rsec"><h2>📄 ${T.fileAppendix}</h2></div>${texts.map((a) => {
     const cap = a.caption || a.name;
     const more = a.lines > 14 ? `<div class="small">… ${a.lines - 14} ${esc(T.moreLines)}</div>` : "";
-    return `<figure><figcaption><b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(a.name)} · ${esc(factsTxt(a))}</span></figcaption><pre>${esc(a.preview || "")}</pre>${more}</figure>`;
+    return `<figure><figcaption>${esc(dayTime(toDate(a.at)))} · <b>${esc(a.id)}</b> — ${esc(cap)}<br><span>${esc(a.name)} · ${esc(factsTxt(a))}</span></figcaption><pre>${esc(a.preview || "")}</pre>${more}</figure>`;
   }).join("")}</section>` : "";
   return shots + files;
 }

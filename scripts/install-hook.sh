@@ -10,6 +10,7 @@
 #   claude-code   Stop + PreToolUse       .claude/settings.local.json     ~/.claude/settings.json
 #                 + PostToolUse
 #                 + UserPromptSubmit
+#                 + SessionStart
 #                                         (--shared: .claude/settings.json)
 #   gemini-cli    AfterAgent              .gemini/settings.json           ~/.gemini/settings.json
 #   antigravity   Stop + PreToolUse       .agents/hooks.json              ~/.gemini/config/hooks.json
@@ -43,7 +44,7 @@ while [[ $# -gt 0 ]]; do
     --user)      SCOPE="user"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
     --print)     ACTION="print"; shift ;;
-    -h|--help)   sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help)   sed -n '2,25p' "$0"; exit 0 ;;
     *) shift ;;
   esac
 done
@@ -91,10 +92,13 @@ PROMPT_CMD="${CMD//stop-hook.mjs/prompt-hook.mjs}"
 # main session at its next tool call, without interrupting it.
 INBOX_CMD="${CMD//stop-hook.mjs/inbox-hook.mjs}"
 
-node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" "$PROMPT_CMD" "$INBOX_CMD" <<'JS'
+# …and (Claude Code) a SessionStart hook after a compaction (resume-hook.mjs): where the run stands.
+RESUME_CMD="${CMD//stop-hook.mjs/resume-hook.mjs}"
+
+node - "$TARGET" "$ACTION" "$CMD" "$ENVNAME" "$GUARD_CMD" "$SPAWN_CMD" "$PROMPT_CMD" "$INBOX_CMD" "$RESUME_CMD" <<'JS'
 const fs = require("fs");
 const path = require("path");
-const [target, action, cmd, env, guardCmd, spawnCmd, promptCmd, inboxCmd] = process.argv.slice(2);
+const [target, action, cmd, env, guardCmd, spawnCmd, promptCmd, inboxCmd, resumeCmd] = process.argv.slice(2);
 const MARK = "smart-long-run";
 // the three agents register hooks differently; `ours` recognises what this script wrote
 const shape = {
@@ -112,7 +116,8 @@ const extra = {
   "claude-code": [{ event: "PreToolUse", entry: { matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: guardCmd }] } },
     { event: "PreToolUse", entry: { matcher: "Agent|Task", hooks: [{ type: "command", command: spawnCmd }] } },
     { event: "UserPromptSubmit", entry: { hooks: [{ type: "command", command: promptCmd }] } },
-    { event: "PostToolUse", entry: { matcher: "*", hooks: [{ type: "command", command: inboxCmd }] } }],
+    { event: "PostToolUse", entry: { matcher: "*", hooks: [{ type: "command", command: inboxCmd }] } },
+    { event: "SessionStart", entry: { matcher: "compact", hooks: [{ type: "command", command: resumeCmd }] } }],
   codex: [{ event: "PreToolUse", entry: { matcher: "apply_patch|Edit|Write|Bash|shell|local_shell|exec_command|unified_exec", hooks: [{ type: "command", command: guardCmd, timeout: 20 }] } },
     { event: "PreToolUse", entry: { matcher: "spawn_agent", hooks: [{ type: "command", command: spawnCmd, timeout: 20 }] } },
     { event: "PostToolUse", entry: { matcher: "*", hooks: [{ type: "command", command: inboxCmd, timeout: 20 }] } }],
