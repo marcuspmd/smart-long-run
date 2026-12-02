@@ -67,13 +67,23 @@ describe("edit guard", () => {
   });
 
   it("tells a loud command from a bounded or unrelated one", () => {
-    for (const c of ["npm run build", "pnpm --filter web test:e2e", "CI=1 npx vitest run", "node --test tests/*.test.mjs", "pytest -q 2>&1", "ls; ./gradlew test"]) {
+    for (const c of ["npm run build", "pnpm --filter web test:e2e", "CI=1 npx vitest run", "node --test tests/*.test.mjs", "pytest -q 2>&1", "ls; ./gradlew test",
+      "pnpm vitest run", "yarn jest", "pnpm --filter web exec tsc", "./node_modules/.bin/vitest", "uv run pytest", "composer test",
+      "turbo run test", "pnpm turbo build", "nx test api", "nx run api:build", "nx run-many -t lint", "bash -c 'npm test'",
+      'sh -lc "cd api && yarn jest"', "yarn workspace web test", "mvn -q clean verify", "./gradlew :app:test", "make test-unit"]) {
       assert.ok(loudCommand(c), c);
     }
     for (const c of ["node /x/quiet.mjs .longrun -- npm test", 'node quiet.mjs d -- "npm run build && npm test"', "npm test | tail -20",
-      "pnpm build > build.log 2>&1", "tsc --version", "git commit -m 'npm test'", "cat > a.sh <<'EOF'\nnpm test\nEOF", "npm install", "pnpm dev &"]) {
+      "pnpm build > build.log 2>&1", "tsc --version", "git commit -m 'npm test'", "cat > a.sh <<'EOF'\nnpm test\nEOF", "npm install", "pnpm dev &",
+      "mvn -v", "gradle tasks", "make check-deps", "pnpm add -D vitest", "bash -c 'npm test' | tail -5", "bash -c 'npm test > t.log'",
+      'echo "bash -c \'npm test\'"', "uv run python app.py", "nx graph"]) {
       assert.equal(loudCommand(c), null, c);
     }
+  });
+
+  it("reads a command sent as argv (Codex)", () => {
+    for (const command of [["npm", "test"], ["bash", "-lc", "pnpm test"]]) assert.match(call("Bash", { command }), /quiet\.mjs/, command.join(" "));
+    assert.equal(call("Bash", { command: ["bash", "-lc", "pnpm test | tail -5"] }), null);
   });
 
   it("reads write targets out of shell commands", () => {

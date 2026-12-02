@@ -53,29 +53,53 @@ function shellFiles(cmd) {
   return out.filter((p) => !/^\/dev\//.test(p) && p !== "&1" && p !== "&2");
 }
 
+// options a package manager takes before the script or tool (`pnpm --filter web test`, `yarn workspace web test`)
+const PM = String.raw`(npm|pnpm|yarn|bun)(\s+(-r|-w|--recursive|((--filter|-F|--workspace|-C|--dir|--prefix)[=\s]|workspace\s+)\S+))*`;
+// what only launches the tool that follows: `npx jest`, `pnpm vitest`, `uv run pytest`, `./node_modules/.bin/tsc`
+const WRAPPER = new RegExp(String.raw`^((npx|bunx)(\s+(-y|--yes|--no-install))*\s+|${PM}(\s+exec(\s+--)?)?\s+(?=(jest|vitest|tsc|eslint|playwright|cypress|turbo|nx)(?![\w-]))|${PM}\s+exec(\s+--)?\s+|(uv|poetry|pdm|pipenv)\s+run\s+|bundle\s+exec\s+|(\S*\/)?(node_modules|vendor)\/(\.bin|bin)\/)`);
+const TASK = "(test|build|lint|typecheck|e2e|bench)";
 const HEAVY = [
-  /^(npm|pnpm|yarn|bun)(\s+(-r|-w|--recursive|(--filter|-F|--workspace|-C|--dir|--prefix)[=\s]\S+))*\s+(run\s+)?(test|build|lint|typecheck|e2e|bench)(?![\w-])/,
-  /^((npx|bunx|pnpm\s+exec|yarn\s+exec)\s+)?(jest|vitest|tsc|eslint|playwright\s+test|cypress\s+run)(?![\w-])/,
+  new RegExp(String.raw`^${PM}\s+(run\s+)?${TASK}(?![\w-])`),
+  /^(jest|vitest|tsc|eslint|phpunit|playwright\s+test|cypress\s+run)(?![\w-])/,
   /^(python3?\s+-m\s+)?pytest(?![\w-])/,
   /^node\s+(\S+\s+)*--test(?![\w-])/,
-  /^(mvn|\.\/mvnw|gradle|\.\/gradlew)\s/,
+  /^(mvn|\.\/mvnw)\s+(\S+\s+)*(compile|test|package|verify|install|deploy|integration-test)(?![\w-])/,
+  /^(gradle|\.\/gradlew)\s+(\S+\s+)*(:?[\w-]+:)*(test|build|check|assemble|lint)(?![\w-])/,
   /^(cargo|go|dotnet)\s+(test|build|clippy|bench)(?![\w-])/,
-  /^make\s+(\S+\s+)*(test|build|check|lint|bench)/,
+  /^make\s+(\S+\s+)*((test|build|lint|bench)|check(?![\w-]))/,
   /^docker(\s+compose|-compose)?\s+build(?![\w-])/,
+  new RegExp(String.raw`^composer\s+(run(-script)?\s+)?${TASK}(?![\w-])`),
+  new RegExp(String.raw`^turbo\s+(run\s+)?${TASK}(?![\w-])`),
+  new RegExp(String.raw`^nx\s+((run-many|affected)\s+(\S+\s+)*(-t|--targets?)[=\s]\s*|run\s+[\w@/.-]+:)?${TASK}(?![\w-])`),
 ];
 
 /** The first test/build/lint command whose whole output would land in the context, or null — a best effort. */
 export function loudCommand(cmd) {
+  const quoted = [];
   const bare = String(cmd)
     .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, "") // heredoc bodies
-    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""'); // quoted text is data, not a command
+    .replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_, a, b) => `"${quoted.push(a ?? b) - 1}"`); // quoted text is data, not a command
   for (const part of bare.split(/&&|\|\||;|\n/)) {
-    const c = part.trim().replace(/^[({]\s*/, "").replace(/^((\w+=\S*|time|env|nohup|timeout\s+\S+)\s+)+/, "");
-    if (!HEAVY.some((re) => re.test(c)) || /quiet\.mjs|\s--(version|help)\b/.test(c)) continue;
+    const shown = part.trim().replace(/"(\d+)"/g, (_, i) => `"${quoted[i]}"`);
+    let c = part.trim().replace(/^[({]\s*/, "").replace(/^((\w+=\S*|time|env|nohup|timeout\s+\S+)\s+)+/, "");
+    if (/quiet\.mjs|\s--(version|help)\b/.test(c)) continue;
     if (/\|\s*(tail|head|grep|rg|wc)\b/.test(c) || /(^|[^0-9<>])(1|&)?>{1,2}\s*(?![&\s])\S/.test(c)) continue; // cut, or in a file
-    return part.trim();
+    const sh = /^(\S*\/)?(ba|z|da)?sh\s+(-\w+\s+)*-\w*c\s+"(\d+)"/.exec(c); // `bash -lc '…'`: the quoted text is the command
+    if (sh) {
+      if (loudCommand(quoted[sh[4]])) return shown;
+      continue;
+    }
+    for (let prev; prev !== c; ) [prev, c] = [c, c.replace(WRAPPER, "")];
+    if (HEAVY.some((re) => re.test(c))) return shown;
   }
   return null;
+}
+
+/** A shell tool's command as one string: Codex may send argv (`["bash","-lc",script]` or `["npm","test"]`). */
+function commandText(command) {
+  if (!Array.isArray(command)) return String(command);
+  const script = /(^|\/)(ba|z|da)?sh$/.test(command[0]) && /^-\w*c$/.test(command[1] || "");
+  return script ? String(command[2] ?? "") : command.join(" ");
 }
 
 /** Paths a tool call would write, as given (absolute or relative). */
@@ -152,7 +176,7 @@ export function decide(payload, environ = process.env, envFlag = null) {
   if (n.agent) return null; // a subagent: exactly who should write these files
   const files = targets(n.tool, n.input);
   const command = n.input?.command ?? n.input?.CommandLine ?? n.input?.cmd ?? "";
-  const loud = SHELL_TOOLS.has(n.tool) ? loudCommand(Array.isArray(command) ? command.at(-1) : command) : null;
+  const loud = SHELL_TOOLS.has(n.tool) ? loudCommand(commandText(command)) : null;
   if ((!files.length && !loud) || !n.sessionId) return null;
   // Claude Code: same lookup as the stop hook (binds a session whose transcript shows the attach token).
   // Codex and Antigravity export the session id to the shell, so attach already registered the main
