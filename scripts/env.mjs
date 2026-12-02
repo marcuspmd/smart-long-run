@@ -187,23 +187,41 @@ export function budget(root) {
   return `time ${one("limits.max_duration", DEFAULT_BUDGET.time)} · tokens ${one("limits.max_tokens", DEFAULT_BUDGET.tokens)}`;
 }
 
+/** A tier alias of another agent's family: a spawn with it would fail or mean something else. */
+export function foreignModel(env, name) {
+  if (env === "claude-code") return GEMINI_ALIASES.has(name);
+  if (env === "antigravity" || env === "gemini-cli") return CLAUDE_ALIASES.has(name);
+  if (env === "codex") return CLAUDE_ALIASES.has(name) || GEMINI_ALIASES.has(name);
+  return false;
+}
+
 export function models(root, env) {
   const out = {};
   for (const c of CLASSES) {
     const d = DEFAULT_MODELS[env][c];
     // "auto" (and an empty value) = this environment's default for the class — never passed on as a model name:
     // `model: "auto"` is not a Claude model, so the spawn ran on the main session's (essenzza-erp: every subagent on opus)
-    const raw = String(cfgGet(`models.${c}`, root, d) || d).trim();
+    // models.<environment>.<class> wins; the flat models.<class> counts only when it is a name this agent knows —
+    // one project is driven by several agents, and its config was written for one of them
+    const own = String(cfgGet(`models.${env}.${c}`, root, "") || "").trim();
+    const flat = String(cfgGet(`models.${c}`, root, "") || "").trim();
+    const raw = own || (foreignModel(env, flat) ? "" : flat);
     const v = !raw || raw.toLowerCase() === "auto" ? d : raw;
     let passed = v;
     if (env === "antigravity") passed = v === "inherit" ? "inherit" : v.replace(/-/g, "_");
     else if (env === "claude-code" || env === "codex") passed = v === "inherit" ? "(omit model)" : v;
     out[c] = { config: v, pass: passed };
+    if (!own && foreignModel(env, flat)) out[c].ignored = flat;
   }
   return out;
 }
 
 export function modelWarnings(env, mdl) {
+  const ignored = [...new Set(Object.values(mdl).map((m) => m.ignored).filter(Boolean))];
+  if (ignored.length) {
+    return [`models.* name another agent's models (${ignored.join(", ")}) and the environment is ${env}: its defaults are used for ` +
+      `those classes. To choose them, set models.${env}.<class> in .ai/long-run.yml`];
+  }
   const vals = Object.values(mdl).map((m) => m.config);
   if (env === "claude-code" && vals.some((v) => GEMINI_ALIASES.has(v))) {
     return ["models.* are Gemini aliases but the environment is Claude Code: subagent spawns would " +

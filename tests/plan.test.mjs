@@ -444,3 +444,19 @@ describe("plan.mjs start: limits.max_parallel_agents", () => {
     assert.equal(plan("start", "T2.2").status, 0);
   });
 });
+
+describe("commands.step_check", () => {
+  it("a failing check refuses the step; {files} is replaced by what the step built", () => {
+    done("- [ ] D1 — a | verify: `node -e 0` | files: src/** | attempts: 0\n");
+    p.write("src/a b.js", "x\n");
+    p.write(".ai/long-run.yml", 'commands:\n  step_check: "node -e \'console.log(process.argv[1]); process.exit(1)\' {files}"\n');
+    plan("draft", "--serial", "no spawn tool here");
+    plan("start", "T1.1", "--by", "main", "--deviation", "no spawn tool in this session");
+    const bad = plan("done", "T1.1", "--summary", "built the module a", "--files", "src/a b.js");
+    assert.equal(bad.status, 3, bad.stdout + bad.stderr);
+    assert.match(bad.stderr, /step_check failed[\s\S]*src\/a b\.js/);
+    assert.equal(parsePlan(p.state).tasks[0].status !== "done", true);
+    p.write(".ai/long-run.yml", 'commands:\n  step_check: "node -e 0"\n');
+    assert.equal(plan("done", "T1.1", "--summary", "built the module a", "--files", "src/a b.js").status, 0);
+  });
+});

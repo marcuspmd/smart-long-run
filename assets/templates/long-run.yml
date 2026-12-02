@@ -36,6 +36,8 @@ limits:
 
 # Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
 # Claude Code: haiku | sonnet | opus | fable · Gemini CLI: flash-lite | flash | pro · Antigravity: inherit | pro · Codex: inherit
+# Used by the agent whose names these are; another agent takes its own defaults, or what you set under
+# models.<environment> (e.g. antigravity: with explore/…/verifier indented below it)
 models:
   explore: "{{MODEL_EXPLORE}}"           # read-only search, locating files, summarizing docs/logs
   mechanical: "{{MODEL_MECHANICAL}}"        # renames, formatting, boilerplate, run a command and report
@@ -58,6 +60,7 @@ commands:
   lint: "{{CMD_LINT}}"
   typecheck: "{{CMD_TYPECHECK}}"
   build: "{{CMD_BUILD}}"
+  step_check: ""                  # quick check plan.mjs done runs, e.g. "ruff format --check {files}"; empty = none
 
 # Extra done criteria added to every run (e.g. "phpstan level 8 passes", "no new TODOs")
 always_criteria: []

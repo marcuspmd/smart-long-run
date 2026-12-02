@@ -4,6 +4,11 @@ const SPAWN_TOOLS = /^(agent|task|invoke_subagent|spawn_agent|spawn_subagent|del
 const DETAIL_KEYS = ["description", "toolSummary", "command", "CommandLine", "cmd", "file_path", "Path", "path",
   "AbsolutePath", "TargetFile", "pattern", "query", "Query", "url", "Url", "prompt", "Prompt", "skill", "message"];
 
+// what the dashboard shows when a feed line is expanded: line breaks kept, capped so the live payload stays small
+const FULL_TEXT = 12_000;
+const FULL_ARGS = 4_000;
+const cap = (s, n) => (s.length > n ? s.slice(0, n) + `\n… (+${s.length - n} characters in the transcript)` : s);
+
 export const squash = (s, n = 220) => {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
@@ -40,6 +45,24 @@ export function describeTool(name, args) {
   return squash(parts.join(" — "));
 }
 
+/** Every argument of a tool call, one per line. */
+function fullArgs(args) {
+  const a = unwrap(args);
+  if (typeof a === "string") return a.trim();
+  if (!a || typeof a !== "object") return "";
+  return Object.entries(a).map(([k, v]) => {
+    const u = unwrap(v);
+    return `${k}: ${typeof u === "string" ? u : JSON.stringify(u)}`;
+  }).join("\n");
+}
+
+/** `full` only when the one-line `detail` lost something. */
+function withFull(ev, text, n) {
+  const t = String(text ?? "").trim();
+  if (t && t !== ev.detail) ev.full = cap(t, n);
+  return ev;
+}
+
 /** An event for a tool call: a spawn when the tool starts a subagent. */
 export function toolEvent(ts, name, args) {
   const a = unwrap(args);
@@ -49,7 +72,8 @@ export function toolEvent(ts, name, args) {
     const model = unwrap(a.model ?? a.Model);
     if (model) ev.model = String(model);
   }
-  return ev;
+  return withFull(ev, fullArgs(args), FULL_ARGS);
 }
 
-export const sayEvent = (ts, text, kind = "say") => ({ ts, kind, name: kind === "user" ? "user" : "agent", detail: squash(text, 400) });
+export const sayEvent = (ts, text, kind = "say") =>
+  withFull({ ts, kind, name: kind === "user" ? "user" : "agent", detail: squash(text, 400) }, text, FULL_TEXT);

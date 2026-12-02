@@ -152,6 +152,8 @@ The model of each kind of subagent. `inherit` = same as the main session.
 | Key | What it does |
 |---|---|
 | `commands.test` · `lint` · `typecheck` · `build` | become "nothing broken" criteria in every run; empty = not used |
+| `commands.step_check` | empty. A quick check `plan.mjs done` runs before recording a step, e.g. `ruff format --check {files}` (`{files}` = the step's files); a failure refuses the step. The command must accept every file it may get |
+| `models.<environment>.<class>` | the model for one agent (an `antigravity:` block under `models:`); wins over `models.<class>`, whose names count only for the agent they belong to |
 | `always_criteria` | your own criteria, added to every run |
 | `hooks.*` | a skill or shell command run at a point of the run: `post_grill_me`, `post_contract`, `post_plan`, `pre_execution`, `post_execution`, `post_verification`, `on_change_of_approach`, `on_decision` |
 

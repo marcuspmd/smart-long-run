@@ -52,3 +52,4 @@ flowchart LR
 
 - [Keeping the main session's context small](specs/main-context.md)
 - [Dashboard notes](specs/dashboard-notes.md)
+- [Fixes from a real run](specs/run-review.md)

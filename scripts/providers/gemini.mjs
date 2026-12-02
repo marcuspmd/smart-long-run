@@ -157,6 +157,10 @@ export function activity(file) {
     const t = textOf(m.content);
     if (m.type === "user" && t.trim()) out.push(sayEvent(ts, t, "user"));
     if (m.type !== "gemini") continue;
+    for (const th of m.thoughts || []) {
+      const text = [th?.subject, th?.description].filter(Boolean).join(" — ");
+      if (text) out.push(sayEvent(Date.parse(th.timestamp) || ts, text, "think"));
+    }
     if (t.trim()) out.push(sayEvent(ts, t));
     for (const c of m.toolCalls || []) if (c?.name) out.push(toolEvent(Date.parse(c.timestamp) || ts, c.name, c.args));
   }

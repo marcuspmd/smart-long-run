@@ -63,7 +63,9 @@ limits:
 # Values must exist in the environment: Claude Code haiku | sonnet | opus | fable ·
 # Gemini CLI flash-lite | flash | pro · Antigravity inherit | pro (its flash aliases run its newest generation,
 # which can be stronger than the session's model) · Codex inherit (or a model id Codex lists).
-# scripts/env.mjs warns on a mismatch.
+# scripts/env.mjs warns on a mismatch and uses this agent's defaults instead of another agent's names.
+# models.<environment>.<class> (e.g. an antigravity: block under models:) sets one agent and wins.
+# commands.step_check: quick check `plan.mjs done` runs ("{files}" = the step's files); a failure refuses the step.
 models:
   explore: "haiku"                # read-only search, summarizing docs/logs
   mechanical: "haiku"             # renames, formatting, boilerplate, run a command and report
