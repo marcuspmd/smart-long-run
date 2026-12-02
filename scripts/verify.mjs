@@ -90,10 +90,41 @@ export function weakCriterion(c, root, tracked = null) {
   return out;
 }
 
+const UI_FILES = /\.(tsx|jsx|vue|svelte|astro|html|css|scss|less)\b|(^|\/)(components|pages|screens|views)\//i;
+const SHOWS = /screenshot|captura|\bprints?\b|evidence\.mjs|screen recording|gravação/i;
+
+/** Why the contract would end with nothing to look at: it touches a screen and no criterion asks for screenshots. */
+export function unseenUi(crits) {
+  const ui = crits.filter((c) => (c.files || []).some((f) => UI_FILES.test(f) && !/(__tests__|\.test\.|\.spec\.)/.test(f)));
+  if (!ui.length || crits.some((c) => SHOWS.test(`${c.text} ${c.verify || ""}`))) return null;
+  return `${ui.map((c) => c.id).join(", ")} touch(es) a screen and no criterion asks for screenshots — add a manual one: screenshots of the real app (each changed state, one narrow width), attached with evidence.mjs`;
+}
+
 /** [{id, why}] for every command criterion of the run. */
 export function weakCriteria(d) {
   const root = projectRoot(d);
   return parseDone(d).flatMap((c) => weakCriterion(c, root).map((why) => ({ id: c.id, why })));
+}
+
+/**
+ * Variables of the project's .env files that this shell overrides: the command's result depends on them and the
+ * command text does not show it (gia: D11 passed only with ADMIN_UI_DIR="" exported in the shell).
+ * Values are never recorded (secrets) — only that one is empty or set.
+ */
+export function shellOverrides(root, environ = process.env) {
+  const out = new Map();
+  for (const name of [".env", ".env.local"]) {
+    const f = path.join(root, name);
+    if (!isFile(f)) continue;
+    for (const line of fs.readFileSync(f, "utf8").split(/\r?\n/)) {
+      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*)$/);
+      if (!m || environ[m[1]] === undefined) continue;
+      const file = m[2].trim().replace(/^(["'])(.*)\1$/, "$2");
+      if (environ[m[1]] === file) out.delete(m[1]);
+      else out.set(m[1], environ[m[1]] === "" ? `${m[1]}=""` : `${m[1]}=<set in the shell>`);
+    }
+  }
+  return [...out.values()];
 }
 
 /** Run one criterion's command and append the record. Returns the record. */
@@ -112,6 +143,8 @@ export function runCriterion(d, c, { timeoutS = 900 } = {}) {
     at: isoLocal(),
     tail: output.slice(-TAIL),
   };
+  const overrides = shellOverrides(root);
+  if (overrides.length) rec.shell_env = overrides;
   // what an e2e command left behind (screenshots, videos, an HTML report) becomes visual evidence
   try {
     const arts = collectArtifacts(d, c.id, t0);
@@ -129,7 +162,7 @@ export function logRun(d, results, failed) {
   const cmds = results.filter((r) => r.kind === "command");
   if (!cmds.length || !isFile(f)) return;
   const bad = cmds.filter((r) => r.record.exit !== 0).map((r) => `${r.record.id} (exit ${r.record.exit})`);
-  const lines = cmds.map(({ record: e }) => `- ${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} ${e.duration_s}s — \`${e.cmd}\``);
+  const lines = cmds.map(({ record: e }) => `- ${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} ${e.duration_s}s — \`${e.cmd}\`${e.shell_env ? ` · shell overrides .env: ${e.shell_env.join(" ")}` : ""}`);
   const manual = results.filter((r) => r.kind === "manual").map((r) => r.id);
   if (manual.length) lines.push(`- manual (not run): ${manual.join(", ")}`);
   const title = `verify.mjs: ${cmds.length - failed}/${cmds.length} passed` + (bad.length ? ` — failed: ${bad.join(", ")}` : "");
@@ -184,6 +217,8 @@ function main(argv) {
   if (a.lint) {
     for (const x of lint) console.log(`${x.id}  BROKEN   ${x.why}`);
     for (const x of weakCriteria(d).filter((w) => !ids.length || ids.includes(w.id.toUpperCase()))) console.log(`${x.id}  WEAK     ${x.why}`);
+    const unseen = ids.length ? null : unseenUi(parseDone(d));
+    if (unseen) console.log(`UI   WEAK     ${unseen}`);
     console.log(lint.length ? `verify --lint: ${lint.length} criterion(s) would not run as written — fix them before the gate` : "verify --lint: every command criterion parses");
     return lint.length ? 1 : 0;
   }
@@ -216,6 +251,7 @@ function main(argv) {
     const e = r.record;
     console.log(`${r.id}  ${e.exit === 0 ? "PASS" : "FAIL"}     exit ${e.exit}${e.timed_out ? " (timed out)" : ""} in ${e.duration_s}s — \`${e.cmd}\`` +
       (e.artifacts?.length ? ` · ${e.artifacts.length} evidence file(s) kept` : ""));
+    if (e.shell_env) console.log(`      ⚠ the shell overrides .env: ${e.shell_env.join(" ")} — if the result depends on it, put it in the criterion's command (or the project's test command)`);
     if (e.exit !== 0 && e.tail.trim()) console.log(e.tail.trim().split("\n").slice(-15).map((l) => `      ${l}`).join("\n"));
   }
   const ran = results.filter((r) => r.kind === "command").length;

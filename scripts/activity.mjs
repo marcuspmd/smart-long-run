@@ -7,7 +7,7 @@
  *   node activity.mjs [dir] [--limit 40] [--json]
  *
  * Read-only. Each provider in providers/ exports activity(file) → [{ts, kind, name, detail}]:
- *   kind  user (a message from the user) · say (the agent's text) · tool (a tool call) · spawn (a subagent)
+ *   kind  user (a message from the user) · say (the agent's text) · think (its reasoning, when recorded) · tool (a tool call) · spawn (a subagent)
  * Node.js 18+, built-in modules only.
  */
 import path from "node:path";
@@ -124,6 +124,13 @@ export function mainContextNow(d) {
   return best;
 }
 
+/** The last `limit` events, plus the last `limit` things the agent said or thought: tool calls must not push them out. */
+function recent(events, limit) {
+  const keep = new Set(events.slice(-limit));
+  for (const e of events.filter((x) => x.kind === "say" || x.kind === "think").slice(-limit)) keep.add(e);
+  return events.filter((e) => keep.has(e));
+}
+
 export function collect(d, { limit = 60, now = Date.now(), cache = undefined, live = undefined } = {}) {
   if (cache === undefined) {
     try {
@@ -175,7 +182,7 @@ export function collect(d, { limit = 60, now = Date.now(), cache = undefined, li
         provider: provider.name,
         count: events.length,
         last: events.length ? events[events.length - 1].ts : null,
-        events: events.slice(-limit),
+        events: recent(events, limit),
       });
       const ag = agents[agents.length - 1];
       ag.state = agentState({ kind: f.kind, events, last: ag.last }, { now, runOver });

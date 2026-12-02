@@ -148,11 +148,19 @@ export function snapshot(d) {
   };
 }
 
-function runsOf(start) {
+/** When a run began, to the second when the usage record has it (STATE.md only has minutes). */
+function startedAt(d, st) {
+  const meta = loadMeta(d);
+  return String(meta.phases?.[0]?.at || meta.sessions?.[0]?.registered || st.started || "").slice(0, 19).replace("T", " ");
+}
+
+/** The project's runs, newest first. */
+export function runsOf(start) {
   return findAllStateDirs(start).map((d) => {
     const st = parseState(d);
-    return { id: path.basename(d), dir: d, run: st.run || path.basename(d), status: st.status || "?", phase: st.phase || "?", updated: st.updated || "" };
-  });
+    return { id: path.basename(d), dir: d, run: st.run || path.basename(d), status: st.status || "?", phase: st.phase || "?",
+      updated: st.updated || "", started: startedAt(d, st) };
+  }).sort((a, b) => b.started.localeCompare(a.started));
 }
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);

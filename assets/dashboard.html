@@ -33,7 +33,7 @@ a { color: var(--accent); }
   background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 650; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; }
 .brand svg { width: 20px; height: 20px; }
-.top select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; max-width: 320px; }
+.top select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; max-width: min(560px, 55vw); }
 .spacer { flex: 1; }
 .live { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); display: inline-block; flex: none; }
@@ -154,8 +154,15 @@ pre.tail { background: var(--panel-2); border: 1px solid var(--line); border-rad
 .feed .ic { text-align: center; }
 .feed .tx { overflow-wrap: anywhere; color: var(--text); }
 .feed .tx .tool { font-family: var(--mono); font-size: 11.5px; color: var(--accent); margin-right: 6px; }
-.feed li.say .tx { color: var(--muted); font-style: italic; }
 .feed li.user .tx { color: var(--info); }
+.feed li.say .tx, .feed li.think .tx { font-style: normal; color: var(--text); }
+.feed li.think .tx { color: var(--muted); font-style: italic; }
+.feed li.more { cursor: pointer; }
+.feed li.more .tx::after { content: " ▸"; color: var(--accent); font-style: normal; }
+.feed li.more.open .tx::after { content: " ▾"; }
+.feed .full { grid-column: 3; margin: 4px 0 2px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-style: normal; color: var(--text); cursor: text; max-height: 420px; overflow: auto; }
+.crow.open .chips code { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .feed li.spawn { background: var(--accent-soft); }
 .feed li.new { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } to { background: transparent; } }
@@ -325,7 +332,7 @@ const I18N = {
     of: "of", noLimit: "no limit", overview: "Overview", agents: "Agents", timeline: "Timeline", evidence: "Evidence", latest: "latest", contract: "Contract",
     agentsNow: "Agents now", recent: "Recent", passed: "passed", failed: "failed", pending: "pending", disputed: "disputed",
     attempts: "attempts", verifier: "verifier", selfCheck: "self-check", manual: "manual check", never: "not run yet", conflict: "marked [x] but the latest verification round said",
-    stale: "record is for an earlier wording", active: "active", idle: "idle", events: "events", all: "All", log: "Diary", verify: "verify.mjs",
+    stale: "record is for an earlier wording", active: "active", idle: "idle", events: "events", all: "All", aiOnly: "AI messages and thoughts", log: "Diary", verify: "verify.mjs",
     rounds: "Verification", spawns: "Spawns & user", spawnsShort: "agents", search: "Search…", noRounds: "No verification round recorded yet. After the independent verifier answers, record it:",
     noEvidence: "No command criterion has been run yet:", noAgents: "No transcript of an attached session was found (session.mjs show).",
     noLog: "Nothing logged yet.", byPhase: "By phase", byModel: "By model", costRel: "Relative cost", costRelHint: "input-token equivalents; cache reads weigh 0.1× (usage.cost_weights)", ofItCache: "of it cache reads", ctxRead: "Context read", requestsN: "requests", carried: "carried in before any work", fixedStart: "fixed start", priorConv: "conversation from before the run", subsEach: "subagents, each", fixedShare: "of all context read", ctxStart: "start", phase: "Phase", model: "Model", time: "Time", sessions: "sessions",
@@ -362,7 +369,7 @@ const I18N = {
     of: "de", noLimit: "sem limite", overview: "Visão geral", agents: "Agentes", timeline: "Linha do tempo", evidence: "Evidências", latest: "mais recente", contract: "Contrato",
     agentsNow: "Agentes agora", recent: "Recente", passed: "passaram", failed: "falharam", pending: "pendentes", disputed: "em disputa",
     attempts: "tentativas", verifier: "verificador", selfCheck: "autoverificação", manual: "checagem manual", never: "ainda não rodou", conflict: "marcado [x], mas a última rodada de verificação disse",
-    stale: "registro é de uma redação anterior", active: "ativo", idle: "parado", events: "eventos", all: "Tudo", log: "Diário", verify: "verify.mjs",
+    stale: "registro é de uma redação anterior", active: "ativo", idle: "parado", events: "eventos", all: "Tudo", aiOnly: "Só mensagens e pensamentos da IA", log: "Diário", verify: "verify.mjs",
     rounds: "Verificação", spawns: "Subagentes e usuário", spawnsShort: "agentes", search: "Buscar…", noRounds: "Nenhuma rodada de verificação registrada ainda. Quando o verificador independente responder, registre:",
     noEvidence: "Nenhum critério de comando rodou ainda:", noAgents: "Nenhum transcript de sessão vinculada encontrado (session.mjs show).",
     noLog: "Nada registrado ainda.", byPhase: "Por fase", byModel: "Por modelo", costRel: "Custo relativo", costRelHint: "em tokens de entrada equivalentes; leitura de cache pesa 0,1× (usage.cost_weights)", ofItCache: "dele em leitura de cache", ctxRead: "Contexto lido", requestsN: "chamadas", carried: "carregado antes de qualquer trabalho", fixedStart: "início fixo", priorConv: "conversa anterior à run", subsEach: "subagentes, cada", fixedShare: "de todo o contexto lido", ctxStart: "início", phase: "Fase", model: "Modelo", time: "Tempo", sessions: "sessões",
@@ -400,7 +407,7 @@ const PHASES = ["contract", "gate", "plan", "execution", "verification", "rework
 const PHASE_ALIAS = { contrato: "contract", plano: "plan", execucao: "execution", "execução": "execution", verificacao: "verification", "verificação": "verification", retrabalho: "rework", relatorio: "report", "relatório": "report" };
 
 const TOKEN = document.querySelector('meta[name="longrun-token"]')?.content || "";
-const ui = { notes: {}, noteErr: "", runs: [], id: null, data: null, tab: location.hash.slice(1) || "overview", open: new Set(), filter: "all", q: "",
+const ui = { notes: {}, noteErr: "", runs: [], id: null, data: null, tab: location.hash.slice(1) || "overview", open: new Set(), filter: "all", q: "", feedAi: localStorage.getItem("longrun-feed") === "ai",
   round: null, doc: "REQUEST.md", lastFetch: 0, connected: false, seen: new Set(), firstPaint: true };
 
 const $ = (s) => document.querySelector(s);
@@ -408,6 +415,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmtDur = (s) => { if (s == null) return "n/a"; s = Math.round(s); if (s < 60) return s + "s"; const m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? `${h}h${String(m % 60).padStart(2, "0")}` : `${m}m`; };
 const fmtTok = (n) => n == null ? "n/a" : n < 1000 ? String(n) : n < 1e6 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
 const toDate = (s) => { if (s == null) return null; if (typeof s === "number") return new Date(s); const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/); if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)); const d = new Date(s); return isNaN(d) ? null : d; };
+const stamp = (d) => { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 const hhmm = (d, sec = false) => d ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(sec ? { second: "2-digit" } : {}) }) : "";
 const dayTime = (d) => { if (!d) return ""; const today = new Date().toDateString() === d.toDateString(); return today ? hhmm(d, true) : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + hhmm(d); };
 const ago = (ms) => { const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}min` : `${Math.floor(s / 3600)}h`; };
@@ -415,7 +423,7 @@ const statusCls = (st) => ({ DONE: "ok", IN_PROGRESS: "info", WAITING_USER: "war
 const verdictCls = (v) => ({ PASSED: "ok", FAILED: "bad", NOT_VERIFIABLE: "warn", APPROVED: "ok", REJECTED: "bad", PARTIAL: "info" }[v] || "");
 const verdictTxt = (v) => String(v || "").replace("_", " ");
 const MARK = { passed: "✓", failed: "!", pending: "·", disputed: "?" };
-const ICON = { tool: "⚙︎", say: "💬", user: "👤", spawn: "◆" };
+const ICON = { tool: "⚙︎", think: "💭", say: "💬", user: "👤", spawn: "◆" };
 const TOOL_ICON = [[/bash|run_command|shell|exec/i, "›_"], [/read|view|cat/i, "📄"], [/write|edit|patch|apply/i, "✎"], [/grep|glob|search|find|ls/i, "🔍"], [/web|fetch|url|browser/i, "🌐"], [/todo|task|step|focus/i, "☑︎"], [/send_message|message/i, "✉︎"], [/question|ask/i, "❓"]];
 const toolIcon = (n) => (TOOL_ICON.find(([re]) => re.test(n)) || [0, "⚙︎"])[1];
 
@@ -485,7 +493,7 @@ async function loadRun() {
   render();
 }
 function renderRunSelect() {
-  $("#run").innerHTML = ui.runs.map((r) => `<option value="${esc(r.id)}"${r.id === ui.id ? " selected" : ""}>${esc(r.run)} — ${esc(r.status)}</option>`).join("");
+  $("#run").innerHTML = ui.runs.map((r) => `<option value="${esc(r.id)}"${r.id === ui.id ? " selected" : ""}>${r.started ? esc(r.started) + " - " : ""}${esc(r.run)} — ${esc(r.status)}</option>`).join("");
 }
 $("#run").addEventListener("change", (e) => { ui.id = e.target.value; ui.open.clear(); ui.round = null; ui.seen.clear(); ui.firstPaint = true;
   history.replaceState(null, "", `?run=${encodeURIComponent(ui.id)}${location.hash}`); loadRun(); });
@@ -606,7 +614,7 @@ function criterionRow(d, c) {
       ${tail ? `<div class="label" style="margin-top:8px">${T.tail} · <code>${esc(tail.cmd)}</code></div><pre class="tail">${esc(tail.tail || "")}</pre>` : ""}
       ${!vl && !tail ? `<div class="muted small">verify: ${inline(c.verify)}</div>` : ""}</div>`;
   }
-  return `<div class="crow${conflict ? " conflict" : ""}" data-open="c:${esc(c.id)}">
+  return `<div class="crow${conflict ? " conflict" : ""}${open ? " open" : ""}" data-open="c:${esc(c.id)}">
     <div class="mark ${c.status}">${MARK[c.status]}</div><div class="cid">${esc(c.id)}</div>
     <div class="ctext"><div class="t">${inline(text)}${c.provisional ? ' <span class="pill warn">provisional</span>' : ""}</div>
       <div class="chips">${c.command ? `<code title="${esc(c.command)}">${esc(c.command)}</code>` : ""}${ev}</div>
@@ -680,8 +688,11 @@ function feedItem(e, key) {
   const isNew = !ui.firstPaint && !ui.seen.has(key); ui.seen.add(key);
   const name = e.kind === "tool" || e.kind === "spawn" ? `<span class="tool">${esc(e.name)}${e.model ? " → " + esc(e.model) : ""}</span>` : "";
   const ic = e.kind === "tool" ? toolIcon(e.name) : ICON[e.kind] || "·";
-  return `<li class="${e.kind}${isNew ? " new" : ""}"><span class="tm">${esc(hhmm(new Date(e.ts), true))}</span><span class="ic">${ic}</span><span class="tx">${name}${esc(e.detail)}</span></li>`;
+  const open = e.full && ui.open.has("f:" + key);
+  return `<li class="${e.kind}${isNew ? " new" : ""}${e.full ? " more" : ""}${open ? " open" : ""}"${e.full ? ` data-open="f:${esc(key)}"` : ""}><span class="tm">${esc(hhmm(new Date(e.ts), true))}</span><span class="ic">${ic}</span><span class="tx">${name}${esc(e.detail)}</span>${open ? `<div class="full">${esc(e.full)}</div>` : ""}</li>`;
 }
+/* the feed filter: everything, or only what the AI said and thought (tool calls hidden) */
+const feedButtons = () => `<button data-feed="all" class="${ui.feedAi ? "" : "on"}">${esc(T.all)}</button><button data-feed="ai" class="${ui.feedAi ? "on" : ""}">${esc(T.aiOnly)}</button>`;
 /* "main session", or "main session · 78ef0311" when the run spans more than one session */
 function mainName(d, a) {
   const n = (d.activity?.agents || []).filter((x) => x.kind === "main").length;
@@ -689,11 +700,11 @@ function mainName(d, a) {
 }
 function agentCard(d, a, { compact = false, limit = 200 } = {}) {
   const m = agentMeta(d, a);
-  const evs = a.events.filter((e) => !ui.q || (e.detail + " " + e.name).toLowerCase().includes(ui.q.toLowerCase())).slice(-limit).reverse();
+  const evs = a.events.filter((e) => !ui.feedAi || e.kind === "say" || e.kind === "think").filter((e) => !ui.q || ((e.full || e.detail) + " " + e.name).toLowerCase().includes(ui.q.toLowerCase())).slice(-limit).reverse();
   return `<div class="agent${m.active ? " active" : ""}${m.state === "done" ? " done" : ""}"><div class="ahead"><i class="dot${m.active ? " on" : ""}" style="margin-top:7px"></i>
     <div style="min-width:0;flex:1"><div class="nm">${esc(a.kind === "main" ? mainName(d, a) : a.label)}</div>
     <div class="meta"><span>${esc(a.kind === "main" ? a.provider : (a.type || T.subagent))}</span>${m.model ? `<span>${esc(m.model)}</span>` : ""}${m.tokens != null ? `<span>${fmtTok(m.tokens)} tok</span>` : ""}
-      <span>${a.count} ${T.events}</span>${a.runtime ? `<span title="${esc(hhmm(new Date(a.runtime.start)) + (a.runtime.running ? "" : " – " + hhmm(new Date(a.runtime.end))))}">⏱ ${esc(runtimeText(a))}</span>` : ""}${a.last ? `<span>${m.state === "done" ? T.finished : m.active ? T.active : T.idle} · <span data-ago="${a.last}">${ago(a.last)}</span></span>` : ""}</div></div></div>
+      ${a.runtime ? `<span class="mono">${esc(stamp(new Date(a.runtime.start)))}</span>` : ""}<span>${a.count} ${T.events}</span>${a.runtime ? `<span title="${esc(hhmm(new Date(a.runtime.start)) + (a.runtime.running ? "" : " – " + hhmm(new Date(a.runtime.end))))}">⏱ ${esc(runtimeText(a))}</span>` : ""}${a.last ? `<span>${m.state === "done" ? T.finished : m.active ? T.active : T.idle} · <span data-ago="${a.last}">${ago(a.last)}</span></span>` : ""}</div></div></div>
     ${ctxBlock(a, { compact })}<ul class="feed${compact ? " compact" : ""}">${evs.map((e, i) => feedItem(e, `${a.key}:${e.ts}:${e.name}:${e.detail.slice(0, 40)}`)).join("") || `<li><span></span><span></span><span class="tx muted">—</span></li>`}</ul></div>`;
 }
 /* what the run cost once every re-read of the context is counted, and how much was there before any work */
@@ -732,9 +743,10 @@ const isDone = (d, a) => agentMeta(d, a).state === "done";
 function agentsView(d) {
   const ag = d.activity.agents;
   if (!ag.length) return `<div class="empty">${esc(T.noAgents)}</div>`;
-  const sorted = [...ag].sort((a, b) => (a.kind === "main" ? -1 : b.kind === "main" ? 1 : (b.last || 0) - (a.last || 0)));
+  const began = (a) => a.runtime?.start || 0;
+  const sorted = [...ag].sort((a, b) => (a.kind === "main") !== (b.kind === "main") ? (a.kind === "main" ? -1 : 1) : a.kind === "main" ? began(a) - began(b) : (b.last || 0) - (a.last || 0));
   const live = sorted.filter((a) => !isDone(d, a)), done = sorted.filter((a) => isDone(d, a));
-  return `<div class="filters"><input id="q" placeholder="${esc(T.search)}" value="${esc(ui.q)}"></div>` +
+  return `<div class="filters">${feedButtons()}<input id="q" placeholder="${esc(T.search)}" value="${esc(ui.q)}"></div>` +
     (live.length ? `<div class="agents">${live.map((a) => agentCard(d, a)).join("")}</div>` : "") +
     (done.length ? `<h2 style="margin-top:18px">${T.finishedAgents} <span class="pill">${done.length}</span></h2><div class="agents">${done.map((a) => agentCard(d, a)).join("")}</div>` : "") +
     agentsSummary(d) + usageTables(d);
@@ -747,7 +759,7 @@ function timelineItems(d) {
   for (const e of d.evidence) items.push({ kind: "verify", at: toDate(e.at), title: `${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} · ${e.duration_s}s — ${e.cmd}`, body: "", tail: e.tail, ok: e.exit === 0 });
   for (const r of d.rounds) items.push({ kind: "rounds", at: toDate(r.at), title: `${T.round} ${r.round}${r.early ? " (early)" : ""} · ${r.by}${r.model ? " (" + r.model + ")" : ""}: ${r.final}${r.failed.length ? " (" + r.failed.join(", ") + ")" : ""}`, round: r.round, ok: r.final === "APPROVED" });
   for (const a of d.activity.agents) for (const e of a.events) if (e.kind === "spawn" || e.kind === "user")
-    items.push({ kind: "spawns", at: new Date(e.ts), title: `${e.kind === "user" ? "👤" : "◆ " + e.name + (e.model ? " → " + e.model : "")} ${e.detail}`, body: "" });
+    items.push({ kind: "spawns", at: new Date(e.ts), title: `${e.kind === "user" ? "👤" : "◆ " + e.name + (e.model ? " → " + e.model : "")} ${e.detail}`, body: e.full || "" });
   return items.filter((x) => x.at).sort((a, b) => b.at - a.at);
 }
 const KIND_PILL = { log: ["", "log"], verify: ["info", "verify"], rounds: ["accent", "rounds"], spawns: ["", "spawnsShort"] };
@@ -965,14 +977,15 @@ function overview(d) {
   const pl = d.summary.plan;
   return `<h2>${T.plan}${pl?.total ? ` <span class="pill">${pl.done}/${pl.total} · ${pl.pct}%</span>` : ""}</h2>${planBoard(d)}<div class="grid2"><div><h2>${T.criteria} <span class="pill">${d.summary.criteria.passed}/${d.summary.total}</span></h2>${criteriaBoard(d)}</div>
     <div class="stack"><div><h2>${T.notes}${(d.inbox?.notes || []).some((n) => !n.cancelled && !n.delivered) ? ` <span class="pill warn">${d.inbox.notes.filter((n) => !n.cancelled && !n.delivered).length}</span>` : ""}</h2>${notesCard(d)}</div>
-    <div><h2>${T.agentsNow}${nDone ? ` <span class="pill">${nDone} ${T.finishedShort}</span>` : ""}</h2>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
+    <div><h2>${T.agentsNow}${nDone ? ` <span class="pill">${nDone} ${T.finishedShort}</span>` : ""}</h2><div class="filters">${feedButtons()}</div>${ag.length ? `<div class="stack">${ag.map((a) => agentCard(d, a, { compact: true, limit: 25 })).join("")}</div>` : `<div class="empty">${esc(T.noAgents)}</div>`}</div>
     <div><h2>${T.recent}</h2>${timelineList(d, recent)}</div></div></div>`;
 }
 
 function bind() {
   document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { ui.tab = b.dataset.tab; location.hash = ui.tab; render(); });
   document.querySelectorAll("[data-open]").forEach((el) => el.onclick = (ev) => {
-    if (ev.target.closest("pre, a, .md")) return; const k = el.dataset.open; ui.open.has(k) ? ui.open.delete(k) : ui.open.add(k); render(); });
+    if (ev.target.closest("pre, a, .md, .full") || String(window.getSelection())) return; const k = el.dataset.open; ui.open.has(k) ? ui.open.delete(k) : ui.open.add(k); render(); });
+  document.querySelectorAll("[data-feed]").forEach((b) => b.onclick = () => { ui.feedAi = b.dataset.feed === "ai"; localStorage.setItem("longrun-feed", b.dataset.feed); render(); });
   document.querySelectorAll("[data-filter]").forEach((b) => b.onclick = () => { ui.filter = b.dataset.filter; render(); });
   document.querySelectorAll("[data-round]").forEach((b) => b.onclick = () => { ui.round = +b.dataset.round; render(); });
   document.querySelectorAll("[data-doc]").forEach((b) => b.onclick = () => { ui.doc = b.dataset.doc; render(); });

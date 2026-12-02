@@ -228,6 +228,10 @@ export function activity(file) {
     if (!p || typeof p !== "object" || Number.isNaN(ts)) continue;
     if (o.type === "event_msg" && p.type === "user_message" && p.message) out.push(sayEvent(ts, p.message, "user"));
     else if (o.type === "event_msg" && p.type === "agent_message" && p.message) out.push(sayEvent(ts, p.message));
+    else if (o.type === "response_item" && p.type === "reasoning") {
+      const t = (Array.isArray(p.summary) ? p.summary : []).map((x) => x?.text || "").join("\n").trim();
+      if (t) out.push(sayEvent(ts, t, "think"));
+    }
     else if (o.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call")) {
       out.push(toolEvent(ts, p.name || "tool", p.arguments ?? p.input));
     }

@@ -154,6 +154,7 @@ export function activity(file) {
       const m = o.content.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
       out.push(sayEvent(ts, m ? m[1] : o.content, "user"));
     } else if (o.type === "PLANNER_RESPONSE") {
+      if (typeof o.thinking === "string" && o.thinking.trim()) out.push(sayEvent(ts, o.thinking, "think"));
       if (typeof o.content === "string" && o.content.trim()) out.push(sayEvent(ts, o.content));
       for (const t of o.tool_calls || []) if (t?.name) out.push(toolEvent(ts, t.name, t.args));
     }

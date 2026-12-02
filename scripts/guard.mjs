@@ -313,7 +313,13 @@ function projectFindings(root, lock, d, notes = []) {
   const b = lock.baseline || {};
   // the run's state and the agents' own folders (an installed skill and its tests, hooks, memory) are not the project's code
   const inState = (p) => TOOLING.test(p) || resolvePath(path.join(root, p)).startsWith(stateBase(d, root) + path.sep);
-  const changed = (p, how) => keep(p) && out.push({ id: `protected:${p}`, kind: "protected", detail: `test file ${how} since the gate` });
+  // how many lines a changed test lost: what separates "tests were added" from "tests were rewritten" in an ack
+  const lost = (p) => {
+    if (lock.baseline?.kind !== "git") return "";
+    const n = parseInt(git(root, ["diff", "--numstat", "--relative", lock.baseline.head, "--", p]).stdout || "", 10);
+    return n > 0 ? ` (${n} line(s) removed)` : n === 0 ? " (lines only added)" : "";
+  };
+  const changed = (p, how) => keep(p) && out.push({ id: `protected:${p}`, kind: "protected", detail: `test file ${how} since the gate${how === "modified" ? lost(p) : ""}` });
   const skip = (p, { n, sample }, how) => n && keep(p) && out.push({ id: `skip:${p}`, kind: "skip", detail: `${n} skip/only marker(s) ${how}: ${sample}` });
   const done = () => {
     const uniq = [...new Set(later)];
@@ -498,6 +504,12 @@ export function human(r) {
   return out.join("\n");
 }
 
+function byReason(violations) {
+  const m = new Map();
+  for (const v of violations) (m.get(v.acked.reason) || m.set(v.acked.reason, []).get(v.acked.reason)).push(v);
+  return m;
+}
+
 export function markdown(r) {
   const out = ["## Integrity", ""];
   if (!r.sealed) return out.concat("- **Contract:** not sealed — no mechanical check ran for this run").join("\n");
@@ -506,8 +518,15 @@ export function markdown(r) {
   if (!r.violations.length) out.push("- **Findings:** none — request and approved criteria unchanged, no pre-existing test changed, no skip marker added");
   else {
     out.push("- **Findings:**");
-    for (const v of r.violations) {
-      out.push(`  - ${v.blocking ? "✖" : "⚠"} \`${v.id}\` — ${v.detail}` + (v.acked ? ` — acknowledged: ${v.acked.reason}` : ""));
+    for (const v of r.violations.filter((x) => !x.acked)) out.push(`  - ✖ \`${v.id}\` — ${v.detail}`);
+    // one entry per reason: 27 copies of the same sentence hid which files had lost lines
+    for (const [reason, list] of byReason(r.violations.filter((x) => x.acked))) {
+      if (list.length === 1) out.push(`  - ⚠ \`${list[0].id}\` — ${list[0].detail} — acknowledged: ${reason}`);
+      else {
+        out.push(`  - ⚠ ${list.length} findings — acknowledged: ${reason}`);
+        const rank = (v) => (/only added/.test(v.detail) ? 1 : 0);
+        for (const v of [...list].sort((a, b) => rank(a) - rank(b))) out.push(`    - \`${v.id}\` — ${v.detail}`);
+      }
     }
   }
   for (const n of r.notes) out.push(`- **Note:** ${n}`);

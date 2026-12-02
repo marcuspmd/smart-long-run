@@ -184,6 +184,7 @@ export function activity(file) {
         if (o.message.stop_reason === "end_turn") e.final = true; // the turn ended on this text: a subagent has answered
         out.push(e);
       }
+      else if (b?.type === "thinking" && b.thinking?.trim()) out.push(sayEvent(ts, b.thinking, "think"));
       else if (b?.type === "tool_use") out.push(toolEvent(ts, b.name, b.input));
     }
   }

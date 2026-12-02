@@ -96,7 +96,7 @@ export function build(d) {
   for (const c of crits) {
     const e = ev.get(c.id);
     const bits = [];
-    if (c.command) bits.push(e ? `\`${one(e.cmd || c.command, 70)}\` exit ${e.exit}${e.duration_s != null ? ` (${e.duration_s}s)` : ""}` : "command never ran");
+    if (c.command) bits.push(e ? `\`${one(e.cmd || c.command, 70)}\` exit ${e.exit}${e.duration_s != null ? ` (${e.duration_s}s)` : ""}${e.shell_env ? ` with ${e.shell_env.join(" ")}` : ""}` : "command never ran");
     else bits.push("manual");
     const v = last?.verdicts?.[c.id];
     // say who judged it: a self-check is the main session reviewing its own work, not an independent verifier
@@ -109,8 +109,15 @@ export function build(d) {
   const kept = safe(() => evidence.curated(d), []);
   out.push(safe(() => evidence.markdown(d, kept), "## Evidence\n").trim(), "");
 
-  const devs = log.filter((e) => /^deviation|^desvio|^scope|^escopo|^integrity ack|^change of approach|^mudança de abordagem/i.test(e.title))
-    .map((e) => `- ${e.title}${e.body ? ` — ${one(e.body, 300)}` : ""}`);
+  const found = log.filter((e) => /^deviation|^desvio|^scope|^escopo|^integrity ack|^change of approach|^mudança de abordagem/i.test(e.title));
+  // acks with one reason become one line (the Integrity section lists each file and what it lost)
+  const acks = new Map();
+  for (const e of found.filter((x) => /^integrity ack/i.test(x.title))) acks.set(e.body, [...(acks.get(e.body) || []), e.title]);
+  const devs = found.filter((e) => !/^integrity ack/i.test(e.title)).map((e) => `- ${e.title}${e.body ? ` — ${one(e.body, 300)}` : ""}`);
+  for (const [body, titles] of acks) {
+    const head = titles.length > 1 ? `integrity ack: ${titles.length} findings (each listed under Integrity)` : titles[0];
+    devs.push(`- ${head}${body ? ` — ${one(body, 300)}` : ""}`);
+  }
   const disputed = crits.filter((c) => c.status === "disputed").map((c) => `- ${c.id} [?] — ${one(c.text)} (needs your decision; see LOG.md)`);
   out.push("## Deviations and disputed criteria", "", ...(devs.length || disputed.length ? [...disputed, ...devs] : ["- none"]), "");
   // what the user added from the dashboard while the run was going, and what the agent did with each (LOG.md)

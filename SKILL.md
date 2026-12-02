@@ -14,7 +14,7 @@ Turns a request into a **verifiable contract** and works on it until every done 
 
 A run has a budget and must not swamp the machine.
 
-Any task (code, research, documents, 3D parts); "test" = "objective check". State files and answers in the configured `language` (default: the user's).
+Any task; "test" = "check". State files and answers in the configured `language` (default: the user's).
 
 > `{baseDir}` is this skill's install path. Scripts need `bash` and **Node.js 18+** (no `npm install`). Without `node`: say once how to install it, write the state files by hand from `assets/templates/`, report wall-clock time.
 
@@ -55,7 +55,7 @@ The **only mandatory gate with the user ends phase 1.** After it, work alone: no
 
 ## What holds the run mechanically
 
-Not up to your memory (`references/environments.md`, `budget-and-models.md`):
+(`references/environments.md`, `budget-and-models.md`):
 
 - **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another session's run unasked.
 - **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn; it refuses `DONE` with open criteria, integrity findings, unrecorded steps, no "What was done" or no real verifier.
@@ -78,7 +78,7 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 **SPEC** says *what*, not *how*: requirements R1…, what is **out of scope**, the **assumptions** you made.
 
-**DONE** — each criterion **verifiable by someone who did not do the work** ("clean code" fails; "`npm run lint` exits 0" passes), **linked to requirements** (D3 → R2, R4), with its **verification method**. Start `verify:` with the backticked command when one can decide it (`` `npm test` exits 0``; no backtick inside) — `verify.mjs` runs exactly that; `verify.mjs --lint` before the gate. Other methods (open a file, measure) are manual. Totals, KPIs, lists: a criterion with more data than one page. **Every case the request names** (an input and its output, "às vezes vem linha zoada") gets a criterion that runs *that* case — bad input also a nasty variant (unclosed quote, wrong type); "suite passes" does not cover it. Research: deciding claims cite source URLs. Always add the "Nothing broken" criteria that apply: project commands, every `always_criteria` entry, "no file outside the scope changed without a log entry". Mark what blocks what: `| after: D3`, `| files: src/x/**` (`references/parallel.md`).
+**DONE** — each criterion **verifiable by someone who did not do the work** ("clean code" fails; "`npm run lint` exits 0" passes), **linked to requirements** (D3 → R2, R4), with its **verification method**. Start `verify:` with the backticked command when one can decide it (`` `npm test` exits 0``; no backtick inside) — `verify.mjs` runs exactly that; `verify.mjs --lint` before the gate. Other methods (open a file, measure) are manual. Totals, KPIs, lists: a criterion with more data than one page. **Every case the request names** (an input and its output, "às vezes vem linha zoada") gets a criterion that runs *that* case — bad input also a nasty variant (unclosed quote, wrong type); "suite passes" does not cover it. Research: deciding claims cite source URLs. Screen change → screenshot criterion. Env vars go **in** the command. Always add the "Nothing broken" criteria that apply: project commands, every `always_criteria` entry, "no file outside the scope changed without a log entry". Mark what blocks what: `| after: D3`, `| files: src/x/**` (`references/parallel.md`).
 
 **Vague request** ("e tudo mais", "etc.", no observable outcome) → turn each filler into options from the code and run `/grill-me` (`references/grill-me.md`). So do architectural decisions, several valid paths, ambiguous edge cases.
 

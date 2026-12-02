@@ -396,6 +396,25 @@ function syncState(d) {
 
 // ---------- changed files (git, since the gate) ----------
 
+/**
+ * The project's quick check of a finished step (config `commands.step_check`, usually the formatter): null when it
+ * passes or is not set. `{files}` = the step's existing files, quoted; with it and no file there is nothing to check.
+ * From the gia run: every subagent reported "ruff clean" and the format check then failed three times in verification.
+ */
+function stepCheck(d, files) {
+  const root = projectRoot(d);
+  let cmd = String(cfgGet("commands.step_check", root, "") || "").trim();
+  if (!cmd) return null;
+  if (cmd.includes("{files}")) {
+    const here = files.filter((f) => isFile(path.join(root, f))).map((f) => `'${f.replace(/'/g, `'\\''`)}'`);
+    if (!here.length) return null;
+    cmd = cmd.replaceAll("{files}", () => here.join(" "));
+  }
+  const r = spawnSync(cmd, { shell: true, cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
+  if (r.status === 0) return null;
+  return { cmd, exit: r.status ?? 1, tail: `${r.stdout || ""}${r.stderr || ""}`.trim().split("\n").slice(-15).join("\n") };
+}
+
 function git(root, args) {
   const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? r.stdout : null;
@@ -1075,6 +1094,13 @@ function main(argv) {
               console.log(`[plan] ⚠ ${id}: no subagent ran for it in this run's sessions — recorded by: main`);
             }
           }
+        }
+        const bad = stepCheck(d, a.files ? a.files.split(/\s*,\s*/).filter(Boolean) : t.files.length ? matching(changed, t.files).map((x) => x.path) : changed.map((x) => x.path));
+        if (bad) {
+          console.error(`plan.mjs done: ${id} not recorded — commands.step_check failed (exit ${bad.exit}): \`${bad.cmd}\`\n${bad.tail}\n` +
+            "Fix what it reports (in the step's files) and run done again.");
+          if (recorded.length) syncState(d);
+          return 3;
         }
         recorded.push(id);
         const since = starts(d)[id];
