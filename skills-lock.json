@@ -7,6 +7,13 @@
       "source": "marcuspmd/smart-code-review",
       "sourceType": "github"
     },
+    "smart-long-run": {
+      "commit": "664613ab30d36f241d66af4554d5919a8e0bd2f5",
+      "computedHash": "b91e11cba057c013f9bdae1684333a21561dc09942402258e524e5991f02e6fa",
+      "skillPath": "SKILL.md",
+      "source": "marcuspmd/smart-long-run",
+      "sourceType": "github"
+    },
     "smart-plan-review": {
       "commit": "d29cfa3f16136727f12015a30ef0cc7862dde689",
       "computedHash": "c913259a4f1c66ee4a16364138203cb92b4bd3e6b043e6e63f1953dae62b669c",
