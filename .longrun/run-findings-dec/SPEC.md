@@ -21,6 +21,13 @@ Corrigir no smart-long-run os atritos que as runs reais de 28/11–03/12 mostrar
 - R16 — Menos falsos WEAK no `verify --lint` (achado nesta própria run): "run" dentro de um nome de arquivo/caminho não conta como comportamento; um critério que se declara "content check" não recebe o aviso de inspeção; "repete"/"N vezes" que descreve a feature (texto entre crases, ou `repeat:` no critério) não pede o comando duplicado.
 - R15 — Documentação (references/ e docs/) atualizada para cada comportamento novo; nada quebrado (suíte inteira verde, incluindo o teste de tamanho do SKILL.md).
 
+- R17 (follow-up 1) — Stop hook não força continuação quando a sessão principal só espera: todo passo em andamento é `by: subagent` (ou há uma rodada do verificador aberta) e nenhum passo está pronto para começar; deixa o turno terminar dizendo o que está em andamento.
+- R18 (follow-up 1) — "ready now" (stop hook, status, `plan.mjs`) respeita o `after:` escrito num passo do PLAN.md (ids de passo T… ou de critério D…), não só o `after:` dos critérios do DONE.md.
+- R19 (follow-up 1) — `verification.mjs record`: um critério `[!]` que a rodada julgou PASSED e cuja última evidência do `verify.mjs` passou (ou é manual) volta para `[x]` com a evidência da rodada.
+- R20 (follow-up 1) — `plan.mjs done` não avisa "closed Ns after its start" quando o passo é `by: subagent` e o LOG tem o spawn de um subagente para ele.
+- R21 (follow-up 1) — Checagem de escopo contra o selo: o selo guarda os arquivos não rastreados/alterados que já existiam no gate; `guard.mjs scope <state_dir> <caminho…>` sai 0 quando todo arquivo alterado/criado depois do selo está nos caminhos permitidos (ou no state dir), ignorando o que já existia no selo e não mudou; a documentação recomenda esse comando para o critério "nenhum arquivo fora do escopo". `--all-protected` roda o check uma vez só.
+- R22 (follow-up 1) — Achados low: `sinceReopen` sem ambiguidade de minuto (rodada no mesmo minuto do reopen não conta errado); `repeat` com timeout total e `duration_s` sem inflar; `shellPitfalls` não marca `$?`/`$$`/`$!` (uso intencional); TOOLING exclui `coverage/`/`test-results/`/`playwright-report/` em qualquer profundidade; `emptyRun` reconhece o reporter spec do node (`ℹ tests 0`); o teste de nome enganoso em review_spec_env testa o que diz.
+
 ## Out of scope
 - Atualizar a cópia instalada da skill (`~/.agents/skills/smart-long-run`) — a run usa a instalada como executor; trocar o motor no meio da run invalidaria o experimento.
 - Rastrear/matar processos em background automaticamente (item 8, terceira parte): exigiria inventário de processos por run; fica como ideia.
@@ -44,3 +51,7 @@ Node 18+ sem dependências; testes `node --test tests/*.test.mjs` (baseline: 367
 - Rastrear e parar processos em background por run (item 8, terceira parte).
 - Stop hook força continuação enquanto só há passos de subagentes em andamento (nada a fazer na sessão principal além de esperar): gasta turnos; e o "ready now: T8.4" ignora o `after:` com ids de passo escrito no PLAN.md (só o `after:` de critérios do DONE.md conta).
 - `verification.mjs record` marca [!] quem falhou mas não volta para [x] um critério reprovado antes que a rodada seguinte aprovou (fica manual).
+- Rodada 7 [low]: `openRound` aceita `started` no futuro (pending.json com 2099 libera o stop hook sempre) — exigir t ≤ agora + margem.
+- Rodada 7 [info]: `guard.mjs scope` compara com o head do selo, então commits do usuário depois do selo contam como mudança — documentar ou usar o baseline + commits da run.
+- Rodada 7 [info]: evidência sem `hash` fica [!] com a mensagem "older version" (deveria dizer "sem hash").
+- Reinstalar a cópia instalada da skill com o código novo (o motor desta run ainda é o antigo).

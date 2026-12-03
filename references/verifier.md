@@ -60,7 +60,7 @@ APPROVED | REJECTED (<failed criteria>)
 
 ## Using the answer
 
-- **Record it, whole, before anything else:** run `node {baseDir}/scripts/verification.mjs record <state_dir>`.
+- **Record it, whole, before anything else:** run `node {baseDir}/scripts/verification.mjs record <state_dir>`. A `[!]` criterion judged PASSED goes back to `[x]` when its latest evidence passes and is for the criterion's current verify command (a manual criterion judged PASSED goes back to `[x]` too); otherwise it stays `[!]` and the output says why.
   The answer is read from the verifier's own transcript, verbatim — never rewrite, shorten or merge its lines
   (e2e-flows / all-tests-green: the main session wrote "D{i}: PASSED — rodada 2 (opus)" in a loop and the verifier's
   evidence per criterion was lost). Where transcripts cannot be read, save its answer as it came and pass
@@ -87,7 +87,7 @@ APPROVED | REJECTED (<failed criteria>)
 
 - `guard.mjs ack [dir] <id…> --reason "…"` acknowledges one or more `protected:` / `skip:` findings with one LOG entry; `--all-protected --reason "…"` takes every `protected:` finding not yet acknowledged (the usual case when a requirement rewrote many tests). Contract changes, `env-changed` and unverified criteria cannot be acknowledged.
 - The verifier's own `verify.mjs --verifier` runs are not logged one by one (a LOG entry is written only when something failed): the round's LOG entry summarizes them (real run: a round wrote 30 near-identical entries).
-- `report.mjs` adds a "⚠ Not judged by an independent round" section for criteria that no recorded round judged (including a run paused by the user before its round). Its changed-files list leaves out the agents' skill folders (`.agents/`, `.claude/`, `.codex/`, `.gemini/` `skills/`), and the verification scope ignores the state dir, those skill dirs and generated output (`test-results/`, `coverage/`, `playwright-report/`).
+- `report.mjs` adds a "⚠ Not judged by an independent round" section for criteria that no recorded round judged (including a run paused by the user before its round). Its changed-files list leaves out the agents' skill folders (`.agents/`, `.claude/`, `.codex/`, `.gemini/` `skills/`), and the verification scope ignores the state dir, those skill dirs and generated output (`test-results/`, `coverage/`, `playwright-report/`, which match at any depth; the agents' dirs `.agents/`, `.ai/`, `.claude/`, `.gemini/`, `.codex/` only at the project root).
 - A second verifier spawned in the same round is logged as "second verifier for round N".
 
 ## Without subagents

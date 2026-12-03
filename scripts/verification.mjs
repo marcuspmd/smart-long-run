@@ -51,6 +51,7 @@ import { globRe } from "./waves.mjs";
 import { hookPending } from "./hook.mjs";
 import { PROVIDERS } from "./providers/index.mjs";
 import { weakCriteria } from "./verify.mjs";
+import { latestEvidence } from "./guard.mjs";
 
 /**
  * The configured post_verification review (a code review, usually) that has not run yet in this run, or null.
@@ -178,7 +179,7 @@ export function roundText(d, round) {
 }
 
 // the agents' own folders (skills, hooks, memory): never part of what a criterion delivers
-const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\/|^(test-results|coverage|playwright-report)\//;
+const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\/|(^|\/)(test-results|coverage|playwright-report)\//;
 
 /** project path → criteria of the steps whose `plan.mjs done` record lists it (LOG.md). */
 export function builtBy(d) {
@@ -340,14 +341,36 @@ export function scopeText(s) {
 const CRIT_LINE = /^(\s*-\s*\[)([ xX!?])(\]\s*)(D\d+)\b(.*)$/;
 
 function applyToDone(d, rec, parsed) {
+  const out = { flipped: [], notFlipped: [] };
   const f = path.join(d, "DONE.md");
-  if (!isFile(f)) return;
+  if (!isFile(f)) return out;
   const verdicts = new Map(parsed.criteria.map((c) => [c.id, c]));
   const lines = readText(f).split("\n");
+  const evid = latestEvidence(d);
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(CRIT_LINE);
     if (!m) continue;
     const v = verdicts.get(m[4].toUpperCase());
+    if (v && v.verdict === "PASSED" && m[2] === "!") { // judged PASSED after an earlier failure: back to [x] if the evidence agrees
+      const id = m[4].toUpperCase();
+      const crit = parseDone(d).find((c) => c.id === id);
+      const hasCmd = !!crit?.command;
+      const e = hasCmd ? evid.get(id) : null;
+      if (hasCmd && !(e && e.exit === 0)) {
+        out.notFlipped.push({ id, why: e ? `latest evidence failed (exit ${e.exit})` : "no evidence recorded" });
+        continue;
+      }
+      if (hasCmd && e.hash !== crit.hash) { // an exit-0 run of an older verify command proves nothing about this one
+        out.notFlipped.push({ id, why: "evidence is for an older version of the criterion — run verify.mjs" });
+        continue;
+      }
+      let end = i + 1;
+      while (end < lines.length && /^\s+-\s*failed:/i.test(lines[end])) end++;
+      lines.splice(i + 1, end - i - 1, hasCmd ? `  - evidence: round ${rec.round} PASSED · verify.mjs ${e.at} exit 0` : `  - evidence: round ${rec.round} PASSED (manual)`);
+      lines[i] = `${m[1]}x${m[3]}${m[4]}${m[5]}`;
+      out.flipped.push(id);
+      continue;
+    }
     if (!v || v.verdict === "PASSED") continue;
     let rest = m[5];
     if (v.verdict === "FAILED") rest = rest.replace(/(\|\s*(?:attempts|tentativas)\s*:\s*)(\d+)\s*$/i, (_, a, n) => `${a}${+n + 1}`);
@@ -368,6 +391,7 @@ function applyToDone(d, rec, parsed) {
   const before = text.slice(0, cut).replace(/\s*$/, "\n");
   text = before + entry.join("\n") + "\n" + text.slice(cut).replace(/^\n*/, next === -1 ? "" : "\n");
   fs.writeFileSync(f, text, "utf8");
+  return out;
 }
 
 /** Usage snapshots the phase now, not at the end of the turn (plan.mjs setPhase says why). */
@@ -411,11 +435,28 @@ export function sinceReopen(d) {
   if (!isFile(f)) return null;
   let last = null;
   const re = /^##\s+(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})\s+—\s+follow-up\s+(\d+)\s+—\s+(?:reopened|opened|reaberto)/i;
-  for (const line of readText(f).split("\n")) {
+  const lines = readText(f).split("\n");
+  lines.forEach((line, i) => {
     const m = re.exec(line);
-    if (m) last = { n: +m[6], ms: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() };
-  }
+    if (m) last = { n: +m[6], ms: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime(), line: i };
+  });
   return last;
+}
+
+/**
+ * The regular rounds that count for the current follow-up. LOG titles have minute precision, so the rule is LOG order:
+ * a round counts when its "verification round N" entry comes after the reopen entry (time only when it has no entry).
+ */
+export function roundsSinceReopen(d, rounds = readRounds(d)) {
+  const reopen = sinceReopen(d);
+  const reg = rounds.filter((x) => !x.early);
+  if (!reopen) return reg;
+  const lines = readText(path.join(d, "LOG.md")).split("\n");
+  const at = (n) => lines.findLastIndex((l) => new RegExp(`^##\\s.*—\\s+verification round ${n}\\s+—`).test(l));
+  return reg.filter((x) => {
+    const i = at(x.round);
+    return i >= 0 ? i > reopen.line : Date.parse(x.at) >= reopen.ms;
+  });
 }
 
 /**
@@ -428,10 +469,7 @@ export function budgetLines(d, rec, failed = rec.failed || []) {
   const rounds = readRounds(d);
   const total = rounds.filter((x) => !x.early).length;
   const reopen = sinceReopen(d);
-  // LOG titles have minute precision: a round in the reopening minute counts as after it
-  const regular = reopen
-    ? rounds.filter((x) => !x.early && Date.parse(x.at) >= reopen.ms).length
-    : total;
+  const regular = roundsSinceReopen(d, rounds).length; // LOG order, not minute-precision titles
   const early = rounds.length - total;
   const max = parseInt(String(parseState(d).max_rounds ?? ""), 10) || 5;
   const stuckAt = parseInt(String(cfgGet("limits.max_failures_per_criterion", projectRoot(d), 3) ?? 3), 10) || 3;
@@ -618,7 +656,7 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
     file: `${VERIFICATION_DIR}/round-${round}.md`,
   };
   fs.appendFileSync(path.join(dir, INDEX), JSON.stringify(rec) + "\n", "utf8");
-  applyToDone(d, rec, parsed);
+  const flip = applyToDone(d, rec, parsed);
   if (!early) {
     applyToState(d, rec); // early: the run is still executing; the round limit counts regular rounds only
     snapPhase(d);
@@ -633,7 +671,7 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   if (missing.length) body.push(`- not judged although in scope: ${missing.join(", ")}`);
   for (const c of parsed.criteria) if (c.verdict !== "PASSED") body.push(`- ${c.id}: ${c.verdict.replace("_", " ")} — ${c.evidence.slice(0, 400)}`);
   appendLog(d, `${early ? "early " : ""}verification round ${round} — ${rec.final}${rec.failed.length ? ` (${rec.failed.join(", ")})` : ""}`, body.join("\n"));
-  return { ok: true, round, parsed, file, rec, missing };
+  return { ok: true, round, parsed, file, rec, missing, flipped: flip.flipped, notFlipped: flip.notFlipped };
 }
 
 function readStdin() {
@@ -716,6 +754,8 @@ function main(argv) {
       ` — ${p.criteria.length} criteria judged` + (r.rec.carried ? `, ${Object.keys(r.rec.carried).length} carried over` : "") + `, saved to ${rel}`);
     if (ans.source === "transcript") console.log("  answer read from the verifier's own transcript, verbatim");
     if (r.missing.length) console.log(`  ⚠ in scope but not judged: ${r.missing.join(", ")} — the round does not approve the run (INCOMPLETE): ask the verifier for them and record again`);
+    if (r.flipped.length) console.log(`  DONE.md: ${r.flipped.join(", ")} [!] → [x] (judged PASSED, evidence agrees)`);
+    for (const n of r.notFlipped) console.log(`  DONE.md: ${n.id} stays [!] — judged PASSED but ${n.why}`);
     for (const l of budgetLines(d, r.rec, p.failed)) console.log(l);
     return 0;
   }

@@ -59,6 +59,7 @@ You rarely call these yourself.
 | `node scripts/verify.mjs [D1 …] [--lint]` | run the command criteria and record them |
 | `node scripts/verification.mjs scope \| record \| list \| show` | independent verifier rounds |
 | `node scripts/evidence.mjs attach \| list \| refresh \| standalone` | screenshots and files |
+| `node scripts/guard.mjs scope <state_dir> <paths…>` | exit 1 when a file changed since the seal falls outside the allowed prefixes/globs; files that already existed at the seal and are unchanged are ignored |
 | `node scripts/guard.mjs seal \| check \| ack <id…> --reason "…"` | contract integrity; `ack --all-protected --reason "…"` acknowledges every not-yet-acknowledged `protected:` finding in one LOG entry |
 | `node scripts/report.mjs [--force \| --stdout]` | write `REPORT.md` |
 | `node scripts/log.mjs "<title>" ["<line>" …]` | add a diary entry |

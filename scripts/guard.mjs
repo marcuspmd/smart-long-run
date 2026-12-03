@@ -106,6 +106,7 @@ function git(root, args) {
   const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   return { ok: r.status === 0, out: r.stdout || "" };
 }
+const nul = (s) => s.split("\0").filter(Boolean);
 const lines = (s) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
 /** Protected files under `root`, relative, forward slashes (no git needed). */
@@ -130,6 +131,27 @@ function walkProtected(root, isProtected, skipDir) {
   return out.sort();
 }
 
+/**
+ * Every path already dirty/untracked at the seal (tooling dirs included — `.agents/` created by another tool's init
+ * a minute before the seal is exactly the case), with a content fingerprint (null = missing/deleted).
+ * `--untracked-files=all` lists the files inside untracked directories.
+ */
+function preexistingPaths(root, state) {
+  const out = {};
+  const r = git(root, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+  if (!r.ok) return out;
+  const parts = r.out.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i];
+    if (e.length < 4) continue;
+    const p = e.slice(3);
+    if (e[0] === "R" || e[0] === "C") i++; // the next entry is the rename source
+    if (state && (p === state || p.startsWith(state + "/"))) continue;
+    if (Object.keys(out).length < 20000) out[p] = fileSha(path.join(root, p));
+  }
+  return out;
+}
+
 function baseline(root, stateBase, globs) {
   const isProtected = matcher(globs);
   const head = git(root, ["rev-parse", "--verify", "HEAD"]);
@@ -146,7 +168,7 @@ function baseline(root, stateBase, globs) {
       if (isProtected(p)) dirty[p] = sha;
       if (Object.keys(before).length < 20000) before[p] = sha;
     }
-    return { kind: "git", head: head.out.trim(), dirty, before };
+    return { kind: "git", head: head.out.trim(), dirty, before, preexisting: preexistingPaths(root, state) };
   }
   const files = {};
   for (const p of walkProtected(root, isProtected, stateBase)) files[p] = fileSha(path.join(root, p));
@@ -404,7 +426,9 @@ function projectFindings(root, lock, d, notes = []) {
  * { sealed, sealed_at, gate, baseline, violations: [{id, kind, detail, blocking, ackable, acked}],
  *   blocking, notes: [string], evidence: [record], reseals }
  */
+export const stats = { checks: 0 };
 export function check(d) {
+  stats.checks++;
   d = resolvePath(d);
   const lock = readLock(d);
   if (!lock) return { sealed: false, violations: [], blocking: 0, notes: [], evidence: [], reseals: [] };
@@ -478,11 +502,11 @@ export function check(d) {
   };
 }
 
-export function ack(d, id, reason) {
+export function ack(d, id, reason, violations = null) {
   d = resolvePath(d);
   const lock = readLock(d);
   if (!lock) return { ok: false, error: "the contract is not sealed" };
-  const v = check(d).violations.find((x) => x.id === id);
+  const v = (violations || check(d).violations).find((x) => x.id === id);
   if (!v) return { ok: false, error: `no current finding '${id}'` };
   if (!v.ackable) return { ok: false, error: `'${id}' cannot be acknowledged: fix it (contract changes go through the user; unverified criteria through verify.mjs)` };
   if (!reason || !reason.trim()) return { ok: false, error: "--reason is required" };
@@ -493,15 +517,15 @@ export function ack(d, id, reason) {
 }
 
 /** Acknowledge several findings at once: validated together (any bad id → nothing written), ONE log entry. */
-export function ackMany(d, ids, reason) {
+export function ackMany(d, ids, reason, violations = null) {
   d = resolvePath(d);
   ids = [...new Set((ids || []).filter(Boolean))];
   if (!ids.length) return { ok: false, error: "no finding ids given" };
-  if (ids.length === 1) return ack(d, ids[0], reason);
+  if (ids.length === 1) return ack(d, ids[0], reason, violations);
   const lock = readLock(d);
   if (!lock) return { ok: false, error: "the contract is not sealed" };
   if (!reason || !reason.trim()) return { ok: false, error: "--reason is required" };
-  const found = new Map(check(d).violations.map((x) => [x.id, x]));
+  const found = new Map((violations || check(d).violations).map((x) => [x.id, x]));
   for (const id of ids) {
     const v = found.get(id);
     if (!v) return { ok: false, error: `no current finding '${id}' (nothing acknowledged)` };
@@ -572,7 +596,38 @@ export function markdown(r) {
   return out.join("\n");
 }
 
-function main(argv) {
+/**
+ * Paths changed since the seal that match none of `allowed` (prefix, or glob when it has * or ?). The state dir and
+ * pre-existing paths whose content is unchanged since the seal do not count.
+ */
+export function scope(d, allowed) {
+  d = resolvePath(d);
+  const lock = readLock(d);
+  if (!lock) return { ok: false, error: "the contract is not sealed" };
+  const root = projectRoot(d);
+  const b = lock.baseline || {};
+  if (b.kind !== "git") return { ok: false, error: "scope needs a git baseline (the seal has none)" };
+  const state = path.relative(root, stateBase(d, root)).split(path.sep).join("/");
+  const notes = [];
+  const pre = b.preexisting && typeof b.preexisting === "object" ? b.preexisting : null;
+  if (!pre) notes.push("seal has no pre-existing list — counting every change");
+  const changed = new Set([
+    ...nul(git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", b.head]).out),
+    ...nul(git(root, ["-c", "core.quotePath=false", "ls-files", "-o", "-z", "--exclude-standard"]).out),
+  ]);
+  // an untracked file present at the seal and deleted since is in neither list above: count it as changed (deleted)
+  if (pre) for (const [p, sha] of Object.entries(pre)) if (sha && fileSha(path.join(root, p)) === null) changed.add(p);
+  const counted = [...changed].sort().filter((p) => {
+    if (state && (p === state || p.startsWith(state + "/"))) return false;
+    if (pre && Object.hasOwn(pre, p) && pre[p] === fileSha(path.join(root, p))) return false;
+    return true;
+  });
+  const tests = allowed.map((g) => (/[*?]/.test(g) ? globRe(g).test.bind(globRe(g)) : (p) => p === g || p.startsWith(g.endsWith("/") ? g : g + "/")));
+  const outside = counted.filter((p) => !tests.some((t) => t(p)));
+  return { ok: outside.length === 0, changed: counted, outside, notes };
+}
+
+export function main(argv) {
   const [action, ...rest] = argv;
   let a;
   let pos;
@@ -588,13 +643,35 @@ function main(argv) {
     console.error(`guard.mjs: ${e.message}`);
     return 2;
   }
-  if (!["seal", "check", "ack"].includes(action)) {
+  if (!["seal", "check", "ack", "scope"].includes(action)) {
     console.log("usage: node guard.mjs seal [dir] [--force --reason \"...\"]\n" +
-      "       node guard.mjs check [dir] [--json | --markdown]\n       node guard.mjs ack [dir] <violation id…> | --all-protected --reason \"...\"");
+      "       node guard.mjs check [dir] [--json | --markdown]\n       node guard.mjs ack [dir] <violation id…> | --all-protected --reason \"...\"\n" +
+      "       node guard.mjs scope <state_dir> <path-prefix-or-glob…>   exit 1 when a file changed since the seal falls outside");
     return 1;
+  }
+  if (action === "scope") {
+    const sd = pos.shift();
+    const d = sd && isDir(sd) ? findStateDir(sd) : null;
+    if (!d || !pos.length) {
+      console.error("usage: node guard.mjs scope <state_dir> <path-prefix-or-glob…>");
+      return 2;
+    }
+    const r = scope(d, pos);
+    if (r.error) {
+      console.error(`[guard] ${r.error}`);
+      return 2;
+    }
+    for (const n of r.notes) console.log(`note: ${n}`);
+    if (!r.ok) {
+      console.log(`scope: ${r.outside.length} changed file(s) outside ${pos.join(", ")}:\n${r.outside.map((p) => `  ${p}`).join("\n")}`);
+      return 1;
+    }
+    console.log(`scope: ${r.changed.length} changed file(s), all inside ${pos.join(", ")}`);
+    return 0;
   }
   // ack: every positional is a finding id, except an optional first one that is a directory (the state dir)
   let ids = [];
+  let viol = null;
   if (action === "ack") {
     const dirArg = pos.length && isDir(pos[0]) ? pos.shift() : null;
     ids = pos;
@@ -627,7 +704,8 @@ function main(argv) {
   if (action === "ack") {
     if (a.allProtected) {
       // only the ones still blocking: re-acking would overwrite the earlier, specific reasons
-      ids = [...new Set([...ids, ...check(d).violations.filter((v) => v.ackable && !v.acked && v.id.startsWith("protected:")).map((v) => v.id)])];
+      viol = check(d).violations;
+      ids = [...new Set([...ids, ...viol.filter((v) => v.ackable && !v.acked && v.id.startsWith("protected:")).map((v) => v.id)])];
       if (!ids.length) {
         console.log("[guard] nothing to acknowledge — no unacknowledged protected: findings");
         return 0;
@@ -637,7 +715,7 @@ function main(argv) {
       console.error("guard.mjs: ack needs a violation id (see `guard.mjs check`) or --all-protected");
       return 2;
     }
-    const r = ackMany(d, ids, a.reason);
+    const r = ackMany(d, ids, a.reason, viol);
     if (!r.ok) {
       console.error(`[guard] ${r.error}`);
       return 1;

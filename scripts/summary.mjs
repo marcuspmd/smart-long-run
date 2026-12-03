@@ -5,7 +5,7 @@ import * as guard from "./guard.mjs";
 import { isFile, readText } from "./lib.mjs";
 import { progress } from "./plan.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
-import { readRounds, sinceReopen } from "./verification.mjs";
+import { readRounds, roundsSinceReopen, sinceReopen } from "./verification.mjs";
 
 function planDone(d) {
   const f = path.join(d, "PLAN.md");
@@ -52,7 +52,7 @@ function followupRounds(d) {
   try {
     const reopen = sinceReopen(d);
     if (!reopen) return { followup: null, round_since_followup: null };
-    const n = readRounds(d).filter((x) => !x.early && Date.parse(x.at) >= reopen.ms).length;
+    const n = roundsSinceReopen(d).length;
     return { followup: reopen.n, round_since_followup: n };
   } catch {
     return { followup: null, round_since_followup: null }; // additive: never break status / the hook

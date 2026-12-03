@@ -33,9 +33,8 @@ describe("specEnv / specEnvProblems", () => {
     assert.equal(r.exit, 0, r.tail);
     assert.equal(r.broken, undefined);
   });
-  it("a command that fails because of the Environment says so, not DONE.md", () => {
+  it("an unbalanced $( line is skipped and the valid lines are kept", () => {
     write("- A=$(echo ok\n- B=1\n");
-    // unbalanced $( is invalid (not run), so craft a valid word whose prefix is still a syntax problem is impossible; check the plain path
     assert.deepEqual(specEnv(p.state), [["B", "1"]]);
   });
 });

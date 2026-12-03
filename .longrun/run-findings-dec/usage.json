@@ -55,6 +55,43 @@
    "at": "2026-12-03T19:44:22-03:00",
    "tokens": 2184143,
    "active_s": 2259.9
+  },
+  {
+   "phase": "execution",
+   "at": "2026-12-03T19:48:18-03:00",
+   "tokens": 2382030,
+   "active_s": 2495.1
+  },
+  {
+   "phase": "verification",
+   "at": "2026-12-03T19:52:17-03:00",
+   "tokens": 2571339,
+   "active_s": 2733.7
+  },
+  {
+   "phase": "rework",
+   "at": "2026-12-03T19:57:43-03:00",
+   "tokens": 2714039,
+   "active_s": 3060.4
+  },
+  {
+   "phase": "verification",
+   "at": "2026-12-03T19:59:12-03:00",
+   "tokens": 2860346,
+   "active_s": 3148.9
+  },
+  {
+   "phase": "report",
+   "at": "2026-12-03T20:02:21-03:00",
+   "tokens": 2956949,
+   "active_s": 3338.4
   }
- ]
+ ],
+ "warned": [
+  "D36 files: SKILL.md, references/**, docs/** covers 3 other criteria — it can never run alongside them; a check of the whole belongs in \"Nothing broken\"",
+  "plan steps without detail (how / check): T11.2, T11.3 — fill them in PLAN.md",
+  "plan steps without detail (how / check): T11.2 — fill them in PLAN.md"
+ ],
+ "ended": "2026-12-03T20:02:37-03:00",
+ "ended_at_turn_end": true
 }

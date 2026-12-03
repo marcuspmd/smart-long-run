@@ -15,3 +15,9 @@ escreva e implemente tudo usando o proprio smart-long-run e veja como vai sair a
   8. Menores: `repeat: N` para critério instável (D3 19<20); `stop_reason: user` para pausa pelo usuário; processo em background deixado rodando.
   9. Verificação custa quase o mesmo que a execução; verificadores reavaliando "all 30 criteria"; rodada 5 do essenzza spawnada duas vezes. Proposta: rodadas delta confiando no verify.mjs.
 - Na mensagem de antes o assistente ofereceu escrever a spec em `docs/specs` antes de implementar; esta mensagem pede escrever (a spec) e implementar tudo, rodando pelo próprio smart-long-run.
+
+## Addendum 2026-12-03 19:50 — follow-up 1
+
+otimo, ja veja o que nao funcionou e ja vamos arrumar tambem
+
+- Contexto: "o que não funcionou" = os atritos listados no fechamento da run (stop hook forçando continuação só com subagentes rodando; "ready now" ignorando `after:` de passo no PLAN.md; `verification.mjs record` não voltando [!]→[x]; aviso de passo rápido com subagente confirmado; o critério "nenhum arquivo fora do escopo" pegando arquivos criados antes do selo (D18); cópia instalada antiga) e os achados low do code review e dos verificadores anotados em "Out-of-scope ideas".

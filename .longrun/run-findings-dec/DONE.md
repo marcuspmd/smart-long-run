@@ -68,11 +68,33 @@ anything else (open a file, measure) is a manual check. Approved criteria are fr
 - [x] D28 (provisional) (R3, R4) — achados medium da rodada 2: `broken_in: "SPEC.md Environment"` só quando o prefixo sozinho falha (linhas inválidas do Environment não são executadas e não levam a culpa — `nosuchcmd_zz` no DONE com uma linha inválida no Environment diz para corrigir o comando, não o SPEC); `emptyRun` também reconhece "todos pulados" de vitest (`Tests  3 skipped (3)`) e jest (`Tests: 3 skipped, 3 total`) e tolera cores ANSI; docs/how-it-works.md e a spec dizem `sh -n` | verify: `node --test tests/review_round2.test.mjs && ! grep -n "bash -n" docs/how-it-works.md docs/specs/run-findings-dec.md` exits 0 | files: scripts/verify.mjs, tests/review_round2.test.mjs, docs/how-it-works.md, docs/specs/run-findings-dec.md | attempts: 1
   - evidence: verify.mjs 2026-12-03T19:41 — exit 0; rodada 5 APPROVED (cenário da rodada 4 de outro cwd culpa DONE.md)
 
+- [x] D29 (provisional) (R17) — stop hook deixa o turno terminar quando todo passo em andamento é de subagente e nada está pronto (ou só a rodada do verificador está aberta), e continua segurando quando há passo pronto ou trabalho da sessão principal | verify: `node --test tests/followup_stop_idle.test.mjs` exits 0 | after: D30 | files: scripts/stop-hook.mjs, tests/followup_stop_idle.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:51 — exit 0 in 0.6s
+- [x] D30 (provisional) (R18) — `after: T8.1, T8.2` num passo do PLAN.md tira esse passo do "ready now" até T8.1 e T8.2 estarem [x] | verify: `node --test tests/followup_ready_after.test.mjs` exits 0 | files: scripts/plan.mjs, tests/followup_ready_after.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:49 — exit 0 in 0.2s
+- [x] D31 (provisional) (R19) — `record` de uma rodada que aprova um critério `[!]` com evidência passando marca `[x]`; com evidência falhando continua `[!]` | verify: `node --test tests/followup_record_flip.test.mjs` exits 0 | files: scripts/verification.mjs, tests/followup_record_flip.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:49 — exit 0 in 0.1s
+- [x] D32 (provisional) (R20) — passo `by: subagent` com spawn registrado no LOG fechado em segundos não gera o aviso de passo rápido; passo `by: main` rápido ainda gera | verify: `node --test tests/followup_fast_warning.test.mjs` exits 0 | after: D30 | files: scripts/plan.mjs, tests/followup_fast_warning.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:49 — exit 0 in 0.6s
+- [x] D33 (provisional) (R21) — `guard.mjs scope` ignora arquivo não rastreado que já existia no selo e não mudou, pega um criado depois fora dos caminhos permitidos, aceita o state dir; selo antigo sem a lista avisa e conta tudo; `--all-protected` chama check uma vez | verify: `node --test tests/followup_scope_check.test.mjs` exits 0 | files: scripts/guard.mjs, tests/followup_scope_check.test.mjs | attempts: 1
+  - evidence: verify.mjs 2026-12-03T19:59 — exit 0
+- [x] D34 (provisional) (R22) — sinceReopen sem ambiguidade de minuto; TOOLING em qualquer profundidade (`packages/a/coverage/x` não deixa a rodada full) | verify: `node --test tests/followup_verification_lows.test.mjs` exits 0 | after: D31 | files: scripts/verification.mjs, tests/followup_verification_lows.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:49 — exit 0 in 0.3s
+- [x] D35 (provisional) (R22) — repeat com timeout total e duration_s real; shellPitfalls sem `$?`/`$$`/`$!`; emptyRun reconhece `ℹ tests 0` do reporter spec; teste de review_spec_env com nome fiel | verify: `node --test tests/followup_verify_lows.test.mjs tests/review_spec_env.test.mjs` exits 0 | files: scripts/verify.mjs, tests/followup_verify_lows.test.mjs, tests/review_spec_env.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:49 — exit 0 in 3.1s
+- [x] D36 (provisional) (R21, R15) — content check: docs descrevem `guard.mjs scope` (e o critério de escopo recomendado no SKILL.md/references usa ele), o stop hook liberando o turno quando só há subagentes, o `after:` de passo e o [!]→[x] do record; SKILL.md dentro do limite | verify: `grep -q "guard.mjs scope" SKILL.md && grep -rq "guard.mjs scope" references && node --test tests/skill_size.test.mjs` exits 0 | after: D29, D30, D31, D32, D33, D34, D35 | files: SKILL.md, references/**, docs/** | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:52 — exit 0
+
+- [x] D37 (provisional) (R17) — achados da rodada 6: o stop hook só considera rodada aberta uma rodada regular recente (mesma regra de `openRound`: early e > 3h não contam), então `pending.json` velho com critérios abertos e nada em andamento continua segurando; `parseDone` sem a chave `after:` duplicada (`| after: d1` → ["D1"]; ids de passo T… não vazam para o after do critério) | verify: `node --test tests/followup_round6.test.mjs` exits 0 | files: scripts/stop-hook.mjs, scripts/state.mjs, tests/followup_round6.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:59 — exit 0
+- [x] D38 (provisional) (R19, R20) — achados low da rodada 6: record só volta [!]→[x] com evidência do hash atual do critério; `spawnedFor` aceita spawn registrado no minuto anterior ao start; references/verifier.md fiel (quais diretórios casam em qualquer profundidade; manual também volta) | verify: `node --test tests/followup_round6b.test.mjs` exits 0 | files: scripts/verification.mjs, scripts/plan.mjs, references/verifier.md, tests/followup_round6b.test.mjs | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:59 — exit 0
+
 ## Nothing broken
 - [x] D17 — suíte inteira passa (inclui o limite de tamanho do SKILL.md) | verify: `node --test tests/*.test.mjs` exits 0 | attempts: 0
   - evidence: verify.mjs 2026-12-03T19:19 — exit 0 in 22.4s
-- [?] D18 — nenhum arquivo fora do escopo (scripts/, tests/, references/, docs/, SKILL.md, assets/templates/) mudou sem entrada no LOG | verify: `test -z "$(git status --porcelain | grep -vE '^.. (scripts/|tests/|references/|docs/|SKILL.md|assets/templates/|\.longrun/|\.claude/)')"` exits 0 | attempts: 0
-  - disputed: o comando falha só por .agents/, .ai/, skills-lock.json — criados 19:07–19:08, antes do selo (19:09), por nada desta run (instalação/init das skills de review). Nenhum arquivo desta run fora do escopo. Critério aprovado: decisão do usuário.
+- [x] D18 — nenhum arquivo fora do escopo (scripts/, tests/, references/, docs/, SKILL.md, assets/templates/) mudou sem entrada no LOG | verify: `test -z "$(git status --porcelain | grep -vE '^.. (scripts/|tests/|references/|docs/|SKILL.md|assets/templates/|\.longrun/|\.claude/)')"` exits 0 | attempts: 0
+  - evidence: verify.mjs 2026-12-03T19:52 — exit 0: os arquivos externos (.agents/, .ai/, skills-lock.json) entraram no commit do usuário f91bf4d (19:46); nenhum arquivo desta run fora do escopo
 
 ## Independent verification
 <!-- one line per round:
@@ -85,3 +107,6 @@ round 1: <date> — self-check (no subagent): APPROVED | REJECTED (...) — <one
 - round 4: 2026-12-03 19:40 — verifier (claude-opus-5-5): REJECTED (D28) — verification/round-4.md
   - D28: FAILED — . Os cenários pedidos passam:
 - round 5: 2026-12-03 19:44 — verifier (claude-opus-5-5): APPROVED — verification/round-5.md
+- round 6: 2026-12-03 19:57 — verifier (claude-opus-5-5): REJECTED (D33) — verification/round-6.md
+  - D33: FAILED — .** `guard.mjs scope` erra com nomes de arquivo acentuados. A causa está em `scripts/guard.mjs:613-614`: `git diff --name-only` e `ls-files -o` rodam sem `-z` e sem `core.quotePath=false`. O Git devolve esses nomes entre aspas e com escapes octais (`"pr\303\251.txt"`). Já a lista do selo (`preexisti
+- round 7: 2026-12-03 20:02 — verifier (claude-opus-5-5): APPROVED — verification/round-7.md

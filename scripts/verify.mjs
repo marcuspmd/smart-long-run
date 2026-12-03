@@ -100,7 +100,7 @@ export function weakCriterion(c, root, tracked = null) {
   return out;
 }
 
-/** Specials the shell expands inside double quotes: `$#`, `$?`, `$$`, `$!`, `$-`, `$0`-`$9` (`"$@"`, `"$1"` alone are idioms). */
+/** Specials the shell expands inside double quotes: `$#`, `$-`, `$0`-`$9` (`"$@"`, `"$1"` alone are idioms). `$?`, `$$`, `$!` are not flagged: `"exit=$?"`, `"/tmp/x.$$"` are intentional. */
 export function shellPitfalls(cmd) {
   const s = String(cmd || "");
   const out = [];
@@ -117,7 +117,7 @@ export function shellPitfalls(cmd) {
     if (ctx === "dq") {
       if (ch === '"') stack.pop();
       else if (ch === "$" && s[i + 1] === "{") { const e = s.indexOf("}", i); i = e < 0 ? s.length : e; }
-      else if (ch === "$" && /[#?$!0-9-]/.test(s[i + 1] || "")) {
+      else if (ch === "$" && /[#0-9@*-]/.test(s[i + 1] || "")) {
         const prev = s[i - 1] || '"';
         const next = s[i + 2] || '"';
         if (!/[\s"]/.test(prev) || !/[\s"]/.test(next)) {
@@ -254,7 +254,7 @@ export function emptyRun(output) {
   const lines = all.filter((l) => !/^\s*(?:# Subtest:|(?:not )?ok \d+ -)/.test(l));
   const o = lines.join("\n");
   // any real pass count means tests ran (a monorepo where one package is empty, a mixed run)
-  if (/\b[1-9]\d* passed\b/.test(o) || /^# pass [1-9]/m.test(o) || /\b[1-9]\d* passing\b/.test(o)) return null;
+  if (/\b[1-9]\d* passed\b/.test(o) || /^(?:# |ℹ )pass [1-9]/m.test(o) || /\b[1-9]\d* passing\b/.test(o)) return null;
   if (/^=+ no tests ran\b/m.test(o)) return "pytest: no tests ran";
   if (/^collected 0 items\b/m.test(o)) return "pytest: collected 0 items";
   const summary = lines.filter((l) => /^[=\s]*(?:\d+ [a-z]+(?:, )?)+ in [\d.]+s[=\s]*$/i.test(l) && /\b\d+ (skipped|deselected)\b/.test(l)).pop();
@@ -264,9 +264,10 @@ export function emptyRun(output) {
   if (/^No test files found/m.test(o)) return "vitest: No test files found";
   if (/^No tests found, exiting with code/m.test(o)) return "jest: No tests found";
   if (/^\s*0 passing\b/m.test(o)) return "mocha: 0 passing";
-  if (/^# tests 0\s*$/m.test(o)) return "node --test: # tests 0";
-  const sk = o.match(/^# skipped (\d+)\s*$/m);
-  if (/^# pass 0\s*$/m.test(o) && sk && Number(sk[1]) > 0) return `node --test: # pass 0, all ${sk[1]} skipped`;
+  const t0m = o.match(/^(# |ℹ )tests 0\s*$/m);
+  if (t0m) return `node --test: ${t0m[1]}tests 0`;
+  const sk = o.match(/^(?:# |ℹ )skipped (\d+)\s*$/m);
+  if (/^(?:# |ℹ )pass 0\s*$/m.test(o) && sk && Number(sk[1]) > 0) return `node --test: # pass 0, all ${sk[1]} skipped`;
   return null;
 }
 
@@ -292,12 +293,15 @@ export function runCriterion(d, c, { timeoutS = 900, by = "" } = {}) {
   const prefix = envPrefix(env);
   const cmdEnv = { ...process.env, LONGRUN_RUN: d }; // the same cwd + env go to the prefix check below
   const total = Math.max(1, c.repeat || 1);
-  let r, output, errText = "", timedOut, exit, passed = 0, empty = null, done = 0;
+  let r, output, errText = "", timedOut, exit, passed = 0, empty = null, done = 0, eachMax = 0;
   for (let i = 0; i < total; i++) {
-    if (i && Date.now() - t0 >= timeoutS * 1000) break; // out of time: the count stays real
-    r = spawnSync(prefix + c.command, { shell: true, cwd: root, encoding: "utf8", timeout: timeoutS * 1000,
+    const left = timeoutS * 1000 - (Date.now() - t0); // the timeout is a total budget for all N runs
+    if (i && left <= 0) break; // out of time: the remaining runs count as failed
+    const r0 = Date.now();
+    r = spawnSync(prefix + c.command, { shell: true, cwd: root, encoding: "utf8", timeout: Math.max(1, left),
       maxBuffer: 64 * 1024 * 1024, env: cmdEnv });
     done++;
+    eachMax = Math.max(eachMax, Date.now() - r0);
     const to = r.error?.code === "ETIMEDOUT" || (r.status === null && r.signal);
     const out = `${r.stdout || ""}${r.stderr || ""}` + (r.error && !to ? `\n${r.error.message}` : "");
     let ex = to ? 124 : r.status ?? 1;
@@ -308,6 +312,8 @@ export function runCriterion(d, c, { timeoutS = 900, by = "" } = {}) {
       if (exit === undefined || exit === 0 || ex !== 0) { exit = ex; output = out; errText = String(r.stderr || ""); timedOut = to; empty = em; }
     }
   }
+  const cut = done < total; // budget ran out before all N runs: the rest are failed
+  if (cut) { exit = 124; timedOut = true; }
   const rec = {
     id: c.id, hash: c.hash, cmd: c.command,
     exit,
@@ -316,11 +322,12 @@ export function runCriterion(d, c, { timeoutS = 900, by = "" } = {}) {
     at: isoLocal(),
     tail: output.slice(-TAIL),
   };
+  if (total > 1) rec.duration_each_s = Math.round(eachMax / 100) / 10; // the slowest single run; duration_s is the total wall time
   if (by) rec.by = by; // "verifier": counted in the round's LOG entry by `verification.mjs record`, not logged per run
   if (empty) Object.assign(rec, { exit_raw: 0, empty_run: empty });
   if (total > 1) {
     Object.assign(rec, { runs: total, passed });
-    const line = `${passed}/${total} runs passed${done < total ? ` (stopped after ${done}: timeout)` : ""}`;
+    const line = `${passed}/${total} runs passed${done < total ? ` — timeout after ${done}/${total} runs (budget ${timeoutS}s for all)` : ""}`;
     rec.tail = (rec.tail + (rec.tail.endsWith("\n") ? "" : "\n") + line + "\n").slice(-TAIL);
   }
   // exit 127 / exit 2 + "syntax error" also come from the code under test: blame DONE.md only when the OUTER shell said it

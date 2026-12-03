@@ -15,4 +15,4 @@
 
 ## Run History
 
-- 2026-12-03 · run-findings-dec · WAITING_USER (D18 decisão) · 27/28 criteria · 37m · 2.2M tok
+- 2026-12-03 · run-findings-dec (+follow-up 1) · DONE · 38/38 criteria · 55m · 3M tok · 7 rodadas do verificador, 3 reprovações reais

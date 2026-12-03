@@ -55,6 +55,7 @@ What it decides, for the session that owns the run:
 - **`DONE` with open criteria or blocking integrity findings** → keeps going (at most twice), saying what is missing: fix it, or set the honest status;
 - **budget exceeded** → keeps going (at most twice) with the instruction to pause the run (`status: PAUSED`, report with usage); at `WARN` it adds the wrap-up instruction to its usual message;
 - **open criteria** → keeps going: re-read `STATE.md`, continue from "Next step";
+- **lets the turn end, without counting a forced continuation,** while only subagents run and nothing is ready to start, or while a verification round is open with every step done: their completion wakes the agent;
 - **every criterion `[x]` but still `IN_PROGRESS`** → keeps going (at most twice): `verify.mjs`, `guard.mjs check`, `REPORT.md`, final status.
 
 **Loop guards.** It gives up after `limits.max_hook_continues` forced continuations without progress (default 30; the counter resets when status or phase changes, more criteria pass or more `PLAN.md` tasks are ticked) and after `limits.max_hook_continues_total` in all (default 200). Env: `LONGRUN_MAX_CONTINUES`, `LONGRUN_MAX_CONTINUES_TOTAL` (0 = never force). In Antigravity it never prolongs a cancelled or errored turn, a platform limit, or a turn with background work still running. Claude Code itself ends the turn after 8 consecutive hook continuations with no tool call in between.

@@ -159,3 +159,32 @@ Teste primeiro: cada critério tem seu arquivo novo em tests/ (node:test, padrã
 - [x] T9.3 envPrefixBroken com o mesmo cwd e env do comando real (D28 rework) | files: scripts/verify.mjs, tests/review_round2.test.mjs | by: subagent
   - verificação: `node --test tests/review_round2.test.mjs tests/review_spec_env.test.mjs`
   - done: 2026-12-03 19:41 — envPrefixBroken roda o prefixo com cwd: root e o mesmo env do comando (cmdEnv) · files: scripts/verify.mjs, tests/review_round2.test.mjs
+
+## Etapa 10 — follow-up 1: atritos do motor · paralelo por arquivo
+- [x] T10.1 plan.mjs: "ready now" respeita `after:` de passo (D30) → aviso de passo rápido ignora subagente com spawn no LOG (D32) | files: scripts/plan.mjs, tests/followup_ready_after.test.mjs, tests/followup_fast_warning.test.mjs | by: subagent
+  - contexto: plan.mjs:146 (ready now), parse do PLAN.md, aviso "closed Ns after its start" em done.
+  - verificação: `node --test tests/followup_ready_after.test.mjs tests/followup_fast_warning.test.mjs tests/plan.test.mjs`
+  - done: 2026-12-03 19:49 — readySteps honra after: do passo (T…/D…); aviso de passo rápido pulado com by: subagent + spawn no LOG · files: scripts/plan.mjs, tests/followup_fast_warning.test.mjs, tests/followup_ready_after.test.mjs
+- [x] T10.2 verification.mjs: record [!]→[x] (D31) → sinceReopen sem ambiguidade + TOOLING em qualquer profundidade (D34) | files: scripts/verification.mjs, tests/followup_record_flip.test.mjs, tests/followup_verification_lows.test.mjs | by: subagent
+  - verificação: os dois testes + tests/verification*.test.mjs
+  - done: 2026-12-03 19:49 — record volta [!]→[x] com evidência passando (manual: pela rodada); roundsSinceReopen pela ordem do LOG; TOOLING em qualquer profundidade · files: scripts/verification.mjs, tests/followup_record_flip.test.mjs, tests/followup_verification_lows.test.mjs
+- [x] T10.3 guard.mjs: baseline de não rastreados no selo + `guard.mjs scope` + `--all-protected` com um check (D33) | files: scripts/guard.mjs, tests/followup_scope_check.test.mjs | by: subagent
+  - verificação: `node --test tests/followup_scope_check.test.mjs tests/guard*.test.mjs`
+  - done: 2026-12-03 19:49 — selo grava preexisting (path→sha, untracked-files=all); guard.mjs scope <dir> <prefixo|glob…>; --all-protected um check · files: scripts/guard.mjs, tests/followup_scope_check.test.mjs
+- [x] T10.4 verify.mjs: repeat timeout/duração, shellPitfalls, `ℹ tests 0`, teste com nome fiel (D35) | files: scripts/verify.mjs, tests/followup_verify_lows.test.mjs, tests/review_spec_env.test.mjs | by: subagent
+  - verificação: comando do D35 + testes verify_*
+  - done: 2026-12-03 19:49 — repeat com orçamento total e duration_each_s; shellPitfalls sem $?/$$/$!; emptyRun aceita ℹ do reporter spec; teste renomeado · files: scripts/verify.mjs, tests/followup_verify_lows.test.mjs, tests/review_spec_env.test.mjs
+- [x] T10.5 stop-hook.mjs: libera o turno quando só há subagentes/verificador e nada pronto (D29); + summary.mjs usa roundsSinceReopen; state.mjs parsePlan trata `after:` de passo como campo | after: T10.1 | files: scripts/stop-hook.mjs, scripts/summary.mjs, scripts/state.mjs, tests/followup_stop_idle.test.mjs | by: subagent
+  - verificação: `node --test tests/followup_stop_idle.test.mjs tests/stop_hook*.test.mjs`
+  - done: 2026-12-03 19:51 — stop hook libera o turno (sem gastar n/30) quando só há subagentes e nada pronto, ou rodada aberta com tudo feito; summary.mjs usa roundsSinceReopen; parsePlan trata after:/depois: como campo · files: scripts/state.mjs, scripts/stop-hook.mjs, scripts/summary.mjs, tests/followup_stop_idle.test.mjs
+- [x] T10.6 docs + SKILL.md (D36) | after: T10.1, T10.2, T10.3, T10.4, T10.5 | files: SKILL.md, references/**, docs/** | by: subagent
+  - verificação: comando do D36
+  - done: 2026-12-03 19:52 — SKILL.md recomenda guard.mjs scope no Nothing broken; references: scope, stop hook ocioso, after: de passo, record [!]→[x], repeat orçamento, pitfalls, TOOLING, aviso rápido; commands.md · files: docs/commands.md, docs/how-it-works.md, docs/specs/run-findings-dec.md, references/budget-and-models.md, references/environments.md, references/follow-up.md, references/parallel.md, references/state-files.md, references/verifier.md, SKILL.md
+
+## Etapa 11 — achados da rodada 6 · paralelo por arquivo
+- [x] T11.1 guard.mjs scope: nomes não-ASCII (-z / core.quotePath=false), prefixo com fronteira de diretório, sem trim, não rastreado pré-existente apagado conta (D33 rework) | files: scripts/guard.mjs, tests/followup_scope_check.test.mjs | by: subagent
+  - done: 2026-12-03 19:58 — scope com -z e core.quotePath=false (nomes acentuados), prefixo com fronteira de diretório, pré-existente apagado conta · files: scripts/guard.mjs, tests/followup_scope_check.test.mjs
+- [x] T11.2 stop hook: rodada aberta = openRound (regular, recente); parseDone sem after: duplicado (D37) | files: scripts/stop-hook.mjs, scripts/state.mjs, tests/followup_round6.test.mjs | by: subagent
+  - done: 2026-12-03 19:59 — stop hook usa openRound (regular, < 3h) para rodada aberta; parseDone sem after: duplicado (after de critério só D…, case-insensitive); after: de passo movido para parsePlan; fixture de followup_stop_idle com started atual (a regra nova acertadamente rejeita 2026-11-15) · files: scripts/state.mjs, scripts/stop-hook.mjs, tests/followup_round6.test.mjs
+- [x] T11.3 record flip com hash atual; spawnedFor minuto anterior; verifier.md fiel (D38) | files: scripts/verification.mjs, scripts/plan.mjs, references/verifier.md, tests/followup_round6b.test.mjs | by: subagent
+  - done: 2026-12-03 19:58 — record só volta [!]→[x] com evidência do hash atual; spawnedFor aceita spawn do minuto anterior; verifier.md fiel; fixture de followup_record_flip usa hash real · files: references/verifier.md, scripts/plan.mjs, scripts/verification.mjs, tests/followup_round6b.test.mjs

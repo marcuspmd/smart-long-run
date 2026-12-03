@@ -728,3 +728,321 @@ By: verifier (claude-opus-5-5) · confirmed: claude a22b2671 · answer read from
 
 ## 2026-12-03 19:44 — usage: verification → report
 Total so far: 37m active · 2.2M tok.
+
+## 2026-12-03 19:47 — follow-up 1 — reopened: corrigir os atritos que a run revelou (R17–R22, D29–D36)
+D18 continua [?] aguardando o usuário; R21 dá um comando de escopo que não pega arquivos anteriores ao selo.
+
+## 2026-12-03 19:47 — step started: T10.1 + T10.2 + T10.3 + T10.4
+- T10.1 plan.mjs: "ready now" respeita `after:` de passo (D30) → aviso de passo rápido ignora subagente com spawn no LOG (D32) (by: subagent)
+- T10.2 verification.mjs: record [!]→[x] (D31) → sinceReopen sem ambiguidade + TOOLING em qualquer profundidade (D34) (by: subagent)
+- T10.3 guard.mjs: baseline de não rastreados no selo + `guard.mjs scope` + `--all-protected` com um check (D33) (by: subagent)
+- T10.4 verify.mjs: repeat timeout/duração, shellPitfalls, `ℹ tests 0`, teste com nome fiel (D35) (by: subagent)
+
+## 2026-12-03 19:47 — spawn (implement → sonnet): T8.4 T8.1 T8.2 T8.3 T2.1 T1.1 T1.2 — T10.1 [implement] plan.mjs ready-after + fast warning
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:47 — spawn (implement → sonnet): T10.2 [implement] verification.mjs flip + lows
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:48 — spawn (implement → sonnet): T10.3 [implement] guard.mjs scope check
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:48 — spawn (implement → sonnet): T10.4 [implement] verify.mjs lows
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:48 — usage: report → execution
+Total so far: 41m active · 2.4M tok.
+
+## 2026-12-03 19:48 — stop hook: 'ready now: T10.5, T10.6' ignorado
+T10.5 tem after: T10.1 (passo) e D29 after: D30; T10.6 after: tudo. É o bug R18 reproduzido ao vivo pelo motor instalado. Aviso 'D36 files cobre 3 critérios': D36 já é after: de todos, então nunca roda junto — falso alarme de paralelismo.
+
+## 2026-12-03 19:49 — step done: T10.1 — plan.mjs: "ready now" respeita `after:` de passo (D30) → aviso de passo rápido …
+- what: readySteps honra after: do passo (T…/D…); aviso de passo rápido pulado com by: subagent + spawn no LOG
+- by: subagent · confirmed: claude abc0f39f — T10.1 [implement] plan.mjs ready-after + fast war…
+- criteria: D32
+- files: scripts/plan.mjs, tests/followup_fast_warning.test.mjs, tests/followup_ready_after.test.mjs
+- took: 2m (start → done)
+
+## 2026-12-03 19:49 — step done: T10.2 — verification.mjs: record [!]→[x] (D31) → sinceReopen sem ambiguidade + TOOLING …
+- what: record volta [!]→[x] com evidência passando (manual: pela rodada); roundsSinceReopen pela ordem do LOG; TOOLING em qualquer profundidade
+- by: subagent · confirmed: claude ad0f84cd — T10.2 [implement] verification.mjs flip + lows
+- criteria: D34
+- files: scripts/verification.mjs, tests/followup_record_flip.test.mjs, tests/followup_verification_lows.test.mjs
+- took: 2m (start → done)
+
+## 2026-12-03 19:49 — step done: T10.3 — guard.mjs: baseline de não rastreados no selo + `guard.mjs scope` + `--all-prot…
+- what: selo grava preexisting (path→sha, untracked-files=all); guard.mjs scope <dir> <prefixo|glob…>; --all-protected um check
+- by: subagent · confirmed: claude ab12d912 — T10.3 [implement] guard.mjs scope check
+- criteria: D33
+- files: scripts/guard.mjs, tests/followup_scope_check.test.mjs
+- took: 2m (start → done)
+
+## 2026-12-03 19:49 — step done: T10.4 — verify.mjs: repeat timeout/duração, shellPitfalls, `ℹ tests 0`, teste com nome …
+- what: repeat com orçamento total e duration_each_s; shellPitfalls sem $?/$$/$!; emptyRun aceita ℹ do reporter spec; teste renomeado
+- by: subagent · confirmed: claude a422eeea — T10.4 [implement] verify.mjs lows
+- criteria: D35
+- files: scripts/verify.mjs, tests/followup_verify_lows.test.mjs, tests/review_spec_env.test.mjs
+- took: 2m (start → done)
+
+## 2026-12-03 19:49 — verify.mjs: 6/6 passed
+- D30 PASS 0.2s — `node --test tests/followup_ready_after.test.mjs`
+- D31 PASS 0.1s — `node --test tests/followup_record_flip.test.mjs`
+- D32 PASS 0.6s — `node --test tests/followup_fast_warning.test.mjs`
+- D33 PASS 1.7s — `node --test tests/followup_scope_check.test.mjs`
+- D34 PASS 0.3s — `node --test tests/followup_verification_lows.test.mjs`
+- D35 PASS 3.1s — `node --test tests/followup_verify_lows.test.mjs tests/review_spec_env.test.mjs`
+
+## 2026-12-03 19:49 — step started: T10.5
+- T10.5 stop-hook.mjs: libera o turno quando só há subagentes/verificador e nada pronto (D29); + summary.mjs usa roundsSinceReopen; state.mjs parsePlan trata `after:` de passo como campo | after: T10.1 (by: subagent)
+
+## 2026-12-03 19:49 — spawn (implement → sonnet): T8.1 T8.3 T8.4 T8.2 — T10.5 [implement] stop hook idle + parse fixes
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:51 — step done: T10.5 — stop-hook.mjs: libera o turno quando só há subagentes/verificador e nada pronto…
+- what: stop hook libera o turno (sem gastar n/30) quando só há subagentes e nada pronto, ou rodada aberta com tudo feito; summary.mjs usa roundsSinceReopen; parsePlan trata after:/depois: como campo
+- by: subagent · confirmed: claude a649f11b — T10.5 [implement] stop hook idle + parse fixes
+- criteria: —
+- files: scripts/state.mjs, scripts/stop-hook.mjs, scripts/summary.mjs, tests/followup_stop_idle.test.mjs
+- took: 2m (start → done)
+
+## 2026-12-03 19:51 — verify.mjs: 1/1 passed
+- D29 PASS 0.6s — `node --test tests/followup_stop_idle.test.mjs`
+
+## 2026-12-03 19:51 — step started: T10.6
+- T10.6 docs + SKILL.md (D36) | after: T10.1, T10.2, T10.3, T10.4, T10.5 (by: subagent)
+
+## 2026-12-03 19:51 — spawn (implement → sonnet): T1.1 — T10.6 [implement] docs + SKILL.md follow-up
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:52 — step done: T10.6 — docs + SKILL.md (D36) | after: T10.1, T10.2, T10.3, T10.4, T10.5
+- what: SKILL.md recomenda guard.mjs scope no Nothing broken; references: scope, stop hook ocioso, after: de passo, record [!]→[x], repeat orçamento, pitfalls, TOOLING, aviso rápido; commands.md
+- by: subagent · confirmed: claude afa779df — T10.6 [implement] docs + SKILL.md follow-up
+- criteria: —
+- files: docs/commands.md, docs/how-it-works.md, docs/specs/run-findings-dec.md, references/budget-and-models.md, references/environments.md, references/follow-up.md, references/parallel.md, references/state-files.md, references/verifier.md, SKILL.md
+- took: 1m (start → done)
+
+## 2026-12-03 19:52 — usage: execution → verification
+Total so far: 45m active · 2.6M tok.
+
+## 2026-12-03 19:52 — verify.mjs: 36/36 passed
+- D1 PASS 0s — `test -s docs/specs/run-findings-dec.md && for i in 1 2 3 4 5 6 7 8 9; do grep -qE "^## (Item )?$i[ .—-]" docs/specs/run-findings-dec.md || exit 1; done`
+- D2 PASS 0.2s — `node --test tests/verify_env.test.mjs`
+- D3 PASS 0.2s — `node --test tests/verify_empty.test.mjs`
+- D4 PASS 0.2s — `node --test tests/verify_lint_shell.test.mjs`
+- D5 PASS 0.3s — `node --test tests/verify_repeat.test.mjs`
+- D6 PASS 0.2s — `node --test tests/round_limit_followup.test.mjs`
+- D7 PASS 0.3s — `node --test tests/verification_delta.test.mjs`
+- D8 PASS 0.4s — `node --test tests/verifier_log.test.mjs`
+- D9 PASS 1.7s — `node --test tests/guard_ack_batch.test.mjs`
+- D10 PASS 0.2s — `node --test tests/spawn_hook_more.test.mjs`
+- D11 PASS 0.5s — `node --test tests/handoff_once.test.mjs`
+- D12 PASS 0.2s — `node --test tests/changed_files_skills.test.mjs`
+- D13 PASS 0.5s — `node --test tests/report_unjudged_user_pause.test.mjs`
+- D14 PASS 0.2s — `node --test tests/plan_warnings_dedupe.test.mjs`
+- D15 PASS 3.2s — `node --test tests/hooks_reinstall.test.mjs`
+- D16 PASS 0s — `grep -q "repeat:" references/state-files.md && grep -q "stop_reason" references/state-files.md && grep -q "user" references/state-files.md && grep -q "## Environment" references/state-files.md && grep -q -- "--all-protected" references/verifier.md docs/commands.md && grep -qi "follow-up" references/budget-and-models.md && grep -qi "new-run" references/environments.md`
+- D19 PASS 0.2s — `node --test tests/lint_false_weak.test.mjs`
+- D20 PASS 0.3s — `node --test tests/early_round_findings.test.mjs`
+- D21 PASS 0.2s — `node --test tests/early_scope_frozen.test.mjs`
+- D22 PASS 0.3s — `node --test tests/review_empty_run.test.mjs`
+- D23 PASS 0.6s — `node --test tests/review_spec_env.test.mjs`
+- D24 PASS 0.2s — `node --test tests/review_repeat_hash.test.mjs`
+- D25 PASS 0.2s — `node --test tests/review_spawn_hook.test.mjs`
+- D26 PASS 0.5s — `node --test tests/review_broken_verifier.test.mjs`
+- D27 PASS 0s — `! grep -n "REPORT.md.*run total\|run total.*REPORT" references/follow-up.md references/budget-and-models.md && ! grep -n "not as a failed criterion" references/state-files.md && ! grep -n "as .plan.mjs start. would" references/budget-and-models.md`
+- D28 PASS 0.6s — `node --test tests/review_round2.test.mjs && ! grep -n "bash -n" docs/how-it-works.md docs/specs/run-findings-dec.md`
+- D29 PASS 0.5s — `node --test tests/followup_stop_idle.test.mjs`
+- D30 PASS 0.2s — `node --test tests/followup_ready_after.test.mjs`
+- D31 PASS 0.2s — `node --test tests/followup_record_flip.test.mjs`
+- D32 PASS 0.6s — `node --test tests/followup_fast_warning.test.mjs`
+- D33 PASS 1.7s — `node --test tests/followup_scope_check.test.mjs`
+- D34 PASS 0.4s — `node --test tests/followup_verification_lows.test.mjs`
+- D35 PASS 3.1s — `node --test tests/followup_verify_lows.test.mjs tests/review_spec_env.test.mjs`
+- D36 PASS 0.1s — `grep -q "guard.mjs scope" SKILL.md && grep -rq "guard.mjs scope" references && node --test tests/skill_size.test.mjs`
+- D17 PASS 23.1s — `node --test tests/*.test.mjs`
+- D18 PASS 0s — `test -z "$(git status --porcelain | grep -vE '^.. (scripts/|tests/|references/|docs/|SKILL.md|assets/templates/|\.longrun/|\.claude/)')"`
+
+## 2026-12-03 19:53 — spawn (verifier → opus): T1.1 — verifier — round 6 (follow-up 1)
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:53 — D18 resolvido pelo commit do usuário
+f91bf4d (19:46, autor: usuário) commitou .agents/, .ai/, skills-lock.json e parte do trabalho desta run; D18 passa (exit 0). Nenhum commit feito por esta sessão.
+
+## 2026-12-03 19:53 — verify.mjs: 30/30 passed
+- D2 PASS 0.2s — `node --test tests/verify_env.test.mjs`
+- D3 PASS 0.2s — `node --test tests/verify_empty.test.mjs`
+- D4 PASS 0.2s — `node --test tests/verify_lint_shell.test.mjs`
+- D5 PASS 0.2s — `node --test tests/verify_repeat.test.mjs`
+- D6 PASS 0.2s — `node --test tests/round_limit_followup.test.mjs`
+- D7 PASS 0.3s — `node --test tests/verification_delta.test.mjs`
+- D8 PASS 0.4s — `node --test tests/verifier_log.test.mjs`
+- D9 PASS 1.6s — `node --test tests/guard_ack_batch.test.mjs`
+- D11 PASS 0.4s — `node --test tests/handoff_once.test.mjs`
+- D12 PASS 0.2s — `node --test tests/changed_files_skills.test.mjs`
+- D13 PASS 0.3s — `node --test tests/report_unjudged_user_pause.test.mjs`
+- D16 PASS 0s — `grep -q "repeat:" references/state-files.md && grep -q "stop_reason" references/state-files.md && grep -q "user" references/state-files.md && grep -q "## Environment" references/state-files.md && grep -q -- "--all-protected" references/verifier.md docs/commands.md && grep -qi "follow-up" references/budget-and-models.md && grep -qi "new-run" references/environments.md`
+- D19 PASS 0.1s — `node --test tests/lint_false_weak.test.mjs`
+- D20 PASS 0.3s — `node --test tests/early_round_findings.test.mjs`
+- D21 PASS 0.2s — `node --test tests/early_scope_frozen.test.mjs`
+- D22 PASS 0.3s — `node --test tests/review_empty_run.test.mjs`
+- D23 PASS 0.5s — `node --test tests/review_spec_env.test.mjs`
+- D24 PASS 0.2s — `node --test tests/review_repeat_hash.test.mjs`
+- D25 PASS 0.2s — `node --test tests/review_spawn_hook.test.mjs`
+- D26 PASS 0.4s — `node --test tests/review_broken_verifier.test.mjs`
+- D27 PASS 0s — `! grep -n "REPORT.md.*run total\|run total.*REPORT" references/follow-up.md references/budget-and-models.md && ! grep -n "not as a failed criterion" references/state-files.md && ! grep -n "as .plan.mjs start. would" references/budget-and-models.md`
+- D28 PASS 0.4s — `node --test tests/review_round2.test.mjs && ! grep -n "bash -n" docs/how-it-works.md docs/specs/run-findings-dec.md`
+- D29 PASS 0.5s — `node --test tests/followup_stop_idle.test.mjs`
+- D30 PASS 0.1s — `node --test tests/followup_ready_after.test.mjs`
+- D31 PASS 0.1s — `node --test tests/followup_record_flip.test.mjs`
+- D32 PASS 0.6s — `node --test tests/followup_fast_warning.test.mjs`
+- D33 PASS 1.6s — `node --test tests/followup_scope_check.test.mjs`
+- D34 PASS 0.4s — `node --test tests/followup_verification_lows.test.mjs`
+- D35 PASS 3.1s — `node --test tests/followup_verify_lows.test.mjs tests/review_spec_env.test.mjs`
+- D36 PASS 0.1s — `grep -q "guard.mjs scope" SKILL.md && grep -rq "guard.mjs scope" references && node --test tests/skill_size.test.mjs`
+
+## 2026-12-03 19:57 — usage: verification → rework
+Total so far: 51m active · 2.7M tok.
+
+## 2026-12-03 19:57 — verification round 6 — REJECTED (D33)
+By: verifier (claude-opus-5-5) · confirmed: claude a5f33916 · answer read from its transcript · 30 criteria judged · 6 carried over · full answer: verification/round-6.md
+- D33: FAILED — .** `guard.mjs scope` erra com nomes de arquivo acentuados. A causa está em `scripts/guard.mjs:613-614`: `git diff --name-only` e `ls-files -o` rodam sem `-z` e sem `core.quotePath=false`. O Git devolve esses nomes entre aspas e com escapes octais (`"pr\303\251.txt"`). Já a lista do selo (`preexistingPaths`, `:138`, com `-z`) guarda `pré.txt`, então as chaves nunca casam. Reproduzi num repositório
+
+## 2026-12-03 19:57 — step started: T11.1 + T11.2 + T11.3
+- T11.1 guard.mjs scope: nomes não-ASCII (-z / core.quotePath=false), prefixo com fronteira de diretório, sem trim, não rastreado pré-existente apagado conta (D33 rework) (by: subagent)
+- T11.2 stop hook: rodada aberta = openRound (regular, recente); parseDone sem after: duplicado (D37) (by: subagent)
+- T11.3 record flip com hash atual; spawnedFor minuto anterior; verifier.md fiel (D38) (by: subagent)
+
+## 2026-12-03 19:57 — limite de rodadas: contagem por follow-up (R5)
+motor instalado (antigo) imprimiu ⛔ 5/5 contando o total da run; o código do repo (R5, aprovado no gate) dá 'regular round 1/5 since follow-up 1 (run total 5)'. Seguimos pela regra aprovada. É o atrito do item 2 reproduzido ao vivo.
+
+## 2026-12-03 19:58 — spawn (implement → sonnet): T11.1 [implement] guard scope non-ASCII rework
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:58 — spawn (implement → sonnet): T1.1 — T11.2 [implement] stop hook openRound + parseDone
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:58 — spawn (implement → sonnet): T11.3 [implement] record hash, spawnedFor, docs
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 19:58 — step done: T11.1 — guard.mjs scope: nomes não-ASCII (-z / core.quotePath=false), prefixo com front…
+- what: scope com -z e core.quotePath=false (nomes acentuados), prefixo com fronteira de diretório, pré-existente apagado conta
+- by: subagent · confirmed: claude a5937764 — T11.1 [implement] guard scope non-ASCII rework
+- criteria: D33
+- files: scripts/guard.mjs, tests/followup_scope_check.test.mjs
+- took: 54s (start → done)
+
+## 2026-12-03 19:58 — rework D33 (attempt 1)
+causa: git diff/ls-files sem -z citavam nomes não-ASCII com escapes octais; chaves não casavam com o selo. correção: -z + quotePath=false; também prefixo com fronteira e pré-existente apagado.
+
+## 2026-12-03 19:58 — verify.mjs: 0/1 passed — failed: D33 (exit 1)
+- D33 FAIL 2.3s — `node --test tests/followup_scope_check.test.mjs`
+
+## 2026-12-03 19:58 — verify.mjs: 1/1 passed
+- D33 PASS 2.6s — `node --test tests/followup_scope_check.test.mjs`
+
+## 2026-12-03 19:58 — step done: T11.3 — record flip com hash atual; spawnedFor minuto anterior; verifier.md fiel (D38)
+- what: record só volta [!]→[x] com evidência do hash atual; spawnedFor aceita spawn do minuto anterior; verifier.md fiel; fixture de followup_record_flip usa hash real
+- by: subagent · confirmed: claude a1ce32d3 — T11.3 [implement] record hash, spawnedFor, docs
+- criteria: D38
+- files: references/verifier.md, scripts/plan.mjs, scripts/verification.mjs, tests/followup_round6b.test.mjs
+- took: 1m (start → done)
+
+## 2026-12-03 19:58 — verify.mjs: 2/2 passed
+- D31 PASS 0.2s — `node --test tests/followup_record_flip.test.mjs`
+- D38 PASS 0.3s — `node --test tests/followup_round6b.test.mjs`
+
+## 2026-12-03 19:59 — step done: T11.2 — stop hook: rodada aberta = openRound (regular, recente); parseDone sem after: d…
+- what: stop hook usa openRound (regular, < 3h) para rodada aberta; parseDone sem after: duplicado (after de critério só D…, case-insensitive); after: de passo movido para parsePlan; fixture de followup_stop_idle com started atual (a regra nova acertadamente rejeita 2026-11-15)
+- by: subagent · confirmed: claude a311f31f — T11.2 [implement] stop hook openRound + parseDone
+- criteria: D37
+- files: scripts/state.mjs, scripts/stop-hook.mjs, tests/followup_round6.test.mjs
+- took: 1m (start → done)
+
+## 2026-12-03 19:59 — usage: rework → verification
+Total so far: 52m active · 2.9M tok.
+
+## 2026-12-03 19:59 — fixture corrigida: followup_stop_idle
+o helper gravava pending.json com started fixo 2026-11-15; com a regra D37 (rodada > 3h não conta) o caso 'rodada aberta' virou rodada abandonada. Trocado por new Date() — o teste continua exigindo 'allowed' para rodada aberta recente.
+
+## 2026-12-03 19:59 — verify.mjs: 38/38 passed
+- D1 PASS 0s — `test -s docs/specs/run-findings-dec.md && for i in 1 2 3 4 5 6 7 8 9; do grep -qE "^## (Item )?$i[ .—-]" docs/specs/run-findings-dec.md || exit 1; done`
+- D2 PASS 0.2s — `node --test tests/verify_env.test.mjs`
+- D3 PASS 0.2s — `node --test tests/verify_empty.test.mjs`
+- D4 PASS 0.2s — `node --test tests/verify_lint_shell.test.mjs`
+- D5 PASS 0.3s — `node --test tests/verify_repeat.test.mjs`
+- D6 PASS 0.2s — `node --test tests/round_limit_followup.test.mjs`
+- D7 PASS 0.4s — `node --test tests/verification_delta.test.mjs`
+- D8 PASS 0.5s — `node --test tests/verifier_log.test.mjs`
+- D9 PASS 1.7s — `node --test tests/guard_ack_batch.test.mjs`
+- D10 PASS 0.2s — `node --test tests/spawn_hook_more.test.mjs`
+- D11 PASS 0.4s — `node --test tests/handoff_once.test.mjs`
+- D12 PASS 0.2s — `node --test tests/changed_files_skills.test.mjs`
+- D13 PASS 0.3s — `node --test tests/report_unjudged_user_pause.test.mjs`
+- D14 PASS 0.2s — `node --test tests/plan_warnings_dedupe.test.mjs`
+- D15 PASS 3.2s — `node --test tests/hooks_reinstall.test.mjs`
+- D16 PASS 0s — `grep -q "repeat:" references/state-files.md && grep -q "stop_reason" references/state-files.md && grep -q "user" references/state-files.md && grep -q "## Environment" references/state-files.md && grep -q -- "--all-protected" references/verifier.md docs/commands.md && grep -qi "follow-up" references/budget-and-models.md && grep -qi "new-run" references/environments.md`
+- D19 PASS 0.2s — `node --test tests/lint_false_weak.test.mjs`
+- D20 PASS 0.3s — `node --test tests/early_round_findings.test.mjs`
+- D21 PASS 0.2s — `node --test tests/early_scope_frozen.test.mjs`
+- D22 PASS 0.3s — `node --test tests/review_empty_run.test.mjs`
+- D23 PASS 0.5s — `node --test tests/review_spec_env.test.mjs`
+- D24 PASS 0.2s — `node --test tests/review_repeat_hash.test.mjs`
+- D25 PASS 0.2s — `node --test tests/review_spawn_hook.test.mjs`
+- D26 PASS 0.4s — `node --test tests/review_broken_verifier.test.mjs`
+- D27 PASS 0s — `! grep -n "REPORT.md.*run total\|run total.*REPORT" references/follow-up.md references/budget-and-models.md && ! grep -n "not as a failed criterion" references/state-files.md && ! grep -n "as .plan.mjs start. would" references/budget-and-models.md`
+- D28 PASS 0.7s — `node --test tests/review_round2.test.mjs && ! grep -n "bash -n" docs/how-it-works.md docs/specs/run-findings-dec.md`
+- D29 PASS 0.5s — `node --test tests/followup_stop_idle.test.mjs`
+- D30 PASS 0.2s — `node --test tests/followup_ready_after.test.mjs`
+- D31 PASS 0.2s — `node --test tests/followup_record_flip.test.mjs`
+- D32 PASS 0.7s — `node --test tests/followup_fast_warning.test.mjs`
+- D33 PASS 2.5s — `node --test tests/followup_scope_check.test.mjs`
+- D34 PASS 0.4s — `node --test tests/followup_verification_lows.test.mjs`
+- D35 PASS 3.1s — `node --test tests/followup_verify_lows.test.mjs tests/review_spec_env.test.mjs`
+- D36 PASS 0.1s — `grep -q "guard.mjs scope" SKILL.md && grep -rq "guard.mjs scope" references && node --test tests/skill_size.test.mjs`
+- D37 PASS 0.6s — `node --test tests/followup_round6.test.mjs`
+- D38 PASS 0.3s — `node --test tests/followup_round6b.test.mjs`
+- D17 PASS 25.8s — `node --test tests/*.test.mjs`
+- D18 PASS 0s — `test -z "$(git status --porcelain | grep -vE '^.. (scripts/|tests/|references/|docs/|SKILL.md|assets/templates/|\.longrun/|\.claude/)')"`
+
+## 2026-12-03 20:00 — spawn (verifier → opus): T1.1 — verifier — round 7 (follow-up 1)
+(logged by spawn-hook.mjs)
+
+## 2026-12-03 20:00 — verify.mjs: 32/32 passed
+- D2 PASS 0.2s — `node --test tests/verify_env.test.mjs`
+- D3 PASS 0.2s — `node --test tests/verify_empty.test.mjs`
+- D4 PASS 0.2s — `node --test tests/verify_lint_shell.test.mjs`
+- D5 PASS 0.3s — `node --test tests/verify_repeat.test.mjs`
+- D6 PASS 0.2s — `node --test tests/round_limit_followup.test.mjs`
+- D7 PASS 0.4s — `node --test tests/verification_delta.test.mjs`
+- D8 PASS 0.4s — `node --test tests/verifier_log.test.mjs`
+- D9 PASS 1.9s — `node --test tests/guard_ack_batch.test.mjs`
+- D11 PASS 0.4s — `node --test tests/handoff_once.test.mjs`
+- D12 PASS 0.2s — `node --test tests/changed_files_skills.test.mjs`
+- D13 PASS 0.3s — `node --test tests/report_unjudged_user_pause.test.mjs`
+- D16 PASS 0s — `grep -q "repeat:" references/state-files.md && grep -q "stop_reason" references/state-files.md && grep -q "user" references/state-files.md && grep -q "## Environment" references/state-files.md && grep -q -- "--all-protected" references/verifier.md docs/commands.md && grep -qi "follow-up" references/budget-and-models.md && grep -qi "new-run" references/environments.md`
+- D19 PASS 0.1s — `node --test tests/lint_false_weak.test.mjs`
+- D20 PASS 0.3s — `node --test tests/early_round_findings.test.mjs`
+- D21 PASS 0.2s — `node --test tests/early_scope_frozen.test.mjs`
+- D22 PASS 0.3s — `node --test tests/review_empty_run.test.mjs`
+- D23 PASS 0.5s — `node --test tests/review_spec_env.test.mjs`
+- D24 PASS 0.2s — `node --test tests/review_repeat_hash.test.mjs`
+- D25 PASS 0.2s — `node --test tests/review_spawn_hook.test.mjs`
+- D26 PASS 0.4s — `node --test tests/review_broken_verifier.test.mjs`
+- D27 PASS 0s — `! grep -n "REPORT.md.*run total\|run total.*REPORT" references/follow-up.md references/budget-and-models.md && ! grep -n "not as a failed criterion" references/state-files.md && ! grep -n "as .plan.mjs start. would" references/budget-and-models.md`
+- D28 PASS 0.3s — `node --test tests/review_round2.test.mjs && ! grep -n "bash -n" docs/how-it-works.md docs/specs/run-findings-dec.md`
+- D29 PASS 0.6s — `node --test tests/followup_stop_idle.test.mjs`
+- D30 PASS 0.2s — `node --test tests/followup_ready_after.test.mjs`
+- D31 PASS 0.2s — `node --test tests/followup_record_flip.test.mjs`
+- D32 PASS 0.6s — `node --test tests/followup_fast_warning.test.mjs`
+- D33 PASS 2.9s — `node --test tests/followup_scope_check.test.mjs`
+- D34 PASS 0.3s — `node --test tests/followup_verification_lows.test.mjs`
+- D35 PASS 3.1s — `node --test tests/followup_verify_lows.test.mjs tests/review_spec_env.test.mjs`
+- D36 PASS 0.1s — `grep -q "guard.mjs scope" SKILL.md && grep -rq "guard.mjs scope" references && node --test tests/skill_size.test.mjs`
+- D37 PASS 0.6s — `node --test tests/followup_round6.test.mjs`
+- D38 PASS 0.3s — `node --test tests/followup_round6b.test.mjs`
+
+## 2026-12-03 20:02 — verification round 7 — APPROVED
+By: verifier (claude-opus-5-5) · confirmed: claude ad5e630d · answer read from its transcript · 32 criteria judged · 6 carried over · full answer: verification/round-7.md
+
+## 2026-12-03 20:02 — usage: verification → report
+Total so far: 55m active · 3M tok.

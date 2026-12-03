@@ -39,6 +39,7 @@ import { SCRIPTS_DIR, isFile, isMain, readText } from "./lib.mjs";
 import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mjs";
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { summarize } from "./summary.mjs";
+import { openRound } from "./verify.mjs";
 import * as usage from "./usage.mjs";
 import { deliver as deliverNotes } from "./inbox.mjs";
 import { closingGaps, progressLine } from "./plan.mjs";
@@ -178,7 +179,27 @@ export function refreshReport(d) {
 }
 
 /** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
-export function decide(d, session, base, { background = 0 } = {}) {
+/** A verification round is open (`scope` wrote verification/pending.json): the verifier is working, not the main session. */
+function roundOpen(d) {
+  return !!openRound(d); // early rounds and rounds older than 3h do not count (crashed/forgotten verifier)
+}
+
+/**
+ * The main session has nothing to do but wait: every in-progress step is a subagent's and none is ready, or all
+ * steps are done and a verification round is open. Returns the line to print, or null when main has work.
+ */
+export function idleWaiting(d, plan) {
+  if (!plan?.exists || !plan.total || (plan.ready || []).length) return null;
+  const active = plan.activeTasks || [];
+  if (active.length) {
+    if (!active.every((t) => t.by === "subagent")) return null;
+    return `smart-long-run: waiting on subagents (${active.map((t) => t.id).join(", ")}) — the turn may end; you will be woken when they finish`;
+  }
+  if (plan.done === plan.total && roundOpen(d)) return "smart-long-run: a verification round is open — the turn may end; you will be woken when the verifier finishes";
+  return null;
+}
+
+export function decide(d, session, base, { background = 0, onIdle = null } = {}) {
   const meta = loadMeta(d);
   if (addSession(meta, session)) saveMeta(d, meta); // remember where this session's transcript is
   try {
@@ -237,6 +258,11 @@ export function decide(d, session, base, { background = 0 } = {}) {
   // IN_PROGRESS (or anything that is not a final status)
   // subagents of this session still running and nothing else ready to start: their completion wakes the agent
   if (background && !(s.plan?.ready || []).some((t) => t.status === "pending")) return null;
+  const idle = idleWaiting(d, s.plan);
+  if (idle) {
+    if (onIdle) onIdle(idle);
+    return null;
+  }
   const maxNoProgress = intOr(process.env.LONGRUN_MAX_CONTINUES ?? cfgGet("limits.max_hook_continues", base, null), 30);
   const maxTotal = intOr(process.env.LONGRUN_MAX_CONTINUES_TOTAL ?? cfgGet("limits.max_hook_continues_total", base, null), 200);
   const sig = `${s.status}|${s.phase}|${s.criteria.passed}|${s.plan_tasks_done}|${s.plan?.active ?? 0}`;
@@ -325,7 +351,7 @@ export function main(argv = process.argv.slice(2)) {
       const session = { id: n.sessionId, provider: n.provider, transcript: n.transcript };
       const d = ownedRun(n.base, session);
       const background = n.env === "claude-code" ? runningBackgroundAgents(n.transcript).length : 0;
-      if (d) reason = decide(d, session, n.base, { background });
+      if (d) reason = decide(d, session, n.base, { background, onIdle: (m) => (n.env === "claude-code" ? console.log(m) : console.error(m)) });
       // the user's dashboard notes ride on a continuation the hook already decided — never a reason to continue by themselves
       if (d && reason) {
         try {

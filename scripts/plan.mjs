@@ -56,6 +56,20 @@ const pt = (d) => /^pt/i.test(String(cfgGet("language", projectRoot(d), null) ||
  * and no file overlap with a step still running — whatever stage they sit in. A stage is a view of the
  * schedule, not a barrier: a step does not wait for the slowest step of the stage before it.
  */
+/** The ids (T… steps, D… criteria) a PLAN.md step line waits for with its own `| after: …`. */
+function stepAfter(line) {
+  const m = String(line || "").match(/\|\s*(?:after|depois)\s*:\s*([^|]*)/i);
+  return m ? [...m[1].matchAll(/\b[TD]\d+(?:\.\d+)*\b/g)].map((x) => x[0]) : [];
+}
+
+function readLines(f) {
+  try {
+    return readText(f).split(/\r?\n/);
+  } catch {
+    return [];
+  }
+}
+
 export function readySteps(d, plan = parsePlan(d)) {
   let crit = [];
   try {
@@ -73,8 +87,15 @@ export function readySteps(d, plan = parsePlan(d)) {
   };
   const running = plan.tasks.filter((t) => t.status === "active");
   const out = [];
+  const raw = readLines(path.join(d, "PLAN.md"));
+  const taskDone = (id) => {
+    const t = plan.tasks.find((x) => x.id === id);
+    return !t || t.status === "done";
+  };
   for (const t of plan.tasks) {
     if (t.status !== "pending" && t.status !== "failed") continue;
+    // an `after:` written on the step line itself: step ids (T…) and/or criterion ids (D…)
+    if (!stepAfter(raw[t.line]).every((x) => (x[0] === "T" ? taskDone(x) : delivered(x)))) continue;
     const waits = crit.filter((c) => t.criteria.includes(c.id)).flatMap((c) => c.after).filter((x) => !t.criteria.includes(x));
     if (!waits.every(delivered)) continue;
     // a step that declares no files: may touch anything — it waits until nothing else runs
@@ -326,6 +347,22 @@ function handoffs(d, upd = null) {
 const STARTS = ".plan-starts.json";
 /** When `plan.mjs start` last started each step (ms), read-only. */
 export const stepStarts = (d) => starts(d);
+
+/** A `by: subagent` step with a `spawn (` entry in LOG.md naming it since it started: a subagent really did it fast. */
+function spawnedFor(d, t, since) {
+  if (!/subagent/i.test(t.by || "") || !since) return false;
+  const floor = new Date(since);
+  floor.setSeconds(0, 0);
+  floor.setMinutes(floor.getMinutes() - 1); // log stamps are minute-precise: a spawn logged just before `start` still counts
+  const idRe = new RegExp(`\\b${t.id.replace(/\./g, "\\.")}(?!\\d|\\.\\d)`);
+  for (const m of readText(path.join(d, "LOG.md")).split(/^(?=## )/m)) {
+    const h = m.match(/^## (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d) — ([^\n]*)/);
+    if (!h || !/\bspawn \(/.test(h[6])) continue;
+    if (new Date(+h[1], +h[2] - 1, +h[3], +h[4], +h[5]) < floor) continue;
+    if (idRe.test(m)) return true;
+  }
+  return false;
+}
 
 function starts(d, upd = null) {
   const f = path.join(d, STARTS);
@@ -1158,7 +1195,7 @@ function main(argv) {
             ...(dur != null ? [`- took: ${took(dur)} (start → done)`] : [])].join("\n"));
         // billing-e2e-realistic: T2.1–T2.3 were started and closed in the same minute because their work had
         // been done inside T1.2/T1.3 — the plan's timeline then says nothing about where the time went
-        if (dur != null && dur < 60_000 && !ids.slice(1).length) {
+        if (dur != null && dur < 60_000 && !ids.slice(1).length && !spawnedFor(d, t, since)) {
           console.log(`[plan] ⚠ ${id} closed ${took(dur)} after its start. If its work was done during another step, say so in --summary ` +
             `("ran during T1.2") — and next time \`plan.mjs start\` each step when its work begins, so the log times each one.`);
         }

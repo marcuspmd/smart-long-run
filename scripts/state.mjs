@@ -147,7 +147,7 @@ export function parseDone(d) {
 const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)\s*[·|—–-]\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)\s*$/i;
 // "- [ ] T2.1 Header with the co-branding (D1) | files: src/Header* | by: subagent"
 const TASK_RE = /^(?<ind>\s*)-\s*\[(?<mark>[ xX~!])\]\s*(?<id>T\d+(?:\.\d+)*)\b\s*(?<rest>.*)$/;
-const TASK_FIELDS_RE = /\s\|\s*(files|arquivos|by|por)\s*:\s*/gi;
+const TASK_FIELDS_RE = /\s\|\s*(files|arquivos|by|por|after|depois)\s*:\s*/gi;
 const TASK_MARKS = { " ": "pending", "~": "active", x: "done", "!": "failed" };
 export const PLAN_MARK = { pending: " ", active: "~", done: "x", failed: "!" };
 const PLACEHOLDER_RE = /<(?:fill|preencher|task|name|risk|how|check|step|tarefa)[^>]*>/i;
@@ -191,7 +191,7 @@ export function parsePlan(d) {
       const marks = [...tm.groups.rest.matchAll(TASK_FIELDS_RE)];
       const fields = {};
       marks.forEach((m, k) => {
-        const name = { arquivos: "files", por: "by" }[m[1].toLowerCase()] || m[1].toLowerCase();
+        const name = { arquivos: "files", por: "by", depois: "after" }[m[1].toLowerCase()] || m[1].toLowerCase();
         const end = k + 1 < marks.length ? marks[k + 1].index : tm.groups.rest.length;
         fields[name] = tm.groups.rest.slice(m.index + m[0].length, end).trim();
       });
@@ -199,7 +199,7 @@ export function parsePlan(d) {
       const crit = [...(title.match(/\(([^)]*\bD\d+[^)]*)\)\s*$/)?.[1] || "").matchAll(/D\d+/g)].map((m) => m[0]);
       const st = stageOf();
       task = { id: tm.groups.id, stage: st.n, status: TASK_MARKS[tm.groups.mark.toLowerCase()], title, criteria: crit,
-        files: listOf(fields.files, /\s*,\s*/), by: (fields.by || "").trim(), details: [], done: "", placeholder: PLACEHOLDER_RE.test(title), line: i };
+        files: listOf(fields.files, /\s*,\s*/), after: [...(fields.after || "").matchAll(/\b[TD]\d+(?:\.\d+)*\b/g)].map((m) => m[0]), by: (fields.by || "").trim(), details: [], done: "", placeholder: PLACEHOLDER_RE.test(title), line: i };
       st.tasks.push(task);
       out.tasks.push(task);
       return;

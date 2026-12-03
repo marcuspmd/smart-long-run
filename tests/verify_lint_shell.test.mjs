@@ -19,8 +19,8 @@ describe("shellPitfalls", () => {
       assert.deepEqual(shellPitfalls(c), [], c);
     }
   });
-  it("$? and $$ mid-string are flagged", () => {
-    assert.equal(shellPitfalls(`echo "code=$?;"`).length, 1);
+  it("$# and $0-$9 mid-string are flagged ($?, $$, $! are intentional, see followup_verify_lows)", () => {
+    assert.equal(shellPitfalls(`echo "n=$#;"`).length, 1);
   });
 });
 
