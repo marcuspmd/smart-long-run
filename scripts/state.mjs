@@ -5,7 +5,7 @@ import { isFile, readText } from "./lib.mjs";
 
 const CRIT_RE = /^\s*-\s*\[(?<mark>[ xX!?])\]\s*(?<id>D\d+)\b(?<rest>.*)$/;
 // fields after the criterion text: " | verify: …", " | after: D1, D3", " | files: src/a.ts, src/b/**", " | attempts: N"
-const FIELDS_RE = /\s\|\s*(verify|verificar|after|depois|files|arquivos|attempts|tentativas)\s*:\s*/gi;
+const FIELDS_RE = /\s\|\s*(verify|verificar|after|depois|files|arquivos|attempts|tentativas|repeat)\s*:\s*/gi;
 const FIELD_NAMES = { verificar: "verify", depois: "after", arquivos: "files", tentativas: "attempts" };
 const ATTEMPTS_RE = /\|\s*(?:attempts|tentativas)\s*:\s*(\d+)\s*$/i;
 const KV_RE = /^\s*([a-z_]+)\s*:\s*([^#\n]*?)\s*(?:#.*)?$/i;
@@ -105,6 +105,9 @@ function splitFields(rest) {
 const listOf = (s, sep = /[,\s]+/) => String(s || "").split(sep).map((x) => x.replace(/^`|`$/g, "").trim())
   .filter((x) => x && !/^(none|nenhum|-|—)$/i.test(x));
 
+/** `| repeat: N` — an integer 1–20; anything else is ignored. */
+const parseRepeat = (v) => (/^\d{1,2}$/.test(String(v || "").trim()) && +v >= 1 && +v <= 20 ? +v : undefined);
+
 export function parseDone(d) {
   const f = path.join(d, "DONE.md");
   const crits = [];
@@ -120,18 +123,20 @@ export function parseDone(d) {
     const { body: raw, fields } = splitFields(rest);
     const verify = fields.verify || "";
     const body = raw.replace(/^[ —-]+|[ —-]+$/g, "");
+    const repeat = parseRepeat(fields.repeat);
     crits.push({
       id: m.groups.id,
       section,
       after: listOf(fields.after).map((x) => x.toUpperCase()).filter((x) => /^D\d+$/.test(x)),
       files: listOf(fields.files, /\s*,\s*/),
+      repeat,
       status: MARKS[m.groups.mark.toLowerCase()],
       attempts: a ? parseInt(a[1], 10) : 0,
       provisional: /\((provisional|provisório|provisorio)\)/i.test(rest),
       text: body,
       verify,
       command: verifyCommand(verify),
-      hash: criterionHash(body, verify),
+      hash: criterionHash(body, repeat ? `${verify} | repeat: ${repeat}` : verify), // repeat is part of the contract: dropping it must be seen
     });
   }
   return crits;

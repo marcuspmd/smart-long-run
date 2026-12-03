@@ -11,7 +11,7 @@ started: {{DATE}}
 budget_time: {{BUDGET_TIME}}         # active time limit ("90m", "3h") | none (explicit choice) — confirmed at the gate
 budget_tokens: {{BUDGET_TOKENS}}       # token limit ("500k", "5M") | none — uncached input + output + cache writes
 budget_since:             # set when a PAUSED run is resumed with a new budget (empty = started)
-stop_reason: none         # none | time_limit | token_limit
+stop_reason: none         # none | time_limit | token_limit | user
 updated: {{DATE}}
 
 ## In progress

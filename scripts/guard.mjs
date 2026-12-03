@@ -5,7 +5,7 @@
  * Usage:
  *   node guard.mjs seal  [dir] [--force --reason "..."]   record the contract and the baseline (at the gate)
  *   node guard.mjs check [dir] [--json | --markdown]      exit 0 = clean, 3 = blocking violations
- *   node guard.mjs ack   [dir] <violation id> --reason "..."
+ *   node guard.mjs ack   [dir] <violation id…> | --all-protected --reason "..."
  *
  * `seal` writes <state dir>/contract.lock.json: a hash of REQUEST.md (above "## Addendum"), a hash
  * of every criterion's text + verify method, and a baseline of the project — the git HEAD, or a
@@ -35,6 +35,7 @@ import path from "node:path";
 import { get as cfgGet, projectRoot, resolvePath } from "./config_get.mjs";
 import { fmtLocal, isDir, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
 import { parseDone, parseState } from "./state.mjs";
+import { specEnv } from "./verify.mjs";
 import { loadMeta } from "./session.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { readRounds } from "./verification.mjs";
@@ -55,7 +56,7 @@ const SKIP_RE = new RegExp([
   String.raw`#\[ignore\]`,
   String.raw`markTest(?:Skipped|Incomplete)\(`,
 ].join("|"));
-const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified", "rejected", "unreviewed"]);
+const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified", "rejected", "unreviewed", "env-changed"]);
 
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const fileSha = (f) => {
@@ -171,6 +172,12 @@ function requestSha(d) {
   return sha((i >= 0 ? text.slice(0, i) : text).replace(/\s+$/g, "")).slice(0, 16);
 }
 
+/** Hash of the SPEC.md "## Environment" lines (null when there are none). */
+function envSha(d) {
+  const e = specEnv(d);
+  return e.length ? sha(e.map(([k, v]) => `${k}=${v}`).join("\n")).slice(0, 16) : null;
+}
+
 function appendLog(d, title, body = "") {
   const f = path.join(d, "LOG.md");
   if (!isFile(f)) return;
@@ -203,6 +210,7 @@ export function seal(d, { force = false, reason = "" } = {}) {
     sealed_at: isoLocal(),
     gate: state.gate || "?",
     request_sha: requestSha(d),
+    env_sha: envSha(d),
     criteria,
     protected: globs,
     baseline: baseline(root, stateBase(d, root), globs),
@@ -407,6 +415,9 @@ export function check(d) {
   if (lock.request_sha && requestSha(d) !== lock.request_sha) {
     found.push({ id: "request_changed", kind: "request_changed", detail: "REQUEST.md changed above \"## Addendum\" after the gate" });
   }
+  if ("env_sha" in lock && envSha(d) !== lock.env_sha) {
+    found.push({ id: "env-changed", kind: "env-changed", detail: "SPEC.md \"## Environment\" changed after the gate (it defines the environment of every verify command)" });
+  }
   const crits = parseDone(d);
   const byId = new Map(crits.map((c) => [c.id, c]));
   for (const [id, sealed] of Object.entries(lock.criteria || {})) {
@@ -481,6 +492,28 @@ export function ack(d, id, reason) {
   return { ok: true };
 }
 
+/** Acknowledge several findings at once: validated together (any bad id → nothing written), ONE log entry. */
+export function ackMany(d, ids, reason) {
+  d = resolvePath(d);
+  ids = [...new Set((ids || []).filter(Boolean))];
+  if (!ids.length) return { ok: false, error: "no finding ids given" };
+  if (ids.length === 1) return ack(d, ids[0], reason);
+  const lock = readLock(d);
+  if (!lock) return { ok: false, error: "the contract is not sealed" };
+  if (!reason || !reason.trim()) return { ok: false, error: "--reason is required" };
+  const found = new Map(check(d).violations.map((x) => [x.id, x]));
+  for (const id of ids) {
+    const v = found.get(id);
+    if (!v) return { ok: false, error: `no current finding '${id}' (nothing acknowledged)` };
+    if (!v.ackable) return { ok: false, error: `'${id}' cannot be acknowledged: fix it (contract changes go through the user; unverified criteria through verify.mjs) (nothing acknowledged)` };
+  }
+  const at = isoLocal();
+  lock.acks = [...(lock.acks || []).filter((a) => !ids.includes(a.id)), ...ids.map((id) => ({ id, reason: reason.trim(), at }))];
+  fs.writeFileSync(path.join(d, LOCK_FILE), JSON.stringify(lock, null, 1), "utf8");
+  appendLog(d, `integrity ack: ${ids.length} findings`, `Reason: ${reason.trim()}\n${ids.map((id) => `- ${id}`).join("\n")}`);
+  return { ok: true, ids };
+}
+
 // ---------- output ----------
 
 /** One line for status.mjs / the stop hook. */
@@ -547,6 +580,7 @@ function main(argv) {
     ({ opts: a, positionals: pos } = parseArgs(rest, {
       "--force": { name: "force", type: "bool" },
       "--reason": { name: "reason", type: "string", default: "" },
+      "--all-protected": { name: "allProtected", type: "bool" },
       "--json": { name: "json", type: "bool" },
       "--markdown": { name: "markdown", type: "bool" },
     }));
@@ -556,11 +590,16 @@ function main(argv) {
   }
   if (!["seal", "check", "ack"].includes(action)) {
     console.log("usage: node guard.mjs seal [dir] [--force --reason \"...\"]\n" +
-      "       node guard.mjs check [dir] [--json | --markdown]\n       node guard.mjs ack [dir] <violation id> --reason \"...\"");
+      "       node guard.mjs check [dir] [--json | --markdown]\n       node guard.mjs ack [dir] <violation id…> | --all-protected --reason \"...\"");
     return 1;
   }
-  // ack: the last positional is the finding id; an optional first one is the state dir
-  const id = action === "ack" ? pos.pop() : null;
+  // ack: every positional is a finding id, except an optional first one that is a directory (the state dir)
+  let ids = [];
+  if (action === "ack") {
+    const dirArg = pos.length && isDir(pos[0]) ? pos.shift() : null;
+    ids = pos;
+    pos = dirArg ? [dirArg] : [];
+  }
   const d = findStateDir(pos[0] || process.cwd());
   if (!d || !isDir(d)) {
     console.log("no long-run state (.longrun/…/STATE.md) here or above");
@@ -586,16 +625,24 @@ function main(argv) {
     return 0;
   }
   if (action === "ack") {
-    if (!id) {
-      console.error("guard.mjs: ack needs a violation id (see `guard.mjs check`)");
+    if (a.allProtected) {
+      // only the ones still blocking: re-acking would overwrite the earlier, specific reasons
+      ids = [...new Set([...ids, ...check(d).violations.filter((v) => v.ackable && !v.acked && v.id.startsWith("protected:")).map((v) => v.id)])];
+      if (!ids.length) {
+        console.log("[guard] nothing to acknowledge — no unacknowledged protected: findings");
+        return 0;
+      }
+    }
+    if (!ids.length) {
+      console.error("guard.mjs: ack needs a violation id (see `guard.mjs check`) or --all-protected");
       return 2;
     }
-    const r = ack(d, id, a.reason);
+    const r = ackMany(d, ids, a.reason);
     if (!r.ok) {
       console.error(`[guard] ${r.error}`);
       return 1;
     }
-    console.log(`[guard] acknowledged ${id} — it stays in the report with its reason`);
+    console.log(`[guard] acknowledged ${ids.length === 1 ? ids[0] : ids.length + " findings"} — they stay in the report with their reason`);
     return 0;
   }
   const r = check(d);

@@ -5,6 +5,7 @@ import * as guard from "./guard.mjs";
 import { isFile, readText } from "./lib.mjs";
 import { progress } from "./plan.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
+import { readRounds, sinceReopen } from "./verification.mjs";
 
 function planDone(d) {
   const f = path.join(d, "PLAN.md");
@@ -46,6 +47,18 @@ function roundCounts(d) {
   return { regular, early };
 }
 
+/** { followup, round_since_followup } — regular rounds since the last follow-up (same rule as budgetLines), or nulls. */
+function followupRounds(d) {
+  try {
+    const reopen = sinceReopen(d);
+    if (!reopen) return { followup: null, round_since_followup: null };
+    const n = readRounds(d).filter((x) => !x.early && Date.parse(x.at) >= reopen.ms).length;
+    return { followup: reopen.n, round_since_followup: n };
+  } catch {
+    return { followup: null, round_since_followup: null }; // additive: never break status / the hook
+  }
+}
+
 export function summarize(d, u = null) {
   const state = parseState(d);
   let stuckAt = parseInt(cfgGet("limits.max_failures_per_criterion", projectRoot(d), null) || 3, 10);
@@ -62,6 +75,7 @@ export function summarize(d, u = null) {
     // counted from the rounds themselves: a STATE.md written by an older version counted the early ones too
     verification_round: roundCounts(d)?.regular ?? (state.verification_round || "?"),
     early_rounds: roundCounts(d)?.early || 0,
+    ...followupRounds(d),
     max_rounds: state.max_rounds || "?",
     gate: state.gate || "?",
     criteria: counts,

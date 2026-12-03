@@ -73,7 +73,7 @@ bash {baseDir}/scripts/install-hook.sh --uninstall [--env …] [--user]
 
 Codex loads `.codex/hooks.json` only in a **trusted** project (otherwise use `--user`), and may ask to review a new hook in `/hooks` before it runs — approve it there. Versions before hooks became stable need `[features] codex_hooks = true` in `~/.codex/config.toml`.
 
-It merges into the existing file, replaces an older smart-long-run entry (including the pre-1.3 `status.mjs --hook`) and never touches other hooks. Without a run owned by the stopping session it does nothing, so it is safe to leave on. Ask the user before installing — it is their agent's configuration.
+`new-run.sh` completes missing companion hooks (PreToolUse guard, spawn hook, prompt and inbox hooks) when the Stop hook is already installed in the same scope; the user scope (`--user`) is never touched by it. It merges into the existing file, replaces an older smart-long-run entry (including the pre-1.3 `status.mjs --hook`) and never touches other hooks. Without a run owned by the stopping session it does nothing, so it is safe to leave on. Ask the user before installing — it is their agent's configuration.
 
 ---
 

@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "smart-code-review": {
+      "commit": "2936ba45458e82ea8bdb69b7e8c9f19d44e9bfc8",
+      "computedHash": "80c9081ed188b3e7a1aede3b1a2ff66df8bb7bc88f582dce2ba43d4c5ec077c7",
+      "skillPath": "SKILL.md",
+      "source": "marcuspmd/smart-code-review",
+      "sourceType": "github"
+    },
+    "smart-plan-review": {
+      "commit": "d29cfa3f16136727f12015a30ef0cc7862dde689",
+      "computedHash": "c913259a4f1c66ee4a16364138203cb92b4bd3e6b043e6e63f1953dae62b669c",
+      "skillPath": "SKILL.md",
+      "source": "marcuspmd/smart-plan-review",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

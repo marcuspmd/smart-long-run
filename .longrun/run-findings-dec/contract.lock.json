@@ -1,0 +1,106 @@
+{
+ "version": 1,
+ "sealed_at": "2026-12-03T19:09:26-03:00",
+ "gate": "approved",
+ "request_sha": "8162dca9753527ab",
+ "criteria": {
+  "D1": {
+   "hash": "618bfc5f7fbc9c9f",
+   "provisional": false
+  },
+  "D2": {
+   "hash": "690c19d38355ab3f",
+   "provisional": false
+  },
+  "D3": {
+   "hash": "2f220fd33ccf57a3",
+   "provisional": false
+  },
+  "D4": {
+   "hash": "5292f43d96a7a169",
+   "provisional": false
+  },
+  "D5": {
+   "hash": "0c269e1686542931",
+   "provisional": false
+  },
+  "D6": {
+   "hash": "0b879b63d2592365",
+   "provisional": false
+  },
+  "D7": {
+   "hash": "7db2e90bf9f508c8",
+   "provisional": false
+  },
+  "D8": {
+   "hash": "143209e2db080cfc",
+   "provisional": false
+  },
+  "D9": {
+   "hash": "8d1503eae281c3b7",
+   "provisional": false
+  },
+  "D10": {
+   "hash": "13aeedcd23dd937a",
+   "provisional": false
+  },
+  "D11": {
+   "hash": "442a20495dc5bae8",
+   "provisional": false
+  },
+  "D12": {
+   "hash": "0f818088af5c23dd",
+   "provisional": false
+  },
+  "D13": {
+   "hash": "feef3c377b91dab8",
+   "provisional": false
+  },
+  "D14": {
+   "hash": "2bfef380abfd2994",
+   "provisional": false
+  },
+  "D15": {
+   "hash": "cfcccd40552dd859",
+   "provisional": false
+  },
+  "D16": {
+   "hash": "3b5a735f9e2e15f3",
+   "provisional": false
+  },
+  "D19": {
+   "hash": "a311ea26f8a4e43a",
+   "provisional": false
+  },
+  "D17": {
+   "hash": "20b6c93a6bfb8506",
+   "provisional": false
+  },
+  "D18": {
+   "hash": "b60f4fb3fec303d8",
+   "provisional": false
+  }
+ },
+ "protected": [
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/test_*.*",
+  "**/*Test.*",
+  "**/*Tests.*",
+  "**/tests/**",
+  "**/test/**",
+  "**/__tests__/**",
+  "**/spec/**"
+ ],
+ "baseline": {
+  "kind": "git",
+  "head": "664613ab30d36f241d66af4554d5919a8e0bd2f5",
+  "dirty": {},
+  "before": {
+   "skills-lock.json": "c5517b38822f7683"
+  }
+ },
+ "acks": [],
+ "reseals": []
+}

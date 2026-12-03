@@ -66,10 +66,33 @@ const INDEX = "rounds.jsonl";
 const PENDING = "pending.json"; // written by `scope`: when the verifier began, so changes made meanwhile count for the next round
 
 /** Remember that a round starts now (CLI `scope`). */
-export function markPending(d, early = false) {
+export function markPending(d, early = false, judge = null) {
   const dir = path.join(d, VERIFICATION_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, PENDING), JSON.stringify({ started: isoLocal(), early }) + "\n", "utf8");
+  fs.writeFileSync(path.join(dir, PENDING), JSON.stringify({ started: isoLocal(), early, ...(judge ? { judge } : {}) }) + "\n", "utf8");
+}
+
+/**
+ * What the verifier ran through `verify.mjs --verifier` since the round opened (pending.started; else since the
+ * last round). N = every execution, M = distinct criteria, x = criteria whose latest run passed:
+ * "verifier ran 22 command(s) on 22 criteria: 21/22 passed (latest run each)". null when it ran nothing.
+ */
+export function verifierRuns(d, pend, rounds = readRounds(d)) {
+  const since = Date.parse(pend?.started || rounds.at(-1)?.at || "") || 0;
+  const latest = new Map();
+  let n = 0;
+  const f = path.join(d, "evidence.jsonl");
+  if (!isFile(f)) return null;
+  for (const line of readText(f).split("\n")) {
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (!e || e.by !== "verifier" || !e.id || (Date.parse(e.at) || 0) < since) continue;
+    n++;
+    latest.set(e.id, e.exit === 0);
+  }
+  if (!n) return null;
+  const ok = [...latest.values()].filter(Boolean).length;
+  return `verifier ran ${n} command(s) on ${latest.size} criteria: ${ok}/${latest.size} passed (latest run each)`;
 }
 
 function readPending(d, early) {
@@ -155,7 +178,7 @@ export function roundText(d, round) {
 }
 
 // the agents' own folders (skills, hooks, memory): never part of what a criterion delivers
-const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\//;
+const TOOLING = /^(\.agents|\.ai|\.claude|\.gemini|\.codex)\/|^(test-results|coverage|playwright-report)\//;
 
 /** project path → criteria of the steps whose `plan.mjs done` record lists it (LOG.md). */
 export function builtBy(d) {
@@ -205,6 +228,17 @@ export function scope(d, { full = false, early = false } = {}) {
   return { full: false, round, judge, carry, changed, why: "incremental" };
 }
 
+/** A path under the run's own state dir (.longrun/…), relative to the project root. */
+function inState(d, f) {
+  let rel;
+  try {
+    rel = path.relative(fs.realpathSync(projectRoot(d)), fs.realpathSync(d)).split(path.sep)[0];
+  } catch {
+    return false;
+  }
+  return !!rel && rel !== ".." && (f === rel || f.startsWith(`${rel}/`));
+}
+
 /** Files changed since a round began (or since the gate), split into the criteria that own them and orphans. */
 function changes(d, crits, last) {
   const since = last ? Date.parse(last.started || last.at) || 0 : 0;
@@ -215,7 +249,7 @@ function changes(d, crits, last) {
     } catch {
       return true;
     }
-  }).map((f) => f.path).filter((f) => !TOOLING.test(f));
+  }).map((f) => f.path).filter((f) => !TOOLING.test(f) && !inState(d, f));
   const owned = (f) => crits.some((c) => c.files.some((g) => globRe(g).test(f)));
   // a file outside every `files:` glob still belongs to the criteria of the step that built it (LOG.md "step done")
   const built = builtBy(d);
@@ -371,6 +405,19 @@ function applyToState(d, rec) {
   fs.writeFileSync(f, t, "utf8");
 }
 
+/** The last "follow-up N — reopened" entry of LOG.md: {n, ms} (title time is local, minute precision), or null. */
+export function sinceReopen(d) {
+  const f = path.join(d, "LOG.md");
+  if (!isFile(f)) return null;
+  let last = null;
+  const re = /^##\s+(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})\s+—\s+follow-up\s+(\d+)\s+—\s+(?:reopened|opened|reaberto)/i;
+  for (const line of readText(f).split("\n")) {
+    const m = re.exec(line);
+    if (m) last = { n: +m[6], ms: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() };
+  }
+  return last;
+}
+
 /**
  * Where the run stands after a round: the regular rounds used against max_rounds (early rounds never count —
  * essenzza-erp: 10 early REJECTED rounds were read as 10 of the 5 allowed and the limit had to be raised to 30),
@@ -379,17 +426,22 @@ function applyToState(d, rec) {
  */
 export function budgetLines(d, rec, failed = rec.failed || []) {
   const rounds = readRounds(d);
-  const regular = rounds.filter((x) => !x.early).length;
-  const early = rounds.length - regular;
+  const total = rounds.filter((x) => !x.early).length;
+  const reopen = sinceReopen(d);
+  // LOG titles have minute precision: a round in the reopening minute counts as after it
+  const regular = reopen
+    ? rounds.filter((x) => !x.early && Date.parse(x.at) >= reopen.ms).length
+    : total;
+  const early = rounds.length - total;
   const max = parseInt(String(parseState(d).max_rounds ?? ""), 10) || 5;
   const stuckAt = parseInt(String(cfgGet("limits.max_failures_per_criterion", projectRoot(d), 3) ?? 3), 10) || 3;
   const out = [];
   if (failed.length) out.push(`  DONE.md: ${failed.join(", ")} → [!]` + (rec.early ? " — fix them while executing; the final round re-judges them" : "; STATE.md: phase rework"));
   out.push(rec.early
     ? `  limit: early rounds never count toward max_rounds — regular rounds used ${regular}/${max} (${early} early so far)`
-    : `  limit: regular round ${regular}/${max}${early ? ` (+${early} early, not counted)` : ""}`);
+    : `  limit: regular round ${regular}/${max}${reopen ? ` since follow-up ${reopen.n} (run total ${total})` : ""}${early ? ` (+${early} early, not counted)` : ""}`);
   if (!rec.early && rec.final !== "APPROVED" && regular >= max) {
-    out.push(`  ⛔ round limit reached (${regular}/${max} regular rounds): status BLOCKED — report what is still [!]; the user may raise limits.max_verification_rounds`);
+    out.push(`  ⛔ round limit reached (${regular}/${max} regular rounds${reopen ? ` since follow-up ${reopen.n}; run total ${total}` : ""}): status BLOCKED — report what is still [!]; the user may raise limits.max_verification_rounds`);
   }
   for (const id of failed) {
     const hits = rounds.filter((x) => (x.failed || []).includes(id)).map((x) => x.round);
@@ -532,7 +584,8 @@ export function answerFor(given, own, { by = "verifier" } = {}) {
 export function record(d, text, { by = "verifier", model = "", early = false, deviation = "", subagent = null, source = "" } = {}) {
   const dir = path.join(d, VERIFICATION_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  const round = (readRounds(d).at(-1)?.round || 0) + 1;
+  const prior = readRounds(d);
+  const round = (prior.at(-1)?.round || 0) + 1;
   const sc = scope(d, { early });
   const pend = readPending(d, early);
   const parsed = parseVerdict(text);
@@ -550,7 +603,9 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   const verdicts = Object.fromEntries(parsed.criteria.map((c) => [c.id, c.verdict]));
   const carried = {};
   for (const c of sc.carry) if (!(c.id in verdicts)) { verdicts[c.id] = "PASSED"; carried[c.id] = c.from; }
-  const missing = sc.judge.map((j) => j.id).filter((id) => !(id in verdicts));
+  // the scope frozen when the round opened (pending.judge) wins: criteria delivered meanwhile were never asked
+  const asked = Array.isArray(pend?.judge) ? pend.judge : sc.judge.map((j) => j.id);
+  const missing = asked.filter((id) => !(id in verdicts));
   // a regular round that leaves criteria of its scope unjudged does not approve the run
   if (!early && missing.length && parsed.final === "APPROVED") parsed.final = "INCOMPLETE";
   const rec = {
@@ -573,6 +628,8 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   const body = [`By: ${by}${model ? ` (${model})` : ""}${subagent ? ` · confirmed: ${subagent.provider} ${subagent.id.slice(0, 8)}` : ""}` +
     `${source === "transcript" ? " · answer read from its transcript" : ""} · ${parsed.criteria.length} criteria judged` +
     (Object.keys(carried).length ? ` · ${Object.keys(carried).length} carried over` : "") + ` · full answer: ${rec.file}`];
+  const ran = verifierRuns(d, pend, prior);
+  if (ran) body.push(`- ${ran}`);
   if (missing.length) body.push(`- not judged although in scope: ${missing.join(", ")}`);
   for (const c of parsed.criteria) if (c.verdict !== "PASSED") body.push(`- ${c.id}: ${c.verdict.replace("_", " ")} — ${c.evidence.slice(0, 400)}`);
   appendLog(d, `${early ? "early " : ""}verification round ${round} — ${rec.final}${rec.failed.length ? ` (${rec.failed.join(", ")})` : ""}`, body.join("\n"));
@@ -619,7 +676,7 @@ function main(argv) {
   if (action === "scope") {
     const s = scope(d, { full: a.full, early: a.early });
     if (!a.early) s.review = pendingReview(d);
-    if (s.judge.length) markPending(d, !!a.early);
+    if (s.judge.length) markPending(d, !!a.early, s.judge.map((j) => j.id));
     // a regular round starts: its time is verification, not the rework that came before (e2e-flows and
     // all-tests-green logged round 2's verifier as 10–27 min of "rework" — STATE stayed at the rejected round's phase)
     if (s.judge.length && !a.early) setPhase(d, "verification");

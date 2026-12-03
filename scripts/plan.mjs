@@ -378,6 +378,27 @@ function setMark(line, status, by) {
   return l;
 }
 
+/** Marks the pending steps among `ids` as started (`[~]`, by: `by`, start time recorded); active/done ones are left alone. Returns the ids marked. */
+export function markStarted(d, ids, by = "subagent") {
+  const plan = parsePlan(d);
+  // the post_plan review comes before the first step: a spawn must not skip what `plan.mjs start` enforces
+  if (plan.tasks.every((t) => t.status === "pending") && hookPending(d, "post_plan")) return [];
+  const marked = [];
+  for (const id of ids) {
+    const t = plan.tasks.find((x) => x.id === id);
+    if (!t || t.status !== "pending") continue;
+    editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
+    marked.push(id);
+  }
+  if (marked.length) {
+    starts(d, Object.fromEntries(marked.map((id) => [id, Date.now()])));
+    try {
+      syncState(d);
+    } catch { /* STATE.md follows at the next plan.mjs call */ }
+  }
+  return marked;
+}
+
 /** Keep STATE.md's "In progress" / "Next step" on the plan's real position. */
 function syncState(d) {
   const p = progress(d);
@@ -472,7 +493,8 @@ export function changedFiles(d) {
     }
     return now === before[f.path];
   };
-  return [...out.values()].filter((f) => !f.path.startsWith(stateRel + "/") && !untouched(f)).sort((a, b) => a.path.localeCompare(b.path));
+  const SKILL_DIRS = [".agents/skills/", ".claude/skills/", ".codex/skills/", ".gemini/skills/"]; // vendored skill, not this run's work
+  return [...out.values()].filter((f) => !f.path.startsWith(stateRel + "/") && !SKILL_DIRS.some((x) => f.path.startsWith(x)) && !untouched(f)).sort((a, b) => a.path.localeCompare(b.path));
 }
 
 const IGNORE = new Set([".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", ".next", "__pycache__", ".longrun", ".ai", ".claude", ".agents", ".gemini", ".codex"]);
@@ -997,7 +1019,14 @@ function main(argv) {
         editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
         // a deviation excuses doing a parallel step in the main session; a step that runs alone needs none
         if (a.deviation && /^main/i.test(by) && parallel) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
-        else if (skipped.includes(id)) appendLog(d, `context handoff skipped: ${id} in the main session`, `- why: ${a.deviation}`);
+        else if (skipped.includes(id)) {
+          // the same reason once per run: every later step would repeat it (D11)
+          const why = `- why: ${String(a.deviation).trim()}`;
+          const seen = (readText(path.join(d, "LOG.md")).split(/^## /m).slice(1))
+            .some((e) => /^[^\n]*context handoff skipped:/.test(e) && e.split(/\r?\n/).slice(1).some((l) => l.trim() === why));
+          if (seen) console.log(`[plan] context handoff skipped again for ${id} (same reason as before, not logged)`);
+          else appendLog(d, `context handoff skipped: ${id} in the main session`, why);
+        }
         else if (a.deviation) console.log(`[plan] ${id} runs alone (sequential): it needs no deviation — --deviation ignored, nothing logged`);
       }
       starts(d, Object.fromEntries(newIds.map((id) => [id, Date.now()])));

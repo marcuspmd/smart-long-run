@@ -83,6 +83,13 @@ APPROVED | REJECTED (<failed criteria>)
 - Disagreement (you marked `[x]`, it says FAILED): the criterion becomes `[!]` until you reproduce and understand the difference. If after investigating you have clear evidence it was wrong (e.g. ran the command in the wrong folder), log it with the evidence and mark `[x]`.
 - NOT VERIFIABLE: the problem is the criterion, not the work. Rewrite the *method* (not the criterion) and log it; if the criterion itself cannot be verified, it becomes `[?]` for the user.
 
+## Integrity findings and the report
+
+- `guard.mjs ack [dir] <id…> --reason "…"` acknowledges one or more `protected:` / `skip:` findings with one LOG entry; `--all-protected --reason "…"` takes every `protected:` finding not yet acknowledged (the usual case when a requirement rewrote many tests). Contract changes, `env-changed` and unverified criteria cannot be acknowledged.
+- The verifier's own `verify.mjs --verifier` runs are not logged one by one (a LOG entry is written only when something failed): the round's LOG entry summarizes them (real run: a round wrote 30 near-identical entries).
+- `report.mjs` adds a "⚠ Not judged by an independent round" section for criteria that no recorded round judged (including a run paused by the user before its round). Its changed-files list leaves out the agents' skill folders (`.agents/`, `.claude/`, `.codex/`, `.gemini/` `skills/`), and the verification scope ignores the state dir, those skill dirs and generated output (`test-results/`, `coverage/`, `playwright-report/`).
+- A second verifier spawned in the same round is logged as "second verifier for round N".
+
 ## Without subagents
 
 Only where no subagent can be started. Claude Code, Antigravity and Codex have a spawn tool, and so does any agent whose run already shows a subagent in its transcripts (Gemini CLI, others): there `record --by self-check` is refused (exit 3) and a self-check closing round holds `DONE`, unless `--deviation "why"` says spawning is impossible here (no spawn tool in this session, spawning denied or failing — "faster" or "small" is refused). The deviation is logged and shown in the report; the dashboard and `REPORT.md` label such a round "self-check", never "verifier". `verification.independent_verifier: false` in the config turns the rule off.

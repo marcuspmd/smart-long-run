@@ -49,7 +49,9 @@ function printHuman(s) {
   const c = s.criteria;
   console.log(`smart-long-run: ${s.dir}` + (s.run ? `  (run: ${s.run})` : ""));
   console.log(`  phase: ${s.phase}  |  status: ${s.status}  |  mode: ${s.mode}  |  gate: ${s.gate}  |  ` +
-    `round ${s.verification_round}/${s.max_rounds}${s.early_rounds ? ` (+${s.early_rounds} early, not counted)` : ""}`);
+    (s.followup != null
+      ? `round ${s.round_since_followup}/${s.max_rounds} since follow-up ${s.followup} (run total ${s.verification_round})`
+      : `round ${s.verification_round}/${s.max_rounds}`) + `${s.early_rounds ? ` (+${s.early_rounds} early, not counted)` : ""}`);
   const pl = progressLine(s.plan);
   if (pl) console.log(`  plan: ${pl}  (plan.mjs)`);
   console.log(`  criteria: ${c.passed}/${s.total} passed, ${c.failed} failed, ${c.pending} pending, ${c.disputed} disputed`);
@@ -71,7 +73,7 @@ function printHuman(s) {
   if (s.in_progress) console.log(`  in progress: ${s.in_progress.slice(0, 200)}`);
   if (s.next_step) console.log(`  next step: ${s.next_step.slice(0, 200)}`);
   if (s.status === "PAUSED" && !["", "none"].includes(s.stop_reason)) {
-    console.log(`  paused: ${s.stop_reason} — resume with a new budget (see SKILL.md, phase 0)`);
+    console.log(s.stop_reason === "user" ? "  paused by the user — resume when they say so" : `  paused: ${s.stop_reason} — resume with a new budget (see SKILL.md, phase 0)`);
   }
   if (s.integrity) console.log(`  integrity: ${guard.summaryLine(s.integrity)}`);
   if (s.usage) console.log(`  usage: ${usage.statusLine(s.usage)}`);

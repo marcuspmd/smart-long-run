@@ -1,0 +1,60 @@
+{
+ "sessions": [
+  {
+   "id": "13e27c9b-0431-493a-8ad9-a205a2987c7b",
+   "provider": "claude",
+   "registered": "2026-12-03T19:06:44-03:00",
+   "transcript": "/Users/marcusp/.claude/projects/-Users-marcusp-Documents-projetos-smart-long-run/13e27c9b-0431-493a-8ad9-a205a2987c7b.jsonl"
+  }
+ ],
+ "phases": [
+  {
+   "phase": "contract",
+   "at": "2026-12-03T19:06:44-03:00",
+   "tokens": 6559,
+   "active_s": 1.3
+  },
+  {
+   "phase": "execution",
+   "at": "2026-12-03T19:11:08-03:00",
+   "tokens": 69675,
+   "active_s": 265.9
+  },
+  {
+   "phase": "verification",
+   "at": "2026-12-03T19:18:38-03:00",
+   "tokens": 1177463,
+   "active_s": 715.1
+  },
+  {
+   "phase": "rework",
+   "at": "2026-12-03T19:37:37-03:00",
+   "tokens": 1969160,
+   "active_s": 1854.4
+  },
+  {
+   "phase": "verification",
+   "at": "2026-12-03T19:38:14-03:00",
+   "tokens": 2015111,
+   "active_s": 1891.1
+  },
+  {
+   "phase": "rework",
+   "at": "2026-12-03T19:40:33-03:00",
+   "tokens": 2081571,
+   "active_s": 2030.6
+  },
+  {
+   "phase": "verification",
+   "at": "2026-12-03T19:41:09-03:00",
+   "tokens": 2126412,
+   "active_s": 2066.2
+  },
+  {
+   "phase": "report",
+   "at": "2026-12-03T19:44:22-03:00",
+   "tokens": 2184143,
+   "active_s": 2259.9
+  }
+ ]
+}

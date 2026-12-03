@@ -39,7 +39,7 @@ started: 2026-11-15 13:05
 budget_time: 3h           # "90m", "3h", "1h30m" | none
 budget_tokens: 5M         # "500k", "5M" | none — uncached input + output + cache writes
 budget_since:             # set when a PAUSED run resumes with a new budget (empty = started)
-stop_reason: none         # none | time_limit | token_limit
+stop_reason: none         # none | time_limit | token_limit | user
 updated: 2026-11-15 14:32
 
 ## In progress
@@ -51,7 +51,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 
 `WAITING_USER` only during the gate or an irreversible decision; the stop hook lets the agent stop in that status.
 `gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook). A manual `guard.mjs seal` before that is refused (exit 3): record the approval first. A lock sealed early by an older version gets `gate`, `gate_was` and `gate_at` filled in when the gate closes.
-`PAUSED` only when the budget ran out (`stop_reason` says which); it is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
+`PAUSED` when the budget ran out or the user asked to stop; `stop_reason` says which (`time_limit` | `token_limit` | `user` — paused at the user's request, so the report shows it as a pause, not a failure). It is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
 
 ## PLAN.md — stages and steps
 
@@ -80,6 +80,18 @@ Drafted by `plan.mjs draft` from the `after:` / `files:` of DONE.md, then detail
 - Progress = steps done / total. `plan.mjs start` and `done` also rewrite `STATE.md` "In progress" / "Next step" (stage n/m, %, the steps running) and log `step started` / `step done` with what was built, the files (from git, filtered by the step's `files:`) and how long it took (`took:`). The first `start` logs `plan final` (the stages and steps as filled in, not the drafted skeleton) and snapshots the phase change for usage at once, so the time per phase is right even when the whole execution runs in one turn.
 - Warnings while the run plans or executes (`status.mjs`, `usage.mjs --check`, stop hook): no plan, template, steps still `<fill…>`, a parallel stage whose steps ran `by: main`, a criterion whose `files:` covers ≥ 3 others, a fully serial schedule.
 
+## SPEC.md — `## Environment`
+
+Optional section (`## Ambiente` in a Portuguese run). Lines of the form `NAME=value` (optionally after `- `, optionally in backticks) are exported before **every** command `verify.mjs` runs — the same for the main session and the verifier. The value must be a single shell word: quote values with spaces (`X="a b"`). Other lines are not run, and `verify.mjs --lint` reports them as `ENV BROKEN` (it also checks the prefix and command); a failure caused by the Environment says "fix SPEC.md Environment". Example:
+
+```markdown
+## Environment
+- `DATABASE_URL=postgres://localhost/test`
+- `APP_NAME="my app"`
+```
+
+It is sealed with the contract (`env_sha` in `contract.lock.json`): changing it after the gate is the `env-changed` finding, which cannot be acknowledged — a different environment can turn a failing check green, so it goes through the user (`guard.mjs seal --force --reason`).
+
 ## DONE.md — criterion line format
 
 ```
@@ -90,8 +102,9 @@ Drafted by `plan.mjs draft` from the `after:` / `files:` of DONE.md, then detail
 - A criterion written without a gate carries `(provisional)` right after the id: `- [ ] D3 (provisional) (R2) — ...`.
 - `attempts` = number of verification rounds in which the criterion **failed** (passed first time = 0). `status.mjs` flags it as stuck at `limits.max_failures_per_criterion`.
 - A `|` inside the criterion text is fine (e.g. a shell pipe); the fields start at ` | verify:` and ` | attempts:`.
+- `| repeat: N` (1–20, before `attempts:`; part of the criterion fingerprint — removing or lowering it after the gate is a `criterion_changed` finding) on a command criterion: `verify.mjs` runs the command N times and it passes only when all N pass (N/N); the record keeps `runs` and `passed`. For flaky-prone checks (e2e, concurrency) — one green run is not evidence there (real run: a test that passed 1 of 3).
 - Optional scheduling fields, between `verify:` and `attempts:` (which stays last): `| after: D3, D5` (needs their work first) and `| files: src/x/**, src/y.ts` (what its work touches). `scripts/waves.mjs` reads them to say what is ready and what can run in parallel (`references/parallel.md`). They are not part of the contract: changing them after the gate is not a `criterion_changed`.
-- **`verify:` that starts with a backticked command is machine-checkable**: `` verify: `npm test` exits 0 `` — `scripts/verify.mjs` runs exactly that command from the project root and it passes on exit code 0 (write the command so that success is exit 0: `! grep -rq TODO src`, not "prints nothing"). A `[x]` on such a criterion is only accepted by `guard.mjs check` when its latest record passed. A `verify:` that starts with words ("open README.md and run the example", "measure …") is a manual check — yours and the independent verifier's.
+- **`verify:` that starts with a backticked command is machine-checkable**: `` verify: `npm test` exits 0 `` — `scripts/verify.mjs` runs exactly that command from the project root and it passes on exit code 0 (write the command so that success is exit 0: `! grep -rq TODO src`, not "prints nothing"). A `[x]` on such a criterion is only accepted by `guard.mjs check` when its latest record passed. A command that exits 0 but ran no test (pytest, vitest, jest, mocha, `node --test` reporting 0 tests) fails with `empty_run` in its record; only each runner's real summary line is read (test names and TAP subtest lines are ignored) and any pass count means not empty. `verify.mjs --lint` (run it before the gate) checks each command: `sh -n` syntax errors are BROKEN; special shell parameters (`$#`, `$?`, `$!`…) inside double quotes are WEAK (the shell of the harness expands them before the command sees them). A run that fails is still a FAIL (exit != 0 blocks `[x]`); when the outer shell (`sh:`/`bash:`) reports the error it is annotated "broken command", otherwise "command or script not runnable". A `verify:` that starts with words ("open README.md and run the example", "measure …") is a manual check — yours and the independent verifier's.
 - After the gate the text and the verify method of an **approved** criterion are frozen (`guard.mjs` reports `criterion_changed` / `criterion_removed`); marks, evidence lines and `attempts` are free to change. Provisional criteria may be corrected — it is noted in the report.
 
 Example:
@@ -151,10 +164,11 @@ Write it with `node {baseDir}/scripts/report.mjs <state_dir>` (`--stdout` to pre
 |---|---|---|
 | `request_changed` | `REQUEST.md` was edited above `## Addendum` | restore it; later messages go in an Addendum |
 | `criterion_changed:D3` / `criterion_removed:D3` | an approved criterion's text or verify method changed after the gate | restore it; if the criterion is wrong, mark it `[?]` and bring it to the user. When the user changes the contract: `guard.mjs seal --force --reason "…"` (logged, shown in the report) |
-| `protected:<path>` | a test file that existed at the gate was modified or deleted | undo it, or — when the requirement really changed the test — `guard.mjs ack <id> --reason "…"` |
+| `protected:<path>` | a test file that existed at the gate was modified or deleted | undo it, or — when the requirement really changed the test — `guard.mjs ack <id…> --reason "…"`; `--all-protected` acknowledges every not-yet-acknowledged `protected:` finding at once (one LOG entry) |
 | `skip:<path>` | a skip / only marker was added (`.skip(`, `xit(`, `@Disabled`, `pytest.mark.skip`, `t.Skip(`, `#[ignore]`…) | remove it, or `ack` with the reason |
 | `rejected:D2` | `[x]` on a criterion the latest recorded verification round judged FAILED / NOT VERIFIABLE | fix it, then a new verifier round, recorded with `verification.mjs record` |
 | `unreviewed` | every criterion `[x]`, but no verification round recorded | run the independent verifier and record its answer |
+| `env-changed` | the `## Environment` of `SPEC.md` changed after the gate | restore it; when the user changes it: `guard.mjs seal --force --reason "…"`. Cannot be acknowledged |
 | `unverified:D2` | `[x]` on a command criterion without a passing `verify.mjs` record for its current wording | `node {baseDir}/scripts/verify.mjs <state_dir> D2` |
 
 Protected files: `integrity.protected_paths` (globs) in the config, default = common test locations (`**/*.test.*`, `**/*.spec.*`, `**/*_test.*`, `**/test_*.*`, `**/tests/**`, `**/__tests__/**`, …). The baseline is the git commit at the gate (files already modified then are remembered as they were), or a hash manifest when the project has no git history. The state folder itself is never scanned.

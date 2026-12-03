@@ -21,6 +21,8 @@ run, so nothing reached `LOG.md`, the verification or `REPORT.md`, and the run s
 - **Not** for an unrelated task (that is a new run: `new-run.sh`), or a question about the run
   ("what did it do?", "how much did it cost?"). Answer those from the run's files without reopening it.
 
+The round limit (`max_rounds`) counts regular rounds since the last `follow-up N — reopened` LOG entry, so a follow-up gets its own rounds; the run total is shown beside it (`status.mjs`, `summary.mjs` and the `verification.mjs record` output; the report does not print it).
+
 ## Protocol
 
 1. **Attach.** `node {baseDir}/scripts/session.mjs attach <state_dir>` (a new session is not attached).

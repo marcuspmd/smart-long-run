@@ -508,6 +508,16 @@ export function checkpoint(d, sid = null, transcriptPath = null, { attach: attac
   return r;
 }
 
+const ID = "(?:T\\d+(?:\\.\\d+)*|D\\d+)";
+const ID_LIST = new RegExp(`\\b${ID}(?:\\s*[,\\s]\\s*${ID})*\\b`, "g");
+
+/** Dedupe key of a warning: its text with every id list replaced by `<ids>`, plus the ids it names. */
+export function warningKey(w) {
+  const ids = [];
+  const key = w.replace(ID_LIST, (m) => { ids.push(...m.split(/[,\s]+/).filter(Boolean)); return "<ids>"; });
+  return { key, ids };
+}
+
 /**
  * `usage.mjs --check`, also run by `plan.mjs done` (one tool call less per step: each call re-reads the whole
  * context). Seals the contract once the gate is recorded, snapshots the phase, prints the budget line and the
@@ -541,17 +551,25 @@ export async function budgetCheck(d, { session = null, allWarnings = false } = {
   if (!warnings.length) return out;
   const meta = loadMeta(d);
   const seen = new Set(meta.warned || []);
+  const shownIds = meta.warned_ids || {};
   const again = [];
+  const fresh = [];
   for (const w of warnings) {
-    if (allWarnings || !seen.has(w)) out.push(`WARNING: ${w}`);
+    const { key, ids } = warningKey(w);
+    const known = shownIds[key];
+    const old = seen.has(w) || (known && ids.every((i) => known.includes(i)));
+    if (allWarnings || !old) out.push(`WARNING: ${w}`);
     else again.push(w);
+    if (!old) fresh.push({ w, key, ids });
   }
   if (again.length) {
     out.push(`WARNING (still open, shown before): ${again.map((w) => w.replace(/\s*[—:(].*$/, "").slice(0, 70)).join(" · ")} — \`usage.mjs --check --all-warnings\` for the text`);
   }
-  const fresh = warnings.filter((w) => !seen.has(w));
   if (fresh.length) {
-    meta.warned = [...seen, ...fresh].slice(-50);
+    meta.warned = [...seen, ...fresh.map((f) => f.w)].slice(-50);
+    const next = { ...shownIds };
+    for (const f of fresh) next[f.key] = [...new Set([...(next[f.key] || []), ...f.ids])];
+    meta.warned_ids = Object.fromEntries(Object.entries(next).slice(-50));
     saveMeta(d, meta);
   }
   return out;

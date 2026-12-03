@@ -40,6 +40,12 @@ const CHECK_SECTION = /nothing broken|nada quebrado/i;
  * "src/x/Header" (only names that start that way — not the whole folder), `src/x/` → "src/x/".
  * A plain path (`src/app.ts`, `packages/shared`) names itself and everything under it: "<path>/".
  */
+/** Test globs (tests/**, __tests__, *.test.*, *.spec.*, test_*.py) say nothing about who owns the work: ignored for umbrellas. */
+function isTestGlob(p) {
+  const s = String(p).trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  return /^(?:.*\/)?tests?\//.test(s) || /(?:^|\/)__tests__\//.test(s) || /\.(?:test|spec)\./.test(s) || /(?:^|\/)test_[^/]*\.py$/.test(s);
+}
+
 function cover(p) {
   const s = String(p).trim().replace(/\\/g, "/").replace(/^\.\//, "");
   const i = s.search(/[*?[{]/);
@@ -227,12 +233,24 @@ export function planWarnings(d, w = null) {
       "(scheduling hints, not contract: no re-seal needed), then run waves.mjs (references/parallel.md)");
   }
   const openIds = new Set([...w.ready.map((c) => c.id), ...w.waiting.map((x) => x.id)]);
-  for (const c of crits.filter((x) => openIds.has(x.id) && x.files.length)) {
-    const covered = crits.filter((o) => o !== c && o.files.length && o.files.every((f) => c.files.some((g) => cover(f).startsWith(cover(g)))));
-    if (covered.length >= 3) {
-      out.push(`${c.id} files: ${c.files.join(", ")} covers ${covered.length} other criteria — it can never run alongside them; ` +
-        "a check of the whole belongs in \"Nothing broken\"");
-    }
+  const umbrellas = [];
+  for (const c of crits.filter((x) => openIds.has(x.id))) {
+    const cf = c.files.filter((f) => !isTestGlob(f));
+    if (!cf.length) continue;
+    const covered = crits.filter((o) => {
+      const of = o.files.filter((f) => !isTestGlob(f));
+      return o !== c && of.length && of.every((f) => cf.some((g) => cover(f).startsWith(cover(g))));
+    });
+    if (covered.length >= 3) umbrellas.push({ c, cf, n: covered.length });
+  }
+  const tail = "it can never run alongside them; a check of the whole belongs in \"Nothing broken\"";
+  if (umbrellas.length === 1) {
+    const { c, cf, n } = umbrellas[0];
+    out.push(`${c.id} files: ${cf.join(", ")} covers ${n} other criteria — ${tail}`);
+  } else if (umbrellas.length > 1) {
+    const ns = umbrellas.map((u) => u.n);
+    const lo = Math.min(...ns), hi = Math.max(...ns);
+    out.push(`${umbrellas.map((u) => u.c.id).join(", ")} files: cover ${lo === hi ? lo : `${lo}–${hi}`} other criteria each — ${tail}`);
   }
   if (open >= 5) {
     const sch = safeSchedule(d, Math.max(2, configuredParallel(d)));

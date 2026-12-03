@@ -25,9 +25,11 @@ import { CLASSES, models } from "./env.mjs";
 import { isFile, isMain, readText } from "./lib.mjs";
 import { frame, markSpawn, missingFrom } from "./inbox.mjs";
 import { appendEntry } from "./log.mjs";
+import { markStarted } from "./plan.mjs";
 import { parseState, runStatus } from "./state.mjs";
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { ownedRun } from "./stop-hook.mjs";
+import { openRound } from "./verify.mjs";
 
 export const SPAWN_TOOLS = new Set(["Agent", "Task", "spawn_agent"]);
 const RANK = { haiku: 1, "flash-lite": 1, sonnet: 2, flash: 2, opus: 3, pro: 3, fable: 4 };
@@ -82,13 +84,63 @@ function runOf(n) {
   return d && runStatus(parseState(d)) === "IN_PROGRESS" ? d : null;
 }
 
-/** The same spawn line written a moment ago (the agent logged it by hand, or the call is retried). */
-function recent(d, title) {
+const RECENT_MS = 10 * 60_000;
+const ENTRY_RE = /^## (\d{4}-\d\d-\d\d) (\d\d:\d\d) — (.*)$/;
+const idsIn = (t) => t.match(/\bT\d+(?:\.\d+)+\b/g) || [];
+
+/** `spawn …` entries of LOG.md: { ms, title, hook } — `hook`: written by this hook. Refused spawns never ran: left out. */
+function spawnEntries(d) {
   const f = path.join(d, "LOG.md");
-  if (!isFile(f)) return false;
-  const tail = readText(f).split("\n").filter((l) => l.startsWith("## ")).slice(-8);
+  if (!isFile(f)) return [];
+  const out = [];
+  let last = null;
+  for (const l of readText(f).split("\n")) {
+    const m = l.match(ENTRY_RE);
+    if (m) {
+      last = /^spawn\b/.test(m[3]) && !/^spawn refused\b/.test(m[3]) ? { ms: new Date(`${m[1]}T${m[2]}`).getTime(), title: m[3], hook: false } : null;
+      if (last) out.push(last);
+    } else if (last && /logged by spawn-hook/.test(l)) last.hook = true;
+  }
+  return out;
+}
+
+/** `(class → model)` of a spawn title; cls null when unclassified. */
+const clsModel = (t) => {
+  const m = t.match(/^spawn \(([\w-]+) → ([^)]*)\)/);
+  return m && m[1] !== "unclassified" ? { cls: m[1], model: m[2] } : { cls: null, model: null };
+};
+
+/**
+ * The entries that are this same spawn written a moment ago: the same description, or — within the last 10 minutes —
+ * an entry (the agent's own, even without a class) naming every step this one names, when it is unclassified or has
+ * this spawn's class and model (an escalation to another model is a new spawn).
+ */
+function recentMatches(d, title, ids = []) {
   const body = title.replace(/^spawn /, "");
-  return tail.some((l) => l.includes(body));
+  const me = clsModel(title);
+  const tail = spawnEntries(d).slice(-8);
+  const now = Date.now();
+  return tail.filter((e) => {
+    if (e.title.includes(body)) return true;
+    const o = clsModel(e.title);
+    const comparable = !o.cls || (o.cls === me.cls && o.model === me.model);
+    return comparable && ids.length > 0 && now - e.ms <= RECENT_MS && ids.every((x) => idsIn(e.title).includes(x));
+  });
+}
+const recent = (d, title, ids = []) => recentMatches(d, title, ids).length > 0;
+
+/**
+ * Round number when a verifier is launched while a round is already open and a real verifier already started in it
+ * (D10), else null. A verifier entry the agent logged by hand for this very spawn (`matched`) is not an earlier launch.
+ */
+function secondVerifier(d, cls, matched = []) {
+  if (cls !== "verifier") return null;
+  const round = openRound(d);
+  if (!round) return null;
+  const since = new Date(round.started).getTime() - 60_000; // LOG times have minute precision
+  const earlier = spawnEntries(d).filter((e) => e.ms >= since && /^spawn \(verifier\b/.test(e.title));
+  if (!earlier.some((e) => e.hook || !matched.some((m) => m.ms === e.ms && m.title === e.title))) return null;
+  return Number(parseState(d).verification_round || 0) + 1;
 }
 
 export function decide(payload, environ = process.env, envFlag = null) {
@@ -102,7 +154,24 @@ export function decide(payload, environ = process.env, envFlag = null) {
     appendEntry(d, `spawn refused — ${j.cls} asked for ${n.input.model || "inherit"}, models.${j.cls} is weaker: ${j.ids.join(" ") || String(n.input.description || "").slice(0, 80)}`);
     return j.deny;
   }
-  if (!recent(d, j.title)) appendEntry(d, j.title, "(logged by spawn-hook.mjs)");
+  let title = j.title;
+  const matched = recentMatches(d, j.title, j.ids);
+  const dup = matched.length > 0;
+  const second = secondVerifier(d, j.cls, matched);
+  if (second) title += ` — second verifier for round ${second}`;
+  let started = [];
+  try {
+    // only ids the description (or name) names: an id met in the prompt (an example) must not start a step
+    // only a spawn that works a step starts it: not a verifier (judges the contract), not explore, not unclassified
+    if (["implement", "mechanical", "complex"].includes(j.cls)) started = markStarted(d, stepIds({ description: `${n.input.description || ""} ${n.input.name || ""}` }), "subagent");
+  } catch {
+    started = [];
+  }
+  if (!dup || second || started.length) {
+    const body = ["(logged by spawn-hook.mjs)", started.length ? `started: ${started.join(" ")}` : ""].filter(Boolean).join("\n");
+    if (!dup || second) appendEntry(d, title, body);
+    else appendEntry(d, `steps started by a spawn: ${started.join(" ")}`, "started: " + started.join(" "));
+  }
   return null;
 }
 

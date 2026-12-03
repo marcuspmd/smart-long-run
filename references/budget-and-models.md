@@ -105,6 +105,8 @@ In **Antigravity**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|
 
 In **Codex**, `spawn_agent` inherits the session's model and Codex's own guidance is to leave `model` unset, so the defaults are `inherit` and the classes are only logged (`spawn (verifier → inherit): …`). Put a model id that `spawn_agent` lists in `models.*` only when the user asks for a cheaper or stronger one.
 
+**Round limit and follow-ups.** `max_rounds` counts the regular verification rounds since the last `follow-up N — reopened` LOG entry (early rounds never count). A follow-up (`references/follow-up.md`) therefore starts with a fresh count; `status.mjs`, `summary.mjs` and `verification.mjs record` show the run total next to it (the report does not) (real run: a follow-up inherited 5/5 and was PARTIAL before it began).
+
 Rules:
 
 - **Log every spawn** in `LOG.md` with class, model and the reason when it is not obvious:
@@ -114,6 +116,7 @@ Rules:
   `class implement`) and it is read from there. In Claude Code it also **refuses** a spawn whose model is stronger
   than `models.<class>` — no `model` at all counts as the main session's — and says which one to pass; an
   escalation passes when the description says so (`escalated from sonnet: …`).
+  The hook does not log a spawn twice when one is already logged for the same steps, and it auto-starts pending steps (and syncs STATE.md) only for `implement`/`mechanical`/`complex` spawns, only the steps named in the description (`T2.1 …`), and not while the `post_plan` review is pending and the whole plan is still pending. A `spawn refused` entry is not a duplicate, and an escalation with a different model is a new spawn. A second verifier in a round is logged as "second verifier for round N" (not for the agent's own manual log line). `plan.mjs` logs "context handoff skipped" once per reason, not on every call.
 - `models.*: auto` (or empty) is this environment's default for the class — `env.mjs` prints the real name to pass.
   Never pass `"auto"` as a model.
 - **Escalate one level** when a subagent's result is wrong, shallow or ignores the instructions (haiku → sonnet → opus; flash-lite → flash → pro; Antigravity: inherit → pro), and log it: `spawn (implement → pro, escalated from flash): … — flash missed the rounding rule`. Do not escalate preemptively "to be safe".

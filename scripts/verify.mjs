@@ -57,9 +57,16 @@ export function heavy(d, crits) {
   return crits.filter((c) => c.command && (ev.get(c.id)?.duration_s || 0) >= HEAVY_S);
 }
 
-const REPEAT = /\b(twice|two times|again|duas vezes|segunda vez|repetid[ao]s?|\d+\s*(?:x|vezes|times))\b/i;
+const REPEAT = /\b(twice|two times|again|duas vezes|segunda vez|second time|repetid[ao]s?|\d+\s*(?:x|vezes|times))\b/i;
 const INSPECT = /^\s*(?:!\s*)?(?:node\s+-e|python3?\s+-c|grep\b|test\b|ls\b|cat\b|jq\b|wc\b|stat\b|\[)/;
 const BEHAVIOUR = /\b(reprova|rejeita|recusa|rejects?|refuses?|fails?|falha|roda|runs?|passa|passes|retorna|returns?|responde|responds?|bloqueia|blocks?)\b/i;
+const CONTENT_CHECK = /\b(?:content check|checagem de conte[úu]do|verifica[çc][ãa]o de conte[úu]do)\b/i;
+const NEGATED_REPEAT = /\b(?:n[ãa]o\s+(?:[ée]|s[ãa]o|ser)\s+|(?:is|are|be)\s+not\s+|never\s+)(?:repetid[ao]s?|repeated)\b/gi;
+/** Prose of a criterion without what only names things: backticked spans and path/file-like tokens. */
+function prose(text) {
+  return text.replace(/`[^`]*`/g, " ").replace(/[^\s"'()]*(?:\/|\.[A-Za-z0-9]{1,5}\b|\b[\w]+-[\w-]+\b)[^\s"'()]*/g, (t) => (/[\/]|\.[A-Za-z0-9]{1,5}$|\.[A-Za-z]/.test(t) || /^[\w]+(?:-[\w]+)+$/.test(t) ? " " : t));
+}
+
 const RUNS_SCRIPT = /^\s*(?:node|python3?|bash|sh|tsx|ts-node|npx\s+(?:tsx|ts-node))\s+((?:\.\/)?[\w.@-]+(?:\/[\w.@-]+)*\.(?:js|mjs|cjs|ts|py|sh))\b/;
 
 /**
@@ -73,21 +80,67 @@ export function weakCriterion(c, root, tracked = null) {
   const cmd = String(c.command || "");
   if (!cmd) return out;
   const text = String(c.text || "");
-  if (REPEAT.test(text)) {
+  const words = prose(text);
+  const repeatText = words.replace(NEGATED_REPEAT, " ");
+  if (REPEAT.test(repeatText) && !c.repeat && !/\brepeat:/i.test(text)) {
     const head = cmd.split(/\s*(?:&&|;|\|\|)\s*/)[0].trim();
     if (head && cmd.split(head).length - 1 < 2 && !/\bfor\b|\bseq\b|--repeat|--runs|repeat-each/.test(cmd)) {
-      out.push(`the criterion says it repeats ("${text.match(REPEAT)[0]}") but the command runs once — repeat it in the command (\`${head} && ${head}\`)`);
+      out.push(`the criterion says it repeats ("${repeatText.match(REPEAT)[0]}") but the command runs once — repeat it in the command (\`${head} && ${head}\`)`);
     }
   }
-  if (INSPECT.test(cmd) && BEHAVIOUR.test(text)) {
-    out.push(`the command inspects a file (\`${cmd.slice(0, 40)}…\`) while the criterion names a behaviour ("${text.match(BEHAVIOUR)[0]}") — run the behaviour, or say in the criterion that it is a content check`);
+  if (INSPECT.test(cmd) && BEHAVIOUR.test(words) && !CONTENT_CHECK.test(text)) {
+    out.push(`the command inspects a file (\`${cmd.slice(0, 40)}…\`) while the criterion names a behaviour ("${words.match(BEHAVIOUR)[0]}") — run the behaviour, or say in the criterion that it is a content check`);
   }
   const script = cmd.match(RUNS_SCRIPT)?.[1];
   if (script && !/^\.?\/?(?:\.agents|\.claude|\.codex|\.gemini)\//.test(script)) {
     const isTracked = tracked ? tracked(script) : spawnSync("git", ["ls-files", "--error-unmatch", script], { cwd: root, encoding: "utf8" }).status === 0;
     if (!isTracked) out.push(`decided by ${script}, a checker this run writes (not in git) — the verifier must read it and judge whether it checks what the criterion says`);
   }
+  out.push(...shellPitfalls(cmd));
   return out;
+}
+
+/** Specials the shell expands inside double quotes: `$#`, `$?`, `$$`, `$!`, `$-`, `$0`-`$9` (`"$@"`, `"$1"` alone are idioms). */
+export function shellPitfalls(cmd) {
+  const s = String(cmd || "");
+  const out = [];
+  const stack = ["top"];
+  for (let i = 0; i < s.length; i++) {
+    const ctx = stack[stack.length - 1];
+    const ch = s[i];
+    if (ctx === "sq") {
+      if (ch === "'") stack.pop();
+      continue;
+    }
+    if (ch === "\\") { i++; continue; }
+    if (ch === "$" && s[i + 1] === "(") { stack.push("cmd"); i++; continue; }
+    if (ctx === "dq") {
+      if (ch === '"') stack.pop();
+      else if (ch === "$" && s[i + 1] === "{") { const e = s.indexOf("}", i); i = e < 0 ? s.length : e; }
+      else if (ch === "$" && /[#?$!0-9-]/.test(s[i + 1] || "")) {
+        const prev = s[i - 1] || '"';
+        const next = s[i + 2] || '"';
+        if (!/[\s"]/.test(prev) || !/[\s"]/.test(next)) {
+          const sp = s.slice(i, i + 2);
+          out.push(`the shell expands ${sp} inside double quotes (…${s.slice(Math.max(0, i - 12), i + 12)}…) — escape it (\\${sp}) or use single quotes`);
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'") stack.push("sq");
+    else if (ch === '"') stack.push("dq");
+    else if (ch === ")" && ctx === "cmd") stack.pop();
+  }
+  return out;
+}
+
+/** `sh -n` on the command (nothing runs; verify runs it with /bin/sh): "shell syntax: <first stderr line>", or null. */
+export function shellSyntax(cmd) {
+  const r = spawnSync("sh", ["-n", "-c", String(cmd || "")], { encoding: "utf8" });
+  if (r.error || r.status === 0) return null;
+  const line = String(r.stderr || "").split("\n").find((l) => l.trim()) || `exit ${r.status}`;
+  return `shell syntax: ${line.replace(/^(?:\/bin\/)?(?:ba)?sh: (?:-c: )?(?:line \d+: )?/, "").trim()}`;
 }
 
 const UI_FILES = /\.(tsx|jsx|vue|svelte|astro|html|css|scss|less)\b|(^|\/)(components|pages|screens|views)\//i;
@@ -127,22 +180,159 @@ export function shellOverrides(root, environ = process.env) {
   return [...out.values()];
 }
 
+/** True when `v` is one shell word: 'single' or "double" quoted (may hold $(…)), or bare chars / $(…) with no operators or spaces. */
+export function singleShellWord(v) {
+  const s = String(v);
+  const skipSub = (i) => { // i at "(" of "$(": index after the matching ")", or -1
+    let depth = 0;
+    for (; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "\\") i++;
+      else if (ch === "'") { i = s.indexOf("'", i + 1); if (i < 0) return -1; }
+      else if (ch === '"') { i = skipDq(i); if (i < 0) return -1; i--; }
+      else if (ch === "(") depth++;
+      else if (ch === ")" && --depth === 0) return i + 1;
+    }
+    return -1;
+  };
+  const skipDq = (i) => { // i at the opening quote: index after the closing one, or -1
+    for (i++; i < s.length; i++) {
+      if (s[i] === "\\") i++;
+      else if (s[i] === '"') return i + 1;
+      else if (s[i] === "$" && s[i + 1] === "(") { i = skipSub(i + 1) - 1; if (i < 0) return -1; }
+    }
+    return -1;
+  };
+  for (let i = 0; i < s.length;) {
+    const ch = s[i];
+    if (ch === "'") { const e = s.indexOf("'", i + 1); if (e < 0) return false; i = e + 1; }
+    else if (ch === '"') { i = skipDq(i); if (i < 0) return false; }
+    else if (ch === "$" && s[i + 1] === "(") { i = skipSub(i + 1); if (i < 0) return false; }
+    else if (ch === "\\") { if (i + 1 >= s.length || /\s/.test(s[i + 1])) return false; i += 2; }
+    else if (/[\s;&|()<>`]/.test(ch)) return false;
+    else i++;
+  }
+  return true;
+}
+
+/** Every `NAME=value` line of the "## Environment" (or "## Ambiente") section: [{name, value, line, ok}]. */
+function specEnvLines(d) {
+  const f = path.join(d, "SPEC.md");
+  if (!isFile(f)) return [];
+  const text = fs.readFileSync(f, "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  const m = text.match(/^##[ \t]+(?:Environment|Ambiente)[ \t]*$([\s\S]*?)(?=^##?[ \t]|(?![\s\S]))/im);
+  if (!m) return [];
+  const out = [];
+  for (let line of m[1].split(/\r?\n/)) {
+    line = line.trim().replace(/^[-*][ \t]+/, "");
+    const bt = line.match(/^`(.*)`$/);
+    if (bt) line = bt[1].trim();
+    const kv = line.match(/^([A-Za-z_]\w*)=(.*)$/);
+    if (kv) out.push({ name: kv[1], value: kv[2], line, ok: singleShellWord(kv[2]) });
+  }
+  return out;
+}
+
+/**
+ * `NAME=value` lines of the "## Environment" (or "## Ambiente") section of SPEC.md: the environment every verify
+ * command runs in. The value must be a single shell word (quoted, or with `$(...)`); returns [[name, value]].
+ * Other lines (prose after the value) are not executed: see specEnvProblems.
+ */
+export function specEnv(d) {
+  return specEnvLines(d).filter((l) => l.ok).map((l) => [l.name, l.value]);
+}
+
+/** The Environment lines that are not a single shell word (not executed): [line]. */
+export function specEnvProblems(d) {
+  return specEnvLines(d).filter((l) => !l.ok).map((l) => l.line);
+}
+
+/** Why a run that exited 0 executed no test at all (zero tests, or all skipped), or null. Anchored to summary lines. */
+export function emptyRun(output) {
+  const all = String(output || "").replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+  // test NAMES (TAP "# Subtest:", "ok N -", "not ok N -") can say anything, e.g. "pytest: no tests ran"
+  const lines = all.filter((l) => !/^\s*(?:# Subtest:|(?:not )?ok \d+ -)/.test(l));
+  const o = lines.join("\n");
+  // any real pass count means tests ran (a monorepo where one package is empty, a mixed run)
+  if (/\b[1-9]\d* passed\b/.test(o) || /^# pass [1-9]/m.test(o) || /\b[1-9]\d* passing\b/.test(o)) return null;
+  if (/^=+ no tests ran\b/m.test(o)) return "pytest: no tests ran";
+  if (/^collected 0 items\b/m.test(o)) return "pytest: collected 0 items";
+  const summary = lines.filter((l) => /^[=\s]*(?:\d+ [a-z]+(?:, )?)+ in [\d.]+s[=\s]*$/i.test(l) && /\b\d+ (skipped|deselected)\b/.test(l)).pop();
+  if (summary && !/\b\d+ (passed|failed|errors?|xpassed|xfailed)\b/.test(summary)) return `only skipped/deselected tests (${summary.replace(/[=\s]+/g, " ").trim()})`;
+  if (/^\s*Tests\s+(\d+ skipped|\d+ todo)( \| \d+ (skipped|todo))*\s*\(\d+\)\s*$/m.test(o)) return "vitest: all tests skipped";
+  if (/^Tests:\s+(\d+ skipped(, )?|\d+ todo(, )?)+,?\s*\d+ total/m.test(o)) return "jest: all tests skipped";
+  if (/^No test files found/m.test(o)) return "vitest: No test files found";
+  if (/^No tests found, exiting with code/m.test(o)) return "jest: No tests found";
+  if (/^\s*0 passing\b/m.test(o)) return "mocha: 0 passing";
+  if (/^# tests 0\s*$/m.test(o)) return "node --test: # tests 0";
+  const sk = o.match(/^# skipped (\d+)\s*$/m);
+  if (/^# pass 0\s*$/m.test(o) && sk && Number(sk[1]) > 0) return `node --test: # pass 0, all ${sk[1]} skipped`;
+  return null;
+}
+
+/** True when the Environment prefix itself fails (syntax error, or running it alone exits non-zero with an outer-shell error). Skipped invalid lines never count. */
+export function envPrefixBroken(prefix, { cwd = process.cwd(), env = process.env } = {}) {
+  if (!prefix) return false;
+  if (shellSyntax(prefix)) return true;
+  const r = spawnSync("sh", ["-c", `${prefix}true`], { encoding: "utf8", cwd, env });
+  // status is not checked: `K=$(missing); export K; true` exits 0 while still printing the shell's error
+  return !r.error && String(r.stderr || "").split("\n").some((l) => /^(?:\/bin\/)?(?:ba|da)?sh: /.test(l));
+}
+
+/** Shell text that sets and exports the Environment pairs. */
+export function envPrefix(env) {
+  return env.map(([k, v]) => `${k}=${v}; export ${k}; `).join("");
+}
+
 /** Run one criterion's command and append the record. Returns the record. */
-export function runCriterion(d, c, { timeoutS = 900 } = {}) {
+export function runCriterion(d, c, { timeoutS = 900, by = "" } = {}) {
   const root = projectRoot(d);
   const t0 = Date.now();
-  const r = spawnSync(c.command, { shell: true, cwd: root, encoding: "utf8", timeout: timeoutS * 1000,
-    maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LONGRUN_RUN: d } });
-  const timedOut = r.error?.code === "ETIMEDOUT" || (r.status === null && r.signal);
-  const output = `${r.stdout || ""}${r.stderr || ""}` + (r.error && !timedOut ? `\n${r.error.message}` : "");
+  const env = specEnv(d);
+  const prefix = envPrefix(env);
+  const cmdEnv = { ...process.env, LONGRUN_RUN: d }; // the same cwd + env go to the prefix check below
+  const total = Math.max(1, c.repeat || 1);
+  let r, output, errText = "", timedOut, exit, passed = 0, empty = null, done = 0;
+  for (let i = 0; i < total; i++) {
+    if (i && Date.now() - t0 >= timeoutS * 1000) break; // out of time: the count stays real
+    r = spawnSync(prefix + c.command, { shell: true, cwd: root, encoding: "utf8", timeout: timeoutS * 1000,
+      maxBuffer: 64 * 1024 * 1024, env: cmdEnv });
+    done++;
+    const to = r.error?.code === "ETIMEDOUT" || (r.status === null && r.signal);
+    const out = `${r.stdout || ""}${r.stderr || ""}` + (r.error && !to ? `\n${r.error.message}` : "");
+    let ex = to ? 124 : r.status ?? 1;
+    let em = null;
+    if (ex === 0 && (em = emptyRun(out))) ex = 1;
+    if (ex === 0) passed++;
+    if (i === 0 || ex !== 0 || exit === 0) { // keep the last failing run, else the last run
+      if (exit === undefined || exit === 0 || ex !== 0) { exit = ex; output = out; errText = String(r.stderr || ""); timedOut = to; empty = em; }
+    }
+  }
   const rec = {
     id: c.id, hash: c.hash, cmd: c.command,
-    exit: timedOut ? 124 : r.status ?? 1,
+    exit,
     timed_out: !!timedOut || undefined,
     duration_s: Math.round((Date.now() - t0) / 100) / 10,
     at: isoLocal(),
     tail: output.slice(-TAIL),
   };
+  if (by) rec.by = by; // "verifier": counted in the round's LOG entry by `verification.mjs record`, not logged per run
+  if (empty) Object.assign(rec, { exit_raw: 0, empty_run: empty });
+  if (total > 1) {
+    Object.assign(rec, { runs: total, passed });
+    const line = `${passed}/${total} runs passed${done < total ? ` (stopped after ${done}: timeout)` : ""}`;
+    rec.tail = (rec.tail + (rec.tail.endsWith("\n") ? "" : "\n") + line + "\n").slice(-TAIL);
+  }
+  // exit 127 / exit 2 + "syntax error" also come from the code under test: blame DONE.md only when the OUTER shell said it
+  const outer = errText.split("\n").some((l) => /^(?:\/bin\/)?(?:ba|da)?sh: /.test(l));
+  const syntax = rec.exit === 2 && /syntax error|unexpected (EOF|token)/i.test(errText);
+  if (rec.exit === 127 || syntax) {
+    if (outer) {
+      rec.broken = rec.exit === 127 ? "exit 127: command not found" : "shell syntax error";
+      if (envPrefixBroken(prefix, { cwd: root, env: cmdEnv })) rec.broken_in = "SPEC.md Environment";
+    } else rec.not_runnable = rec.exit === 127 ? "exit 127" : "exit 2, syntax error";
+  }
+  if (env.length) rec.env = env.map(([k]) => k);
   const overrides = shellOverrides(root);
   if (overrides.length) rec.shell_env = overrides;
   // what an e2e command left behind (screenshots, videos, an HTML report) becomes visual evidence
@@ -162,7 +352,7 @@ export function logRun(d, results, failed) {
   const cmds = results.filter((r) => r.kind === "command");
   if (!cmds.length || !isFile(f)) return;
   const bad = cmds.filter((r) => r.record.exit !== 0).map((r) => `${r.record.id} (exit ${r.record.exit})`);
-  const lines = cmds.map(({ record: e }) => `- ${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} ${e.duration_s}s — \`${e.cmd}\`${e.shell_env ? ` · shell overrides .env: ${e.shell_env.join(" ")}` : ""}`);
+  const lines = cmds.map(({ record: e }) => `- ${e.id} ${e.exit === 0 ? "PASS" : "FAIL"} ${e.duration_s}s — \`${e.cmd}\`${e.runs ? ` · ${e.passed}/${e.runs} runs passed` : ""}${e.broken ? ` · broken command (${e.broken})${e.broken_in ? ` — fix ${e.broken_in}` : ""}` : ""}${e.not_runnable ? ` · command or script not runnable (${e.not_runnable})` : ""}${e.empty_run ? ` · no test ran: ${e.empty_run}` : ""}${e.shell_env ? ` · shell overrides .env: ${e.shell_env.join(" ")}` : ""}`);
   const manual = results.filter((r) => r.kind === "manual").map((r) => r.id);
   if (manual.length) lines.push(`- manual (not run): ${manual.join(", ")}`);
   const title = `verify.mjs: ${cmds.length - failed}/${cmds.length} passed` + (bad.length ? ` — failed: ${bad.join(", ")}` : "");
@@ -215,12 +405,25 @@ function main(argv) {
   const lint = parseDone(d).filter((c) => !ids.length || ids.includes(c.id.toUpperCase()))
     .map((c) => ({ id: c.id, why: verifyLint(c.verify) })).filter((x) => x.why);
   if (a.lint) {
+    const envList = specEnv(d);
+    const prefix = envPrefix(envList);
+    const envBad = specEnvProblems(d);
+    const envSyntax = envList.length ? shellSyntax(prefix) : null;
+    const envWeak = shellPitfalls(prefix);
+    for (const c of parseDone(d).filter((c) => c.command && (!ids.length || ids.includes(c.id.toUpperCase())))) {
+      const why = envSyntax ? null : shellSyntax(prefix + c.command);
+      if (why && !lint.some((x) => x.id === c.id)) lint.push({ id: c.id, why });
+    }
     for (const x of lint) console.log(`${x.id}  BROKEN   ${x.why}`);
+    for (const l of envBad) console.log(`ENV  BROKEN  SPEC.md Environment line "${l}": not a single shell word — quote the value`);
+    if (envSyntax) console.log(`ENV  BROKEN  SPEC.md Environment: ${envSyntax}`);
+    for (const w of envWeak) console.log(`ENV  WEAK     SPEC.md Environment: ${w}`);
+    const envBroken = envBad.length + (envSyntax ? 1 : 0);
     for (const x of weakCriteria(d).filter((w) => !ids.length || ids.includes(w.id.toUpperCase()))) console.log(`${x.id}  WEAK     ${x.why}`);
     const unseen = ids.length ? null : unseenUi(parseDone(d));
     if (unseen) console.log(`UI   WEAK     ${unseen}`);
-    console.log(lint.length ? `verify --lint: ${lint.length} criterion(s) would not run as written — fix them before the gate` : "verify --lint: every command criterion parses");
-    return lint.length ? 1 : 0;
+    console.log(lint.length || envBroken ? `verify --lint: ${lint.length + envBroken} item(s) would not run as written — fix them before the gate` : "verify --lint: every command criterion parses");
+    return lint.length || envBroken ? 1 : 0;
   }
   for (const x of lint) console.log(`⚠ ${x.id}: ${x.why}`);
   let timeoutS = parseInt(a.timeout || cfgGet("verification.command_timeout", projectRoot(d), null) || 900, 10);
@@ -236,8 +439,9 @@ function main(argv) {
       return 3;
     }
   }
-  const { results, failed } = verify(d, ids, { timeoutS });
-  logRun(d, results, failed);
+  const { results, failed } = verify(d, ids, { timeoutS, ...(a.verifier ? { by: "verifier" } : {}) });
+  // the verifier's runs are summarized once, in its round's entry (cost-tracker round 8: 22 "verify.mjs: 1/1 passed" entries)
+  if (!a.verifier || failed) logRun(d, results, failed); // failures reach the LOG even if the verifier dies before `record`
   if (a.json) {
     console.log(JSON.stringify({ dir: d, results, failed }, null, 2));
     return failed ? 1 : 0;
@@ -251,6 +455,10 @@ function main(argv) {
     const e = r.record;
     console.log(`${r.id}  ${e.exit === 0 ? "PASS" : "FAIL"}     exit ${e.exit}${e.timed_out ? " (timed out)" : ""} in ${e.duration_s}s — \`${e.cmd}\`` +
       (e.artifacts?.length ? ` · ${e.artifacts.length} evidence file(s) kept` : ""));
+    if (e.runs) console.log(`      ${e.passed}/${e.runs} runs passed${e.passed === e.runs ? "" : " — the criterion must pass every time"}`);
+    if (e.broken) console.log(`      broken command (${e.broken}) — fix ${e.broken_in || "the command in DONE.md"}, the code is not what failed`);
+    if (e.not_runnable) console.log(`      command or script not runnable (${e.not_runnable}) — the command, a script it runs or a missing binary; check the output below`);
+    if (e.empty_run) console.log(`      no test ran: ${e.empty_run} (the command exited 0, but that is not a pass)`);
     if (e.shell_env) console.log(`      ⚠ the shell overrides .env: ${e.shell_env.join(" ")} — if the result depends on it, put it in the criterion's command (or the project's test command)`);
     if (e.exit !== 0 && e.tail.trim()) console.log(e.tail.trim().split("\n").slice(-15).map((l) => `      ${l}`).join("\n"));
   }

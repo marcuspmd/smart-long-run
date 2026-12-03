@@ -115,7 +115,7 @@ export function taskOf(dir) {
   const parts = [`${s.status} · phase ${s.phase}`, `criteria ${c.passed}/${s.total} passed`];
   const pl = progressLine(s.plan);
   if (pl) parts.push(pl);
-  if (s.status === "PAUSED" && s.stop_reason && s.stop_reason !== "none") parts.push(`paused: ${s.stop_reason} — resume with a new budget`);
+  if (s.status === "PAUSED" && s.stop_reason && s.stop_reason !== "none") parts.push(s.stop_reason === "user" ? "paused by the user — resume when they say so" : `paused: ${s.stop_reason} — resume with a new budget`);
   else if (s.status === "WAITING_USER") parts.push("waiting for the user: answer in the session");
   else if (s.next_step) parts.push(`next: ${s.next_step.slice(0, 160)}`);
   const st = parseState(dir);
@@ -293,7 +293,7 @@ function statusText(s) {
   for (const x of s.open.slice(0, 10)) out.push(`  - ${x.id} [${x.status}] ${x.text.slice(0, 100)}`);
   if (s.in_progress) out.push(`in progress: ${s.in_progress.slice(0, 200)}`);
   if (s.next_step) out.push(`next step: ${s.next_step.slice(0, 200)}`);
-  if (s.status === "PAUSED" && s.stop_reason && s.stop_reason !== "none") out.push(`paused: ${s.stop_reason}`);
+  if (s.status === "PAUSED" && s.stop_reason && s.stop_reason !== "none") out.push(s.stop_reason === "user" ? "paused by the user — resume when they say so" : `paused: ${s.stop_reason}`);
   return out.join("\n");
 }
 

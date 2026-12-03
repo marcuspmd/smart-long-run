@@ -119,6 +119,32 @@ node "$SCRIPT_DIR/session.mjs" attach "$DEST" || true
 # first usage checkpoint: opens the per-phase table
 node "$SCRIPT_DIR/usage.mjs" "$DEST" --check >/dev/null 2>&1 || true
 
+# Stop hook already installed (D15: never install from nothing) but companions missing (an older install):
+# complete them in the same scope and say so in the LOG. Never fails the run creation.
+HOOKS_PLAN="$(node --input-type=module -e '
+const { resolveEnvironment, missingHooks, hookFiles, liveHookScripts } = await import((await import("node:url")).pathToFileURL(process.argv[1] + "/env.mjs").href);
+const root = process.argv[2];
+try {
+  const env = resolveEnvironment(root)[0];
+  const miss = missingHooks(root, env);
+  if (miss.length) {
+    const live = (f) => liveHookScripts(f, root).some((s) => /stop-hook\.mjs$/.test(s));
+    const files = hookFiles(root, env);
+    const flag = env === "claude-code" && !live(files[0]) && live(files[1]) ? "--shared" : "-";
+    if (live(files[0]) || flag === "--shared") console.log(env + "\t" + flag + "\t" + miss.join(", "));
+  }
+} catch {}
+' "$SCRIPT_DIR" "$ROOT" 2>/dev/null || true)"
+if [ -n "$HOOKS_PLAN" ]; then
+  IFS=$'\t' read -r H_ENV H_FLAG H_LIST <<< "$HOOKS_PLAN"
+  [ "$H_FLAG" = "-" ] && H_FLAG=""
+  # shellcheck disable=SC2086
+  if (cd "$ROOT" && bash "$SCRIPT_DIR/install-hook.sh" --env "$H_ENV" $H_FLAG >/dev/null 2>&1); then
+    node "$SCRIPT_DIR/log.mjs" "$DEST" "hooks completed: $H_LIST" >/dev/null 2>&1 || true
+    echo "[new-run] hooks completed: $H_LIST"
+  fi
+fi
+
 echo "[new-run] Created $REL_DEST/ for run '$SLUG' ($MODE_NAME)"
 echo "[new-run] Budget: time $BUDGET_TIME · tokens $BUDGET_TOKENS (confirm or change it at the gate)"
 echo "[new-run] Next: paste the user's request verbatim into $REL_DEST/REQUEST.md, then write SPEC.md and DONE.md."

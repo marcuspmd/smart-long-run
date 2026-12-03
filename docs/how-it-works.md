@@ -77,10 +77,11 @@ The next batch is up to `parallel: N` (`resources.mjs`) ready criteria whose fil
 
 ```bash
 node scripts/verify.mjs            # run every criterion whose verify starts with a `command`; record the result
-node scripts/verify.mjs --lint     # before the gate: every command criterion parses (no backtick inside, quotes balanced)
+node scripts/verify.mjs --lint     # before the gate: every command criterion parses (no backtick inside, quotes balanced, `sh -n` ok = else BROKEN; `$#`/`$?` inside double quotes = WEAK)
 node scripts/verification.mjs scope --early   # during execution: delivered criteria an early verifier round can judge now
 node scripts/guard.mjs check       # exit 3 on a blocking finding
-node scripts/guard.mjs ack <id> --reason "R2 changed what this test must assert"
+node scripts/guard.mjs ack <id…> --reason "R2 changed what this test must assert"
+node scripts/guard.mjs ack --all-protected --reason "…"   # every protected: finding not yet acknowledged, one LOG entry
 ```
 
 | Finding                                         | Meaning                                                                                                     |
@@ -90,6 +91,8 @@ node scripts/guard.mjs ack <id> --reason "R2 changed what this test must assert"
 | `protected:<path>`                              | a test file that existed at the gate was modified or deleted                                                |
 | `skip:<path>`                                   | a skip / only marker was added (`.skip(`, `xit(`, `@Disabled`, `pytest.mark.skip`, `t.Skip(`, `#[ignore]`…) |
 | `unverified:D2`                                 | `[x]` on a command criterion that `verify.mjs` never saw pass                                               |
+
+`verify.mjs` also fails a command that exits 0 but ran no test (pytest, vitest, jest, mocha, `node --test`): `empty_run` in the record. A criterion with `| repeat: N` runs N times and passes only N/N. A `## Environment` section of `SPEC.md` (`NAME=value` lines, shell as written, quote values with spaces) is exported before every verify command and sealed with the contract: changing it later is the unackable `env-changed` finding. A failing command is still a FAIL; it is annotated "broken command" only when the outer shell (`sh:`/`bash:`) reports the error, else "command or script not runnable". The report lists criteria no independent round judged under "⚠ Not judged by an independent round".
 
 This makes shortcuts **visible, not impossible**: the files are on the agent's own machine, and a test written _after_ the gate has no baseline to compare with (only its skip markers are caught). What it removes is the silent version — the finding is in `status.mjs`, in the report, and keeps the stop hook from accepting `DONE`. Details: [`references/state-files.md`](../references/state-files.md).
 

@@ -20,6 +20,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import * as evidence from "./evidence.mjs";
 import * as guard from "./guard.mjs";
 import * as inbox from "./inbox.mjs";
@@ -83,6 +84,15 @@ export function build(d) {
     out.push("## ⚠ Assumptions made without a gate / provisional criteria corrected", "", ...(firsts.length ? firsts : ["- gate: assumed — see SPEC.md"]), "");
   }
 
+  // criteria no independent round (not a self-check) ever judged: passed on the main session's word alone
+  const pt = /^pt/i.test(String(safe(() => cfgGet("language", projectRoot(d), null), "") || ""));
+  const judged = new Set(rounds.filter((r) => !/self/i.test(String(r.by || ""))).flatMap((r) => Object.keys(r.verdicts || {})));
+  const unjudged = crits.filter((c) => !judged.has(c.id));
+  if (unjudged.length && (rounds.length || crits.some((c) => c.status === "passed"))) {
+    out.push(pt ? "## ⚠ Sem julgamento de rodada independente" : "## ⚠ Not judged by an independent round", "",
+      ...unjudged.map((c) => `- ${c.id} — ${one(c.text)}`), "");
+  }
+
   out.push(safe(() => reportMarkdown(d), "## What was done\n\n_(plan.mjs report failed — paste it by hand)_").trim(), "");
 
   out.push("<!-- The runbook: the exact commands used during verification, one ### per step (the dashboard makes each a card",
@@ -126,9 +136,10 @@ export function build(d) {
 
   if (status === "BLOCKED") out.push("## Blocker", "", "- What blocks: <fill>", "- Already tried: <fill>", "- To unblock, I need you to: <fill>", "");
   if (status === "PAUSED") {
-    out.push("## Paused", "", `- Limit reached: ${st.stop_reason || "<fill>"}${u ? ` — ${usage.budgetLine(u)}` : ""}`,
+    const byUser = String(st.stop_reason || "").trim().toLowerCase() === "user";
+    out.push("## Paused", "", byUser ? `- ${pt ? "Pausado pelo usuário" : "Paused by the user"}${u ? ` — ${usage.budgetLine(u)}` : ""}` : `- Limit reached: ${st.stop_reason || "<fill>"}${u ? ` — ${usage.budgetLine(u)}` : ""}`,
       `- Open: ${crits.filter((c) => c.status !== "passed").map((c) => c.id).join(", ") || "—"}`,
-      "- To resume: say \"continua de onde parou\"; suggested new budget: <fill>", "");
+      byUser ? "- To resume: say \"continua de onde parou\" when you want to go on" : "- To resume: say \"continua de onde parou\"; suggested new budget: <fill>", "");
   }
 
   if (rounds.length) {
@@ -160,7 +171,7 @@ export const unfilled = (text) => (String(text).replace(/<!--[\s\S]*?-->/g, "").
 export const isTemplate = (text) => !String(text || "").trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(text);
 
 // the "## " sections build() writes from the records: a refresh replaces them; every other section is the agent's
-const GENERATED = /^(⚠ Assumptions made without a gate|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Usage|Appendix — screenshots|Appendix — files)\b/;
+const GENERATED = /^(⚠ Assumptions made without a gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Usage|Appendix — screenshots|Appendix — files)\b/;
 // written with <fill…> by build(), then by the agent: kept once filled in
 const FILLED_BY_AGENT = /^(How to run it|Blocker|Paused)\b/;
 

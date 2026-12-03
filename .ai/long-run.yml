@@ -1,0 +1,91 @@
+# smart-long-run configuration — project: .ai/long-run.yml · global: ~/.ai/long-run.yml
+# Project values win over global; lists are merged (global first). See references/config-guide.md.
+
+# Language for state files, reports and messages ("pt-BR", "en", ...)
+language: "pt-BR"
+
+# auto: lean unless the work clearly spans sessions · every mode has a PLAN.md in stages · lean: 1 verification round · full: work across sessions
+mode: "auto"
+
+# Agent running the skill: auto (detected by scripts/env.mjs) | claude-code | antigravity | gemini-cli | codex | other
+environment: "claude-code"
+
+# Goal mode and /grill-me: auto / skill = the skill's own protocol (+ the stop hook) | native = the agent's own command
+adapters:
+  goal: "auto"
+  grill_me: "auto"
+
+limits:
+  max_verification_rounds: 10     # full verification rounds before BLOCKED
+  max_failures_per_criterion: 3   # failures on the same criterion before a forced change of approach
+  max_hook_continues: 30          # stop hook: forced continuations without progress before it gives up
+  max_hook_continues_total: 200   # stop hook: forced continuations per run, progress or not
+  max_duration: "4h"              # default active-time budget per run ("90m", "3h"); "none" = no limit; "" = 4h
+  max_tokens: "10M"               # default token budget per run ("500k", "5M"): uncached input + output + cache writes; "none" = no limit; "" = 10M
+  budget_warn_at: 0.8             # fraction of a budget that switches the run to wrap-up
+  max_parallel_agents: 4          # subagents running at once (scripts/resources.mjs lowers it to 1 under load)
+  handoff_context: 150k           # main-session context above which every step goes to a subagent; "none" = off
+  quiet_commands: true            # the main session runs tests, builds and lint only through scripts/quiet.mjs
+
+# Context window per model, for the dashboard's "context used / free". Without it the window comes from
+# the agent when it records one (Codex), the Claude Code status line (scripts/install-statusline.sh — the
+# only place Claude Code reports it), or where the session itself compacted; otherwise the dashboard shows
+# the context in use, its peak, the compactions and this model's past compaction points, without a %.
+# A number, or {<part of the model id> | antigravity | gemini: tokens, default: tokens}. It wins over the rest.
+# context_window: 200000
+# or per model: { opus: 1000000, default: 200000 }
+
+# Model per kind of delegated task — passed as the subagent's `model`; "inherit" = same as the main session
+# Claude Code: haiku | sonnet | opus | fable · Gemini CLI: flash-lite | flash | pro · Antigravity: inherit | pro · Codex: inherit
+# Used by the agent whose names these are; another agent takes its own defaults, or what you set under
+# models.<environment> (e.g. antigravity: with explore/…/verifier indented below it)
+models:
+  explore: "haiku"           # read-only search, locating files, summarizing docs/logs
+  mechanical: "haiku"        # renames, formatting, boilerplate, run a command and report
+  implement: "sonnet"         # coding / writing against a clear spec
+  complex: "opus"           # architecture, hard debugging, the retry after a change of approach
+  verifier: "opus"          # independent verifier (never weaker than what did the work)
+
+verification:
+  independent_verifier: true      # use a subagent when the environment has one
+  reread_request: true            # final sentence-by-sentence pass over REQUEST.md
+  command_timeout: 900            # seconds per command run by scripts/verify.mjs
+
+# Mechanical checks (scripts/guard.mjs): test files that exist at the gate must not change silently
+integrity:
+  protected_paths: []             # globs; empty = common test locations (**/*.test.*, **/tests/**, …)
+
+# Project commands — used for the "nothing broken" criteria. Empty = not applicable.
+commands:
+  test: "node --test tests/*.test.mjs"
+  lint: ""
+  typecheck: ""
+  build: ""
+  step_check: ""                  # quick check plan.mjs done runs, e.g. "ruff format --check {files}"; empty = none
+
+# Extra done criteria added to every run (e.g. "phpstan level 8 passes", "no new TODOs")
+always_criteria: []
+
+state:
+  dir: ".longrun"
+  per_run_dir: true               # true → store each run in .longrun/<slug> to allow parallel agents without conflict
+  versioned: true                 # false → the state dir is in .gitignore
+  archive: true                   # finished runs move to <run dir>/archive/ when the same slug starts again
+
+# Optional lifecycle hooks (references/optional.md): a skill name (the agent invokes it) or a shell command
+hooks:
+  post_grill_me: "smart-plan-review"               # after /grill-me (e.g. "smart-plan-review")
+  post_contract: ""               # after the contract gate
+  post_plan: "smart-plan-review"                   # after PLAN.md (e.g. "smart-plan-review")
+  pre_execution: ""               # pre-flight check before the execution loop
+  post_execution: ""              # after the execution loop
+  post_verification: "smart-code-review"           # before the final verifier round (e.g. "smart-code-review")
+  on_change_of_approach: ""       # when 3 failures force a change of approach
+  on_decision: ""                 # when a key decision is recorded
+
+git:
+  commit_per_milestone: false     # true → small commit per milestone (only with permission)
+
+memory:
+  file: ".ai/long-run-memory.md"
+  auto_update: true               # write durable learnings at the end of each run (false → only suggest)
