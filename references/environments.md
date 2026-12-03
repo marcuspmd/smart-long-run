@@ -135,3 +135,9 @@ These formats are the agents' own and can change with a release. The readers ski
 - No subagents: the adversarial self-check in `references/verifier.md` (where the agent has a spawn tool — Codex without `multi_agent` included — record it with `--deviation "why"`). Without model choice, log `model: n/a` on spawns.
 
 **Models:** init writes `inherit` for unknown agents. In Gemini CLI the defaults are Gemini aliases — `flash-lite` (explore, mechanical), `flash` (implement), `pro` (complex, verifier). In Antigravity they are `inherit` (explore, mechanical, implement) and `pro` (complex, verifier): there the aliases follow the newest release regardless of the session's model, so `flash` can run a stronger model than the session (`env.mjs` warns). Pin a full model id only if you need a fixed version.
+
+---
+
+## MCP server (any agent)
+
+`bash {baseDir}/scripts/install-mcp.sh` registers `scripts/mcp-server.mjs`: `longrun_status`, `longrun_note` and `longrun_gate`, plus the runs as tasks for clients with the tasks extension. When it is installed, `env.mjs` names `longrun_gate` as the question tool: ask the gate with `kind: "contract"` (the summary and every question that changes the work; it adds the approval question and writes `gate: approved` itself) and an irreversible decision with `kind: "decision"`. A `cancel` answer or a result saying the client cannot show forms → ask with your own question tool and call it again with `answers`. It does not replace the hooks. Details: `docs/mcp.md` in the skill's repository.
