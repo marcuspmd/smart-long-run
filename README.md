@@ -69,6 +69,8 @@ node .claude/skills/smart-long-run/scripts/dashboard.mjs --open &
 
 You can also write a note there if you forgot something; the agent gets it without being interrupted.
 
+Or from any MCP client: `bash scripts/install-mcp.sh` registers a server that shows each run as a task, takes notes and asks the gate questions as a form ([MCP server](docs/mcp.md)).
+
 ![Agents tab: the main session and its subagents](docs/images/dashboard-agents.png)
 
 Everything a run writes is in `.longrun/<slug>/`; start with `REPORT.md`.
@@ -94,6 +96,7 @@ Saying "toca sozinho", "vou sair" or `/long-run` triggers it even on a small tas
 | [Commands](docs/commands.md) | everything you or the agent can run |
 | [Configuration and tuning](docs/configuration.md) | `.ai/long-run.yml`, hooks, memory |
 | [Dashboard](docs/dashboard.md) | what each tab shows |
+| [MCP server](docs/mcp.md) | runs as tasks, notes and the gate as a form, for any MCP client |
 | [Architecture](docs/architecture.md) | how the pieces fit |
 | [Tests and evals](docs/evals.md) | how it is tested and what was measured |
 

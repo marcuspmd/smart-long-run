@@ -246,6 +246,21 @@ export function modelWarnings(env, mdl) {
   return [];
 }
 
+/** True when the project registers scripts/mcp-server.mjs (install-mcp.sh): longrun_gate can ask as a form. */
+export function mcpServerInstalled(root) {
+  for (const f of [path.join(root, ".mcp.json"), path.join(root, ".gemini", "settings.json")]) {
+    try {
+      const servers = JSON.parse(readText(f)).mcpServers || {};
+      if (Object.values(servers).some((s) => (s.args || []).some((a) => String(a).endsWith("mcp-server.mjs")))) return true;
+    } catch {
+      /* missing or not JSON */
+    }
+  }
+  return false;
+}
+
+const MCP_GATE = "the smart-long-run MCP tool longrun_gate (a form; kind=contract for the gate, decision for an irreversible step) — if it is not in your tools, ";
+
 export function describe(root = null, environ = process.env) {
   root = resolvePath(root || process.cwd());
   const [env, why] = resolveEnvironment(root, environ);
@@ -300,6 +315,7 @@ export function describe(root = null, environ = process.env) {
     info.continuity = "state files in .longrun/ + the goal protocol (references/goal.md); no stop hook here";
     info.usage = "wall-clock time only — tokens n/a, so only the time budget is enforceable";
   }
+  if (mcpServerInstalled(root)) info.questions = MCP_GATE + info.questions;
   return info;
 }
 

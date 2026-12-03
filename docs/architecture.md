@@ -17,6 +17,8 @@ flowchart LR
   state --> dash[Dashboard]
   transcripts --> dash
   dash -- notes --> state
+  mcp[MCP server] <--> state
+  client([Any MCP client]) -- status, notes, gate form --> mcp
 ```
 
 | Piece | Role |
@@ -25,6 +27,7 @@ flowchart LR
 | `references/` | detail the agent opens only when needed |
 | `scripts/` | the mechanics: plan, verify, guard, usage, report. Node.js built-ins and bash, no `npm install` |
 | `scripts/providers/` | one transcript reader per agent |
+| `scripts/mcp-server.mjs` | runs as MCP tasks, notes, the gate as a form ([MCP server](mcp.md)) |
 | `assets/` | state file templates and the dashboard page |
 | `.longrun/<slug>/` | the state of a run, in your project |
 | `tests/`, `evals/` | script tests, simulated runs, real-agent evals |
