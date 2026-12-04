@@ -600,7 +600,7 @@ export function markdown(r) {
  * Paths changed since the seal that match none of `allowed` (prefix, or glob when it has * or ?). The state dir and
  * pre-existing paths whose content is unchanged since the seal do not count.
  */
-export function scope(d, allowed) {
+export function scope(d, allowed, { from } = {}) {
   d = resolvePath(d);
   const lock = readLock(d);
   if (!lock) return { ok: false, error: "the contract is not sealed" };
@@ -611,8 +611,17 @@ export function scope(d, allowed) {
   const notes = [];
   const pre = b.preexisting && typeof b.preexisting === "object" ? b.preexisting : null;
   if (!pre) notes.push("seal has no pre-existing list — counting every change");
+  const base = from || b.head;
+  if (from) notes.push(`comparing from ${from}, not the seal`);
+  else {
+    const log = git(root, ["log", "--format=%h %an", `${b.head}..HEAD`]).out.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (log.length) notes.push(`${log.length} commit(s) after the seal count as changes: ${log.join(", ")} — \`--from <rev>\` compares from another revision`);
+  }
+  const diff = git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", base]);
+  // a bad --from (or a seal head gone from history) must not read as "nothing changed"
+  if (!diff.ok) return { ok: false, error: `git diff ${base} failed — is it a revision of this repo?` };
   const changed = new Set([
-    ...nul(git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", b.head]).out),
+    ...nul(diff.out),
     ...nul(git(root, ["-c", "core.quotePath=false", "ls-files", "-o", "-z", "--exclude-standard"]).out),
   ]);
   // an untracked file present at the seal and deleted since is in neither list above: count it as changed (deleted)
@@ -637,6 +646,7 @@ export function main(argv) {
       "--reason": { name: "reason", type: "string", default: "" },
       "--all-protected": { name: "allProtected", type: "bool" },
       "--json": { name: "json", type: "bool" },
+      "--from": { name: "from", type: "string", default: "" },
       "--markdown": { name: "markdown", type: "bool" },
     }));
   } catch (e) {
@@ -656,7 +666,7 @@ export function main(argv) {
       console.error("usage: node guard.mjs scope <state_dir> <path-prefix-or-glob…>");
       return 2;
     }
-    const r = scope(d, pos);
+    const r = scope(d, pos, { from: a.from || undefined });
     if (r.error) {
       console.error(`[guard] ${r.error}`);
       return 2;

@@ -12,6 +12,7 @@
 ## Known Pitfalls
 
 - Criterio 'nenhum arquivo fora do escopo' via git status pega arquivos criados por inits de outras skills (.agents/, .ai/, skills-lock.json): tirar o baseline de untracked no selo
+- SKILL.md fica no limite de 15 KB: cortar frases para caber perde orientação (rodada 8 do run-findings-dec) — mover detalhe para references/ em vez de enxugar
 
 ## Run History
 

@@ -360,6 +360,10 @@ function applyToDone(d, rec, parsed) {
         out.notFlipped.push({ id, why: e ? `latest evidence failed (exit ${e.exit})` : "no evidence recorded" });
         continue;
       }
+      if (hasCmd && !e.hash) {
+        out.notFlipped.push({ id, why: "evidence has no hash (recorded before hashes existed) — run verify.mjs" });
+        continue;
+      }
       if (hasCmd && e.hash !== crit.hash) { // an exit-0 run of an older verify command proves nothing about this one
         out.notFlipped.push({ id, why: "evidence is for an older version of the criterion — run verify.mjs" });
         continue;

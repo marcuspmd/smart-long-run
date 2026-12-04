@@ -13,6 +13,7 @@
 | `REPORT.md` | final report | phase 6 |
 | `usage.json` | the sessions that own the run, phase snapshots, end mark — machine-written by `session.mjs`, `usage.mjs` and the stop hook | every checkpoint; never edit by hand |
 | `contract.lock.json` | the sealed contract: hashes of `REQUEST.md` and of each criterion, the baseline of the project's test files, acknowledged findings — written by `guard.mjs` | at the gate; never edit by hand |
+| `procs.json` | background processes started with `procs.mjs` (pid, name, command, log under `tmp/procs/`); the stop hook holds a final status while one is alive and `REPORT.md` lists the live ones | `procs.mjs start / stop`; never edit by hand |
 | `inbox.jsonl` | the user's notes from the dashboard and where each went (`note` / `cancel` / `delivered` events, append-only) — written by `dashboard.mjs` and `inbox.mjs`; delivered by `inbox-hook.mjs`, the stop hook, `plan.mjs` and the briefs | whenever the user writes a note; never edit by hand |
 | `evidence.jsonl` | one record per command `verify.mjs` ran: criterion, command, exit code, time, output tail | every `verify.mjs` run; never edit by hand |
 | `evidence/` | screenshots, recordings, traces and e2e HTML reports by criterion (`evidence/D17/<time>/…`) and their index `evidence/index.jsonl` | `verify.mjs` (what an e2e command wrote) and `evidence.mjs attach` (browser screenshots); shown by the dashboard and in `REPORT.md` via `evidence.mjs markdown` |
@@ -74,7 +75,7 @@ Drafted by `plan.mjs draft` from the `after:` / `files:` of DONE.md, then detail
   - how: …
 ```
 
-- Stage header: `## Stage <n> — <name> · parallel | sequential` (also `Etapa`, `paralelo`, `sequencial`). A run mixes both, in the order the dependencies give.
+- Stage header: `## Stage <n> — <name> · parallel | sequential` (also `Etapa`, `paralelo`, `sequencial`). Text may follow the mode (`## Stage 8 — x · parallel by file`); a `## Stage N …` heading that is not recognized is a plan warning. An umbrella criterion's `files:` warning skips criteria already reached through `after:`. The step brief header carries `model: "<models.implement>"` (omitted when `inherit`). A run mixes both, in the order the dependencies give.
 - Step line: `- [ ] T<stage>.<k> <title> (D…) | files: … | by: main | subagent | <who>`; marks `[ ]` pending · `[~]` in progress · `[x]` done · `[!]` failed. Detail lines are indented `- context:` / `- how:` / `- check:` / anything; `context:` is what a subagent reads first instead of exploring the repo — the files to open (the pattern to copy, the code it uses) and the exact interfaces it consumes and exposes (signatures, types, routes, names), so parallel steps agree without talking; `- done:` is written by `plan.mjs done --summary`.
 - A step's own `| after: T1.1, D3` is honoured for "ready now" (a step id waits for that step, a criterion id for its delivery).
 - A stage is a view, not a barrier: a step may start as soon as every criterion it waits for (`after:`) is delivered and its files are free — `plan.mjs done` prints `ready NOW: …`, `STATE.md` "Next step" and the stop hook list it.

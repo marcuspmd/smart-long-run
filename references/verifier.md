@@ -60,6 +60,8 @@ APPROVED | REJECTED (<failed criteria>)
 
 ## Using the answer
 
+- **What becomes a new criterion.** When a round finds problems, only blocking/high findings (or a REQUEST requirement not met) become new criteria. Medium/low/info findings go to SPEC.md "Out-of-scope ideas". Otherwise every round's low findings become criteria and the run keeps growing (run-findings-dec: 19 → 38 criteria, 7 rounds).
+- **Scope check after commits.** `guard.mjs scope <state_dir> <paths…>` also lists the commits made after the seal (sha7 + author), since they count as changes; `--from <rev>` compares from another revision instead. A bad revision is an error (exit 2).
 - **Record it, whole, before anything else:** run `node {baseDir}/scripts/verification.mjs record <state_dir>`. A `[!]` criterion judged PASSED goes back to `[x]` when its latest evidence passes and is for the criterion's current verify command (a manual criterion judged PASSED goes back to `[x]` too); otherwise it stays `[!]` and the output says why.
   The answer is read from the verifier's own transcript, verbatim — never rewrite, shorten or merge its lines
   (e2e-flows / all-tests-green: the main session wrote "D{i}: PASSED — rodada 2 (opus)" in a loop and the verifier's

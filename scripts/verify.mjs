@@ -40,12 +40,14 @@ const TAIL = 2000;
 export const HEAVY_S = 60;
 const OPEN_ROUND_MAX_MS = 3 * 60 * 60 * 1000; // an open round older than this was abandoned: do not hold on to it
 
+const OPEN_ROUND_SKEW_MS = 5 * 60 * 1000; // a start further ahead than this is a bad clock or a typo, not an open round
+
 /** The regular verification round in progress ({started}), or null — early rounds run beside execution by design. */
 export function openRound(d, now = Date.now()) {
   try {
     const p = JSON.parse(fs.readFileSync(path.join(d, "verification", "pending.json"), "utf8"));
     const t = Date.parse(p.started || "");
-    return !p.early && t && now - t < OPEN_ROUND_MAX_MS ? p : null;
+    return !p.early && t && now - t < OPEN_ROUND_MAX_MS && t <= now + OPEN_ROUND_SKEW_MS ? p : null;
   } catch {
     return null;
   }

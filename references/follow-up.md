@@ -33,7 +33,7 @@ The round limit (`max_rounds`) counts regular rounds since the last `follow-up N
    that leans on the earlier contract ("check it against the plans too") is usually clear. One that opens
    new ground ("and everything else") gets the same decomposition and question as a new request.
 4. **Contract.** Add requirements to `SPEC.md` and criteria to `DONE.md` (new ids, `(provisional)` unless the
-   user confirms them). Existing approved criteria stay as they are. A criterion left `[?]` or `[!]` that the
+   user confirms them). Existing approved criteria stay as they are. When the follow-up's own verification or review finds problems, only blocking/high findings (or an unmet requirement) become new criteria; the rest go to SPEC.md "Out-of-scope ideas". A criterion left `[?]` or `[!]` that the
    follow-up addresses is re-verified, never rewritten.
 5. **Reopen.** In `STATE.md` set `status: IN_PROGRESS`, `phase: execution`, `stop_reason: none`, and write
    'Next step'. Log it: `log.mjs <state_dir> "follow-up <n> — reopened: <one line>"`. The stop hook now

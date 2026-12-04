@@ -31,6 +31,7 @@
  * Env overrides: LONGRUN_MAX_CONTINUES, LONGRUN_MAX_CONTINUES_TOTAL.
  * Node.js 18+, built-in modules only.
  */
+import { liveProcs } from "./procs.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet } from "./config_get.mjs";
@@ -216,6 +217,23 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
   const s = summarize(d, u);
   if (s.status === "DONE" || STOP_OK.has(s.status)) refreshReport(d);
   const counter = path.join(d, COUNTER);
+  if (s.status !== "WAITING_USER" && (s.status === "DONE" || STOP_OK.has(s.status))) {
+    let live = [];
+    try {
+      live = liveProcs(d);
+    } catch {
+      live = []; // never trap the agent on a broken check
+    }
+    if (live.length) {
+      const pdata = readCounter(counter);
+      pdata.procs_blocks = intOr(pdata.procs_blocks, 0) + 1;
+      fs.writeFileSync(counter, JSON.stringify(pdata));
+      if (pdata.procs_blocks > NUDGES) return null; // said enough: the report still lists the processes
+      return `smart-long-run: ${path.basename(d)}/STATE.md is ${s.status} but background processes of this run are still alive: ` +
+        `${live.map((p) => `${p.name} (pid ${p.pid}: ${p.cmd})`).join("; ")}. Stop them: ` +
+        `node ${path.join(SCRIPTS_DIR, "procs.mjs")} ${d} stop --all — then finish.` + LAST_MESSAGE;
+    }
+  }
   if (STOP_OK.has(s.status) || s.total === 0) {
     fs.rmSync(counter, { force: true });
     return null;

@@ -43,7 +43,7 @@ Any task; "test" = "check". State files and answers in the configured `language`
 
 The **only mandatory gate with the user ends phase 1.** After it, work alone: no permission to continue, no progress stops. Except an irreversible decision (deleting data, publishing, spending, production): prepare it, set `WAITING_USER`, stop.
 
-**Right-sizing.** Fixed rigor: requirements from the request, verifiable criteria, a staged plan, evidence before "done", an honest status. **An explicit long-run request is never "too small"**: create the run and follow every phase.
+**Right-sizing.** Fixed rigor: requirements, verifiable criteria, a staged plan, evidence before "done", an honest status. **An explicit long-run request is never "too small"**: create the run and follow every phase.
 
 ## State files — `.longrun/<slug>/`
 
@@ -57,32 +57,32 @@ The **only mandatory gate with the user ends phase 1.** After it, work alone: no
 
 (`references/environments.md`, `budget-and-models.md`):
 
-- **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another session's run unasked.
+- **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another's run unasked.
 - **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn; it refuses `DONE` with open criteria, integrity findings, unrecorded steps, no "What was done" or no real verifier.
 - **Budget.** 4h active time and 10M tokens unless config or gate say otherwise ("no limit" is an explicit choice). `--check` → `OK`, `WARN` (≥ 80%: finish the step, start nothing new, verify, report) or `EXCEEDED` (pause cleanly: `status: PAUSED`, `stop_reason`, "Next step", report).
 - **Integrity** (`guard.mjs`). The gate seals the contract — request, approved criteria, the project's test files. A changed approved criterion, an edited or deleted pre-existing test, an added skip marker, or an `[x]` that `verify.mjs` did not see pass shows up in `guard.mjs check` and the report, and holds the hook.
-- **Models and load.** Classify every spawn (`explore`, `mechanical`, `implement`, `complex`, `verifier`), class in the description (`[implement] T4.1 …`), and pass exactly the model `env.mjs` prints. The spawn hook logs `spawn (class → model)` and refuses a too-strong one; without it, log it yourself. Respect `resources.mjs`; heavy commands one at a time; stop background processes you started.
+- **Models and load.** Classify every spawn (`explore`, `mechanical`, `implement`, `complex`, `verifier`), class in the description (`[implement] T4.1 …`), and pass exactly the model `env.mjs` prints. The spawn hook logs `spawn (class → model)` and refuses a too-strong one; without it, log it yourself. Respect `resources.mjs`; heavy commands one at a time.
 
 ## Phase 0 — Load context, then resume or start
 
 1. `bash {baseDir}/scripts/load-config.sh`, `bash {baseDir}/scripts/read-memory.sh`, `node {baseDir}/scripts/env.mjs` (tools, models, hook, budget — act on any WARNING). Memory: Project Commands feed "Nothing broken", Conventions are constraints, Standing Decisions are settled, Known Pitfalls are plan risks.
 2. **Resume** — only when asked to continue or clearly the unfinished run (`status.mjs --all`). Attach; read `STATE.md`, `DONE.md`, `PLAN.md`, the tail of `LOG.md`. **Re-verify what is `[x]`** (`verify.mjs` + manual ones): it passed *then*. What fails is `[!]`, a regression handled first. Continue from "Next step"; never redo what is green or the contract. A `PAUSED` run needs a new budget first: confirm it, then `status: IN_PROGRESS`, `stop_reason: none`, `budget_since: <now>`.
 3. **Follow-up** — more work on what a finished run delivered: reopen that run (`references/follow-up.md`), never work outside it.
-4. **New run** — a different task, even with other runs unfinished: leave those alone. Reconnaissance first (code, attached files, conventions, commands). Then `new-run.sh <slug>`.
+4. **New run** — a different task, even with other runs unfinished: leave those alone. Reconnaissance first (code, files, conventions, commands). Then `new-run.sh <slug>`.
 
 ## Phase 1 — Contract and gate
 
 Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
-**Extract requirements sentence by sentence.** Each sentence of `REQUEST.md` is a requirement, an assumption or context. Attached files demand things the text never mentions. A forgotten buried requirement is the costliest failure.
+**Extract requirements sentence by sentence.** Each sentence of `REQUEST.md` is a requirement, an assumption or context. Attached files demand things the text never mentions.
 
 **SPEC** says *what*, not *how*: requirements R1…, what is **out of scope**, the **assumptions** you made.
 
-**DONE** — each criterion **verifiable by someone who did not do the work** ("clean code" fails; "`npm run lint` exits 0" passes), **linked to requirements** (D3 → R2, R4), with its **verification method**. Start `verify:` with the backticked command when one can decide it (`` `npm test` exits 0``; no backtick inside) — `verify.mjs` runs exactly that; `verify.mjs --lint` before the gate. Other methods (open a file, measure) are manual. Totals, KPIs, lists: a criterion with more data than one page. **Every case the request names** (an input and its output, "às vezes vem linha zoada") gets a criterion that runs *that* case — bad input also a nasty variant (unclosed quote, wrong type); "suite passes" does not cover it. Research: deciding claims cite source URLs. Screen change → screenshot criterion. Env vars go **in** the command. Always add the "Nothing broken" criteria that apply: project commands, every `always_criteria` entry, `guard.mjs scope <state_dir> <paths…>` (skips pre-existing files). Mark what blocks what: `| after: D3`, `| files: src/x/**` (`references/parallel.md`).
+**DONE** — each criterion **verifiable by someone who did not do the work** ("clean code" fails; "`npm run lint` exits 0" passes), **linked to requirements** (D3 → R2, R4), with its **verification method**. Start `verify:` with the backticked command when one can decide it (`` `npm test` exits 0``; no backtick inside) — `verify.mjs` runs exactly that; `verify.mjs --lint` before the gate. Other methods (open a file, measure) are manual. **Every case the request names** (an input and its output, "às vezes vem linha zoada") gets a criterion that runs *that* case — bad input also a nasty variant (unclosed quote, wrong type); "suite passes" does not cover it. Research: claims cite source URLs. Screen change → screenshot criterion. Env vars go **in** the command. Always add the "Nothing broken" criteria that apply: project commands, every `always_criteria` entry, `guard.mjs scope <state_dir> <paths…>` (skips pre-existing files). Mark what blocks what: `| after: D3`, `| files: src/x/**` (`references/parallel.md`).
 
 **Vague request** ("e tudo mais", "etc.", no observable outcome) → turn each filler into options from the code and run `/grill-me` (`references/grill-me.md`). So do architectural decisions, several valid paths, ambiguous edge cases.
 
-**The gate.** Present at once the contract summary and **every** question that changes the work, via the question tool `env.mjs` names (≤ 4 per call, recommended first); a second round for questions that depend on it, and after a free-text answer that changes the approach (restate the new reading first). Include the **budget** (default or Run History) and, if relevant, dependencies, commits, delivery, the stop hook. Record `gate: approved` and the budget in `STATE.md` and `LOG.md`; the next `--check` seals the contract.
+**The gate.** Present at once the contract summary and **every** question that changes the work, via the question tool `env.mjs` names (≤ 4 per call, recommended first); a second round for dependent questions or a free-text answer that changes the approach. Include the **budget** (default or Run History) and, if relevant, dependencies, commits, delivery, the hook. Record `gate: approved` and the budget in `STATE.md` and `LOG.md`; the next `--check` seals the contract.
 
 **User not present** ("vou sair", no answer): do not stall. Take the most reasonable reading, mark the choices `(assumed, no gate)` in `SPEC.md` and your criteria `(provisional)`, set `gate: assumed`, keep the default budget, go on. The report puts these first.
 
@@ -90,15 +90,15 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 ## Phase 2 — Plan (every run)
 
-`node {baseDir}/scripts/plan.mjs <state_dir> draft` lays the open criteria out in **stages** from `after:` / `files:`: `parallel` (disjoint files — one subagent per step) or `sequential`, as the dependencies give. Then make it real: name stages, split big steps (T2.1, T2.2…), replace every `<fill…>` with **context** (files, exact interfaces), **how** and **check** (subagents start from it). Serial schedule = false `after:` or too-wide `files:`: fix DONE.md, re-draft. Format: `references/state-files.md`.
+`node {baseDir}/scripts/plan.mjs <state_dir> draft` lays the open criteria out in **stages** from `after:` / `files:`: `parallel` (disjoint files — one subagent per step) or `sequential`, as the dependencies give. Then make it real: name stages, split big steps, replace every `<fill…>` with **context** (files, exact interfaces), **how** and **check** (subagents start from it). Serial schedule = false `after:` or too-wide `files:`: fix DONE.md, re-draft. Format: `references/state-files.md`.
 
 ## Phase 3 — Execution loop
 
-Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files; keeps `STATE.md`, `LOG.md` and the dashboard true) → commit per stage if enabled
+Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files) → commit per stage if enabled
 
 **Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
-**Context is cost**: tests, builds, benchmarks, SQL go through `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` (a guard denies bare ones); past `limits.handoff_context` every step goes to a subagent.
+**Context is cost**: tests, builds, SQL go through `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` (a guard denies bare ones); past `limits.handoff_context` every step goes to a subagent.
 
 **Scope:** needed, not in SPEC → do it, log it; nice to have → SPEC "Out-of-scope ideas". A dashboard `[note nN]` is context, never contract. **Budget:** `WARN` → no new stage; `EXCEEDED` → pause; never skip verification for one more step.
 
@@ -119,6 +119,7 @@ For each `[!]`: log the evidence and a **root-cause hypothesis** → fix → re-
 
 - **3 failures on one criterion** (`limits.max_failures_per_criterion`; `record` warns) → log "CHANGE OF APPROACH" (tried, why it fails, new strategy); `models.complex` from now on. A new reason each round = a moving bar (`verifier.md`); unmeetable as written → `[?]`, ask.
 - **Round limit** (`limits.max_verification_rounds`; `record` prints `regular round n/max`) → BLOCKED. Early rounds never count.
+- **New criteria from findings:** only blocking/high findings (or an unmet REQUEST requirement) become criteria; medium/low/info go to SPEC.md "Out-of-scope ideas" (`verifier.md`).
 
 **Never valid rework** ("making it pass", not "making it work"): loosening, deleting or skipping a test or criterion; mocking the very thing under test; hardcoding the expected answer; changing an **approved** criterion's text.
 
@@ -126,8 +127,8 @@ An approved criterion that proves wrong or impossible: log it, mark it `[?]` wit
 
 ## Phase 6 — Report, memory, archive
 
-1. Final status in `STATE.md`, then `node {baseDir}/scripts/report.mjs <state_dir>`: it writes `REPORT.md` from the records (screenshots full size at the end). Fill its `<fill…>`: the summary (PARTIAL = requirement unmet; PAUSED = out of budget) and **How to run it** — the exact commands (install, env, seed, start, URLs, accounts, tests), one `###` each. Short version in the chat too, **listing every `(assumed, no gate)` choice**.
+1. Final status in `STATE.md`, then `node {baseDir}/scripts/report.mjs <state_dir>`: it writes `REPORT.md` from the records (screenshots full size at the end). Fill its `<fill…>`: the summary (PARTIAL = requirement unmet; PAUSED = out of budget) and **How to run it** — the exact commands (install, env, seed, start, URLs, accounts, tests), one `###` each. Short version in the chat, **listing every `(assumed, no gate)` choice**.
 2. **Memory** (`references/memory-guide.md`): the 0–3 durable learnings and the Run History line (`date · slug · status · passed/total · ` + `usage.mjs --oneline`) that calibrates the next budget. Unconfirmed assumptions are never Standing Decisions.
-3. Stop every background process you started.
+3. Stop every background process you started: start them with `procs.mjs` (`start -- <cmd>`), end with `procs.mjs <state_dir> stop --all`.
 
 Scripts: `scripts/` (`dashboard.mjs`: offer at the gate). Extras: `references/optional.md`.

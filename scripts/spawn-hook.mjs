@@ -51,11 +51,15 @@ export function classOf(input = {}) {
 export const stepIds = (input = {}) =>
   [...new Set(`${input.description || ""} ${String(input.prompt || input.message || "").slice(0, 4000)}`.match(/\bT\d+(?:\.\d+)+\b/g) || [])].slice(0, 12);
 
+/** Step ids named by the description/name only (D41): ids met in the prompt never reach the LOG, the dedup or the refusal. */
+export const descIds = (input = {}) =>
+  [...new Set(`${input.description || ""} ${input.name || ""}`.match(/\bT\d+(?:\.\d+)+\b/g) || [])].slice(0, 12);
+
 /** { log, deny } for a spawn of this run: the LOG title to write, and a deny reason when the model is too strong. */
 export function judge(d, env, input = {}) {
   const cls = classOf(input);
   const given = String(input.model || "").trim();
-  const ids = stepIds(input);
+  const ids = descIds(input);
   const desc = String(input.description || input.name || "").replace(/\s+/g, " ").trim().slice(0, 120);
   const extra = ids.filter((x) => !new RegExp(`\\b${x.replaceAll(".", "\\.")}\\b`).test(desc)); // ids the description does not already name
   const title = `spawn (${cls || "unclassified"} → ${given || "inherit"}): ${[extra.join(" "), desc].filter(Boolean).join(" — ")}`;

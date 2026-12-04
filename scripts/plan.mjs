@@ -42,6 +42,7 @@ import { hookPending } from "./hook.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { budgetCheck, checkpoint, measure, parseTokens } from "./usage.mjs";
 import { briefLines, deliver as deliverNotes } from "./inbox.mjs";
+import { models, resolveEnvironment } from "./env.mjs";
 import { currentSession } from "./session.mjs";
 import { mainContextNow } from "./activity.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
@@ -648,6 +649,17 @@ function printNotes(d) {
   }
 }
 
+/** ` · model: "<models.implement>"` for the brief header ("" when unknown: the brief never breaks on it). */
+function briefModel(d) {
+  try {
+    const root = projectRoot(d);
+    const m = models(root, resolveEnvironment(root)[0]).implement?.config;
+    return m && m !== "inherit" ? ` · model: "${m}"` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** The prompt to hand a subagent for one step: what to build, the only files it may touch, how it is checked. */
 export function subagentBrief(d, t) {
   const crit = parseDone(d).filter((c) => t.criteria.includes(c.id));
@@ -656,7 +668,7 @@ export function subagentBrief(d, t) {
   const reqs = spec.split(/\r?\n/).filter((l) => reqIds.some((r) => new RegExp(`\\b${r}\\b`).test(l)) && /^\s*[-*]/.test(l));
   const checks = crit.map((c) => c.command).filter(Boolean);
   return [
-    `----- brief ${t.id} (subagent, class implement · name it "${t.id} ${short(t.title, 40)}") -----`,
+    `----- brief ${t.id} (subagent, class implement${briefModel(d)} · name it "${t.id} ${short(t.title, 40)}") -----`,
     `You implement ONE step of a larger run, in parallel with other subagents working on other files of the same checkout.`,
     `Step ${t.id}: ${t.title}`,
     ...(t.details.length ? ["Plan for this step:", ...t.details.map((x) => `  - ${x}`)] : []),

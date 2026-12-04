@@ -222,6 +222,7 @@ export function planWarnings(d, w = null) {
   } else if (plan.template || !plan.tasks.length) {
     out.push("PLAN.md is still the template: run `plan.mjs draft --force`, then detail every step (phase 2) before more execution");
   } else {
+    for (const u of plan.unrecognized || []) out.push(`PLAN.md line ${u.line}: stage heading not recognized — end it with '· parallel' or '· sequential'`);
     const vague = plan.tasks.filter((t) => t.status !== "done" && (t.placeholder || !t.details.length));
     if (vague.length) out.push(`plan steps without detail (how / check): ${vague.slice(0, 8).map((t) => t.id).join(", ")} — fill them in PLAN.md`);
     const solo = plan.stages.filter((s) => s.mode === "parallel" && s.tasks.length > 1 &&
@@ -237,9 +238,17 @@ export function planWarnings(d, w = null) {
   for (const c of crits.filter((x) => openIds.has(x.id))) {
     const cf = c.files.filter((f) => !isTestGlob(f));
     if (!cf.length) continue;
+    const anc = new Set();
+    const walk = [...(c.after || [])];
+    while (walk.length) {
+      const id = walk.pop();
+      if (anc.has(id)) continue;
+      anc.add(id);
+      walk.push(...(crits.find((o) => o.id === id)?.after || []));
+    }
     const covered = crits.filter((o) => {
       const of = o.files.filter((f) => !isTestGlob(f));
-      return o !== c && of.length && of.every((f) => cf.some((g) => cover(f).startsWith(cover(g))));
+      return o !== c && !anc.has(o.id) && of.length && of.every((f) => cf.some((g) => cover(f).startsWith(cover(g))));
     });
     if (covered.length >= 3) umbrellas.push({ c, cf, n: covered.length });
   }

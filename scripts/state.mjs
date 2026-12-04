@@ -144,7 +144,8 @@ export function parseDone(d) {
 
 // ---------- PLAN.md ----------
 // "## Stage 2 — Base UI · parallel"  (also Etapa / Fase / Wave, paralelo / sequencial)
-const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)\s*[·|—–-]\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)\s*$/i;
+const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)(?:\s*[·|—–]|\s+-)\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)(?:[\s,(:;]+[^·|—–]*)?$/i;
+const STAGE_LIKE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+\d+/i;
 // "- [ ] T2.1 Header with the co-branding (D1) | files: src/Header* | by: subagent"
 const TASK_RE = /^(?<ind>\s*)-\s*\[(?<mark>[ xX~!])\]\s*(?<id>T\d+(?:\.\d+)*)\b\s*(?<rest>.*)$/;
 const TASK_FIELDS_RE = /\s\|\s*(files|arquivos|by|por|after|depois)\s*:\s*/gi;
@@ -159,7 +160,7 @@ const PLACEHOLDER_RE = /<(?:fill|preencher|task|name|risk|how|check|step|tarefa)
  */
 export function parsePlan(d) {
   const f = path.join(d, "PLAN.md");
-  const out = { exists: isFile(f), template: false, stages: [], tasks: [] };
+  const out = { exists: isFile(f), template: false, stages: [], tasks: [], unrecognized: [] };
   if (!out.exists) return out;
   const lines = readText(f).replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " ")).split(/\r?\n/);
   out.template = lines.some((l) => /<(task|name|risk)>/.test(l));
@@ -180,6 +181,7 @@ export function parsePlan(d) {
       task = null;
       return;
     }
+    if (STAGE_LIKE_RE.test(line)) out.unrecognized.push({ line: i + 1, text: line.trim() });
     if (/^#{1,3}\s/.test(line)) {
       // another section (verification strategy, risks …) ends the stage; a milestone header keeps collecting tasks
       if (!/^#{2,3}\s+(m\d+|milestone|marco)\b/i.test(line)) stage = null;

@@ -18,6 +18,7 @@
  * The stop hook refreshes it when the run reaches a final status, so a hand-edited report never closes the run stale.
  * Node.js 18+, built-in modules only.
  */
+import { liveProcs } from "./procs.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
@@ -153,6 +154,8 @@ export function build(d) {
     out.push("");
   }
 
+  const live = safe(() => liveProcs(d), []);
+  if (live.length) out.push("## Background processes still running", "", ...live.map((p) => `- ${p.name} (pid ${p.pid}): \`${p.cmd}\``), "");
   out.push(safe(() => guard.markdown(guard.check(d)), "## Integrity\n").trim(), "");
   if (u) out.push(usage.markdown(u).trim(), "");
   // the screenshots last and full size, so they can actually be looked at (in the .md and in the PDF)
@@ -171,7 +174,7 @@ export const unfilled = (text) => (String(text).replace(/<!--[\s\S]*?-->/g, "").
 export const isTemplate = (text) => !String(text || "").trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(text);
 
 // the "## " sections build() writes from the records: a refresh replaces them; every other section is the agent's
-const GENERATED = /^(⚠ Assumptions made without a gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Usage|Appendix — screenshots|Appendix — files)\b/;
+const GENERATED = /^(⚠ Assumptions made without a gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Background processes still running|Usage|Appendix — screenshots|Appendix — files)\b/;
 // written with <fill…> by build(), then by the agent: kept once filled in
 const FILLED_BY_AGENT = /^(How to run it|Blocker|Paused)\b/;
 
