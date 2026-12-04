@@ -34,7 +34,7 @@
 import { liveProcs } from "./procs.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { get as cfgGet } from "./config_get.mjs";
+import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import * as guard from "./guard.mjs";
 import { SCRIPTS_DIR, isFile, isMain, readText } from "./lib.mjs";
 import { addSession, bindFromTranscript, loadMeta, saveMeta } from "./session.mjs";
@@ -276,6 +276,14 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
   // IN_PROGRESS (or anything that is not a final status)
   // subagents of this session still running and nothing else ready to start: their completion wakes the agent
   if (background && !(s.plan?.ready || []).some((t) => t.status === "pending")) return null;
+  // the subagent steps running already fill limits.max_parallel_agents: starting more now would exceed it, so the
+  // main session only waits (like "waiting on subagents")
+  const capN = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
+  const running = (s.plan?.activeTasks || []).filter((t) => t.by === "subagent");
+  if (capN > 0 && running.length >= capN && running.length === (s.plan?.activeTasks || []).length) {
+    if (onIdle) onIdle(`smart-long-run: waiting on subagents (${running.map((t) => t.id).join(", ")}) — limits.max_parallel_agents ${capN} reached, the turn may end; you will be woken when one finishes`);
+    return null;
+  }
   const idle = idleWaiting(d, s.plan);
   if (idle) {
     if (onIdle) onIdle(idle);

@@ -37,6 +37,7 @@
  * every criterion [x] and no round recorded, are blocking findings until a new round approves.
  * Node.js 18+, built-in modules only.
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fmtLocal, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
@@ -208,12 +209,12 @@ export function scope(d, { full = false, early = false } = {}) {
   if (early) return earlyScope(d, rounds, crits, round);
   if (!last) return all("first round");
   if (full) return all("--full");
-  const { changed, adopted, orphans: now } = changes(d, crits, last);
+  const { changed, adopted, orphans: now, outside } = changes(d, crits, last);
   // files an early round could not attribute: the first regular round after it looks at everything
   const lastRegular = rounds.findLastIndex((r) => !r.early);
   const orphans = [...new Set([...now, ...rounds.slice(lastRegular + 1).flatMap((r) => r.orphans || [])])];
   const res = all(`changed outside every criterion's files: ${orphans.slice(0, 5).join(", ")}${orphans.length > 5 ? ` (+${orphans.length - 5})` : ""}`);
-  if (orphans.length) return { ...res, changed };
+  if (orphans.length) return { ...res, changed, outside };
   const seen = latestVerdicts(rounds);
   const judge = [];
   const carry = [];
@@ -226,7 +227,7 @@ export function scope(d, { full = false, early = false } = {}) {
     else if (!c.files.length && changed.length && !c.command) judge.push({ id: c.id, why: "no files: (end to end) and something changed" });
     else carry.push({ id: c.id, from: s.from, command: c.command || "" });
   }
-  return { full: false, round, judge, carry, changed, why: "incremental" };
+  return { full: false, round, judge, carry, changed, outside, why: "incremental" };
 }
 
 /** A path under the run's own state dir (.longrun/…), relative to the project root. */
@@ -256,12 +257,21 @@ function changes(d, crits, last) {
   const built = builtBy(d);
   const ids = new Set(crits.map((c) => c.id));
   const adopted = new Map(); // criterion → files it adopts
-  const orphans = changed.filter((f) => !owned(f)).filter((f) => {
+  const unowned = changed.filter((f) => !owned(f)).filter((f) => {
     const cs = (built.get(f) || []).filter((id) => ids.has(id));
     for (const id of cs) adopted.set(id, [...(adopted.get(id) || []), f]);
     return !cs.length;
   });
-  return { changed, adopted, orphans };
+  // no step built it and the working tree is clean: it changed in a commit made outside the run (R35) — noted, not judged
+  const outside = unowned.filter((f) => !built.has(f) && cleanInTree(d, f));
+  const orphans = unowned.filter((f) => !outside.includes(f));
+  return { changed: changed.filter((f) => !outside.includes(f)), adopted, orphans, outside };
+}
+
+/** True when git says the file has no uncommitted change (false outside git or on error). */
+function cleanInTree(d, f) {
+  const r = spawnSync("git", ["status", "--porcelain", "--", f], { cwd: projectRoot(d), encoding: "utf8" });
+  return r.status === 0 && !r.stdout.trim();
 }
 
 const owns = (c, changed, adopted) => [...changed.filter((f) => c.files.some((g) => globRe(g).test(f))), ...(adopted.get(c.id) || [])];
@@ -322,15 +332,17 @@ export function scopeText(s) {
     "fix its blocking findings and give each one a new criterion D<n> whose verify: runs a regression test written for it — this round then judges the fixes, instead of a review reopening an approved run. " +
     "Then `hook.mjs done post_verification <state_dir> --evidence \"…\"` (or `skip --reason` if it cannot run here)."] : [];
   // while the verifier runs, the main session waits: the suite twice at once doubles load and time (all-tests-green)
+  const note = s.outside?.length ? [`  committed outside the run (not judged): ${s.outside.slice(0, 8).join(", ")}${s.outside.length > 8 ? ` (+${s.outside.length - 8})` : ""}`] : [];
   const hold = "  While it runs, do not re-run the suite or the other long commands yourself (verify.mjs holds those until `record`): wait for its answer.";
-  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, hold, ...review];
-  if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`, ...review];
+  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...note, hold, ...review];
+  if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`, ...note, ...review];
   const cmds = s.carry.filter((c) => c.command).map((c) => c.id);
   return [
     `[verification] round ${s.round} judges ${s.judge.length} of ${s.judge.length + s.carry.length} criteria (incremental):`,
     ...s.judge.map((j) => `  - ${j.id} — ${j.why}`),
     ...(s.carry.length ? [`  carried over (PASSED, files untouched since): ${s.carry.map((c) => `${c.id} (round ${c.from})`).join(", ")}`] : []),
     ...(s.changed.length ? [`  changed since round ${s.round - 1}: ${s.changed.slice(0, 12).join(", ")}${s.changed.length > 12 ? ` (+${s.changed.length - 12})` : ""}`] : []),
+    ...note,
     hold,
     `  Tell the verifier: judge only ${s.judge.map((j) => j.id).join(", ")} in full; for end-to-end criteria focus on the flows the changed files touch.` +
       (cmds.length ? ` For the carried ones, only re-run their commands as a regression check (\`verify.mjs <state_dir> ${cmds.join(" ")} --verifier\`) — no review; one that fails is FAILED.` : ""),

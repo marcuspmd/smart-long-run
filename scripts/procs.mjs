@@ -24,11 +24,24 @@ export function readProcs(d) {
     return [];
   }
 }
-const save = (d, list) => fs.writeFileSync(file(d), JSON.stringify(list, null, 2) + "\n");
+const save = (d, list) => {
+  const tmp = `${file(d)}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2) + "\n");
+  fs.renameSync(tmp, file(d));
+};
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Poll until the pid is gone, up to ms. */
+const waitGone = (pid, ms) => {
+  for (let t = 0; t < ms; t += 50) {
+    if (!exists(pid)) return true;
+    sleepMs(50);
+  }
+  return !exists(pid);
+};
 
 /** Process start time (`ps -o lstart=`): tells a pid from a later process that reused it. "" when unavailable (win32, failure). */
 export function identity(pid) {
-  if (process.platform === "win32") return "";
+  if (process.platform === "win32" || process.env.LONGRUN_PROCS_NO_LSTART === "1") return "";
   try {
     const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" });
     return r.status === 0 ? String(r.stdout || "").trim() : "";
@@ -64,8 +77,18 @@ export function start(d, cmd, name, argv = null) {
   child.on("error", () => {});
   child.unref();
   fs.closeSync(fd);
+  let lstart = identity(child.pid);
+  for (let i = 0; !lstart && i < 2; i++) {
+    sleepMs(100);
+    lstart = identity(child.pid);
+  }
+  if (!lstart) {
+    const msg = `identity not verified for ${n} (${child.pid}) — stop will trust the pid`;
+    console.error(`procs.mjs: ${msg}`);
+    appendEntry(d, `background process: ${msg}`);
+  }
   const list = readProcs(d);
-  list.push({ pid: child.pid, name: n, cmd, lstart: identity(child.pid), started: new Date().toISOString() });
+  list.push({ pid: child.pid, name: n, cmd, lstart: lstart || null, started: new Date().toISOString() });
   save(d, list);
   appendEntry(d, `background process started: ${n} (${child.pid})`, `\`${cmd}\``);
   return child.pid;
@@ -74,32 +97,49 @@ export function start(d, cmd, name, argv = null) {
 export function stop(d, pids = null) {
   const list = readProcs(d);
   const stopped = [];
+  const failed = [];
   for (const p of list) {
     if (p.stopped || p.stale || (pids && !pids.includes(p.pid))) continue;
     if (!ours(p)) {
       p.stale = true; // the pid is gone or belongs to another process now: never signal it
       continue;
     }
-    for (const target of [-p.pid, p.pid]) {
-      try {
-        process.kill(target, "SIGTERM");
-        break;
-      } catch {
-        /* try the single pid, or it is already gone */
+    const sig = (s) => {
+      for (const target of [-p.pid, p.pid]) {
+        try {
+          process.kill(target, s);
+          return;
+        } catch {
+          /* try the single pid, or it is already gone */
+        }
       }
+    };
+    sig("SIGTERM");
+    if (!waitGone(p.pid, 3000)) {
+      sig("SIGKILL");
+      waitGone(p.pid, 1000);
+    }
+    if (exists(p.pid)) {
+      failed.push(p);
+      continue;
     }
     p.stopped = new Date().toISOString();
     stopped.push(p);
     appendEntry(d, `background process stopped: ${p.name} (${p.pid})`);
   }
   save(d, list);
+  stopped.failed = failed;
   return stopped;
 }
 
 function main(argv) {
   const [d, cmd, ...rest] = argv;
-  if (!d || !isFile(path.join(d, "STATE.md")) && !fs.existsSync(d)) {
+  if (!d) {
     console.error("usage: procs.mjs <state_dir> start [--name x] -- <cmd> | list | stop [pid…|--all]");
+    return 2;
+  }
+  if (!isFile(path.join(d, "STATE.md")) && !isFile(path.join(d, "DONE.md"))) {
+    console.error(`procs.mjs: ${d}: not a run directory (no STATE.md)`);
     return 2;
   }
   if (cmd === "start") {
@@ -128,7 +168,11 @@ function main(argv) {
       return 2;
     }
     const s = stop(d, pids);
-    console.log(s.length ? `stopped: ${s.map((p) => `${p.name} (${p.pid})`).join(", ")}` : "nothing to stop");
+    console.log(s.length ? `stopped: ${s.map((p) => `${p.name} (${p.pid})`).join(", ")}` : s.failed.length ? "nothing stopped" : "nothing to stop");
+    if (s.failed.length) {
+      console.error(`procs.mjs stop: still alive after SIGKILL: ${s.failed.map((p) => `${p.name} (${p.pid})`).join(", ")}`);
+      return 1;
+    }
     return 0;
   }
   console.error("procs.mjs: unknown command (start | list | stop)");

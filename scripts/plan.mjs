@@ -587,9 +587,9 @@ export function reportMarkdown(d) {
   if (!p.exists || !p.total) out.push(P ? "_Sem PLAN.md com passos._" : "_No PLAN.md with steps._", "");
   else {
     const par = p.stages.filter((s) => s.mode === "parallel").length;
-    out.push(`${P ? "Passos" : "Steps"}: ${p.done}/${p.total} (${p.pct}%) · ${p.stages.filter((s) => s.total).length} ${P ? "etapas" : "stages"} (${par} ${P ? "em paralelo" : "parallel"})`, "");
+    out.push(`${P ? "Passos" : "Steps"}: ${p.done}/${p.total} (${p.pct}%) · ${p.stages.filter((s) => s.total && !(s.n === 0 && !s.name)).length} ${P ? "etapas" : "stages"} (${par} ${P ? "em paralelo" : "parallel"})`, "");
     for (const s of p.stages.filter((x) => x.total)) {
-      out.push(`### ${P ? "Etapa" : "Stage"} ${s.n} — ${s.name || "—"} · ${s.mode}`, "",
+      out.push(s.n === 0 && !s.name ? `### ${P ? "Passos fora de uma etapa reconhecida" : "Steps outside a recognized stage"}` : `### ${P ? "Etapa" : "Stage"} ${s.n} — ${s.name || "—"} · ${s.mode}`, "",
         `| ${P ? "Passo" : "Step"} | ${P ? "Critérios" : "Criteria"} | ${P ? "Por" : "By"} | ${P ? "O que foi entregue" : "What was delivered"} |`, "|---|---|---|---|");
       for (const t of s.tasks) {
         const mark = { done: "✅", active: "⏳", failed: "❌", pending: "⬜" }[t.status];
@@ -653,8 +653,8 @@ function printNotes(d) {
 function briefModel(d) {
   try {
     const root = projectRoot(d);
-    const m = models(root, resolveEnvironment(root)[0]).implement?.config;
-    return m && m !== "inherit" ? ` · model: "${m}"` : "";
+    const m = models(root, resolveEnvironment(root)[0]).implement?.pass;
+    return m && m !== "inherit" && m !== "(omit model)" ? ` · model: "${m}"` : "";
   } catch {
     return "";
   }
@@ -1025,7 +1025,10 @@ function main(argv) {
         }
         const stage = plan.stages.find((s) => s.n === t.stage);
         const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
-        const by = a.by || (!parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
+        // `by: main` written on the step in PLAN.md is a choice: above the handoff it needs --deviation, not a silent subagent
+        const writtenMain = !parallel && over && !a.by && /\bby:\s*main\b/i.test(readLines(path.join(d, "PLAN.md"))[t.line] || "") &&
+          !(t.details || []).some((l) => /<(?:fill|preencher)/i.test(l)); // an untouched draft's default by: main is not a choice
+        const by = a.by || (writtenMain ? "main" : !parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
         if (!parallel && over) {
           handed[id] = /subagent/i.test(by);
           if (/^main/i.test(by)) {
@@ -1103,8 +1106,15 @@ function main(argv) {
       }
       const alsoReady = readySteps(d, fresh);
       if (alsoReady.length) {
-        console.log(`[plan] ready too (their dependencies are done, files disjoint): start ${alsoReady.map((t) => t.id).join(", ")} in this same turn — ` +
-          `\`plan.mjs start ${alsoReady.map((t) => t.id).join(" ")}\`, one subagent each`);
+        const busy = fresh.tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
+        const room = cap > 0 ? Math.max(0, cap - busy) : alsoReady.length;
+        const now = alsoReady.slice(0, room);
+        const next = alsoReady.slice(room);
+        if (now.length) {
+          console.log(`[plan] ready too (their dependencies are done, files disjoint): start ${now.map((t) => t.id).join(", ")} in this same turn — ` +
+            `\`plan.mjs start ${now.map((t) => t.id).join(" ")}\`, one subagent each`);
+        }
+        if (next.length) console.log(`[plan] ready next (limits.max_parallel_agents ${cap} reached): ${next.map((t) => t.id).join(", ")} — start each as one finishes`);
       }
       for (const s of fresh.stages.filter((x) => x.mode === "parallel" && started.some((t) => t.stage === x.n))) {
         if (started.some((t) => t.stage === s.n && /^main/i.test(t.by)) && s.tasks.length > 1) {
@@ -1152,12 +1162,14 @@ function main(argv) {
         }
         // `by: subagent` is what `start` planned; the transcripts say whether a subagent really ran for it
         let byNote = t.by || "main";
+        let confirmed = false;
         if (/subagent/i.test(t.by || "")) {
           const usage = usageOnce();
           if (!transcriptsReadable(usage)) byNote = `${t.by} (unconfirmed: no transcript of this run's sessions to check)`;
           else {
             const run = attribute(d, usage).steps.get(id);
             if (run) {
+              confirmed = true;
               byNote = `${t.by} · confirmed: ${run.provider || "subagent"} ${String(run.id || "").slice(0, 8)}${run.description ? ` — ${short(run.description, 50)}` : ""}`;
             } else if ((parallelStep(d, t) || handoffs(d)[id]) && !devs.some((x) => x.valid && x.text.includes(id))) {
               const since = starts(d)[id];
@@ -1207,7 +1219,7 @@ function main(argv) {
             ...(dur != null ? [`- took: ${took(dur)} (start → done)`] : [])].join("\n"));
         // billing-e2e-realistic: T2.1–T2.3 were started and closed in the same minute because their work had
         // been done inside T1.2/T1.3 — the plan's timeline then says nothing about where the time went
-        if (dur != null && dur < 60_000 && !ids.slice(1).length && !spawnedFor(d, t, since)) {
+        if (dur != null && dur < 60_000 && !ids.slice(1).length && !confirmed && !spawnedFor(d, t, since)) {
           console.log(`[plan] ⚠ ${id} closed ${took(dur)} after its start. If its work was done during another step, say so in --summary ` +
             `("ran during T1.2") — and next time \`plan.mjs start\` each step when its work begins, so the log times each one.`);
         }
@@ -1218,9 +1230,16 @@ function main(argv) {
       console.log(`[plan] done ${recorded.join(", ")} · ${progressLine(p)}`);
       printNotes(d);
       if (p.ready.length) {
-        const ids2 = p.ready.map((t) => t.id);
-        console.log(`[plan] ready NOW — their dependencies are done, do not wait for the rest of the stage: ${ids2.join(", ")}. ` +
-          `Start them in this turn: \`plan.mjs start ${ids2.join(" ")}\` (one subagent each, launched together; the others keep running).`);
+        const cap2 = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
+        const busy2 = parsePlan(d).tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
+        const room2 = cap2 > 0 ? Math.max(0, cap2 - busy2) : p.ready.length;
+        const ids2 = p.ready.slice(0, room2).map((t) => t.id);
+        const next2 = p.ready.slice(room2).map((t) => t.id);
+        if (ids2.length) {
+          console.log(`[plan] ready NOW — their dependencies are done, do not wait for the rest of the stage: ${ids2.join(", ")}. ` +
+            `Start them in this turn: \`plan.mjs start ${ids2.join(" ")}\` (one subagent each, launched together; the others keep running).`);
+        }
+        if (next2.length) console.log(`[plan] ready next (limits.max_parallel_agents ${cap2} reached): ${next2.join(", ")} — start each as one finishes`);
       }
       if (!a.files && !changed.length) console.log("[plan] ⚠ no changed files found (git) — pass --files a,b so the report says what was built");
       // a stage just closed with work left: its criteria can be verified now, in the background, while the next stages run

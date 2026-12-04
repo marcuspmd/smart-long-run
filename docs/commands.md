@@ -59,9 +59,9 @@ You rarely call these yourself.
 | `node scripts/verify.mjs [D1 …] [--lint]` | run the command criteria and record them |
 | `node scripts/verification.mjs scope \| record \| list \| show` | independent verifier rounds |
 | `node scripts/evidence.mjs attach \| list \| refresh \| standalone` | screenshots and files |
-| `node scripts/guard.mjs scope <state_dir> <paths…> [--from <rev>]` | exit 1 when a file changed since the seal falls outside the allowed prefixes/globs; files that already existed at the seal and are unchanged are ignored. Notes the commits made after the seal (sha7 + author), since they count as changes; `--from <rev>` compares from another revision (a bad rev: exit 2) |
+| `node scripts/guard.mjs scope <state_dir> <paths…> [--from <rev>]` | exit 1 when a file changed since the seal falls outside the allowed prefixes/globs; files that already existed at the seal and are unchanged are ignored. Notes the commits made after the seal (sha7 + author), since they count as changes; `--from <rev>` compares from another revision (a bad rev or a value starting with `-`: refused) |
 | `node scripts/procs.mjs <state_dir> start [--name x] -- <cmd>` | start a background process detached; output in `<state_dir>/tmp/procs/<name>.log`, registered in `procs.json`, LOG entry. The stop hook holds a final status (DONE/PARTIAL/BLOCKED/PAUSED) while a registered process is alive; `REPORT.md` lists live ones |
-| `node scripts/procs.mjs <state_dir> list \| stop [pid… \| --all]` | list the live registered processes · stop some or all |
+| `node scripts/procs.mjs <state_dir> list \| stop [pid… \| --all]` | list the live registered processes · stop some or all. `stop` sends SIGTERM, waits up to 3 s, then SIGKILL; a process is marked stopped only when dead (exit 1 otherwise); a dir that is not a run is refused. A `start` whose process identity (`ps lstart`) could not be read warns "identity not verified" |
 | `node scripts/guard.mjs seal \| check \| ack <id…> --reason "…"` | contract integrity; `ack --all-protected --reason "…"` acknowledges every not-yet-acknowledged `protected:` finding in one LOG entry |
 | `node scripts/report.mjs [--force \| --stdout]` | write `REPORT.md` |
 | `node scripts/log.mjs "<title>" ["<line>" …]` | add a diary entry |

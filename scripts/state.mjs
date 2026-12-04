@@ -144,7 +144,7 @@ export function parseDone(d) {
 
 // ---------- PLAN.md ----------
 // "## Stage 2 — Base UI · parallel"  (also Etapa / Fase / Wave, paralelo / sequencial)
-const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)(?:\s*[·|—–]|\s+-)\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)(?:[\s,(:;]+[^·|—–]*)?$/i;
+const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)(?:\s*[·|—–]|\s+-)\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)(?:[\s,(:;]+[^·|—–]*|\s*[—–-]\s+.*)?$/i;
 const STAGE_LIKE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+\d+/i;
 // "- [ ] T2.1 Header with the co-branding (D1) | files: src/Header* | by: subagent"
 const TASK_RE = /^(?<ind>\s*)-\s*\[(?<mark>[ xX~!])\]\s*(?<id>T\d+(?:\.\d+)*)\b\s*(?<rest>.*)$/;

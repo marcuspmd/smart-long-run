@@ -31,6 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { get as cfgGet, resolvePath } from "./config_get.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
+import { KNOWN_HOOKS, findSkill, getHookConfig, isCommand } from "./hook.mjs";
 
 /** Budget of a run when neither STATE.md nor the config sets one (kept in sync with usage.mjs). */
 const DEFAULT_BUDGET = { time: "4h", tokens: "10M" };
@@ -275,6 +276,11 @@ export function describe(root = null, environ = process.env) {
     warnings: modelWarnings(env, mdl),
     initialized: ["yml", "yaml"].some((x) => isFile(path.join(root, ".ai", `long-run.${x}`))),
   };
+  for (const h of KNOWN_HOOKS) {
+    const v = getHookConfig(h, root);
+    if (v && !isCommand(v) && !findSkill(v, root))
+      info.warnings.push(`hook ${h} runs skill '${v}', which is not installed — install it or clear hooks.${h} in .ai/long-run.yml`);
+  }
   const hook = stopHookInstalled(root, env);
   const missing = missingHooks(root, env);
   const WHY = { "edit guard (PreToolUse)": "the main session can write the files of parallel steps itself",
