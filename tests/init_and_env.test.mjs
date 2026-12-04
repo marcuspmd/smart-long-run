@@ -38,16 +38,16 @@ describe("init.sh", () => {
 
   it("claude-code with every option", () => {
     p.write("package.json", '{"scripts":{"test":"vitest","lint":"eslint ."}}');
-    const r = p.run("init.sh", ["--defaults", "--env", "claude-code", "--hooks", "review", "--language", "en",
+    const r = p.run("init.sh", ["--defaults", "--env", "claude-code", "--language", "en",
       "--mode", "lean", "--budget-time", "3h", "--budget-tokens", "5M", "--unversioned",
       "--criterion", 'No new "TODO"', "--no-auto-memory"]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!p.read(".ai/long-run.yml").includes("{{"));
     assert.equal(cfg("environment"), "claude-code");
     assert.deepEqual(env.CLASSES.map((c) => cfg(`models.${c}`)), ["haiku", "haiku", "sonnet", "opus", "opus"]);
-    assert.equal(cfg("hooks.post_grill_me"), "smart-plan-review");
-    assert.equal(cfg("hooks.post_plan"), "smart-plan-review");
-    assert.equal(cfg("hooks.post_verification"), "smart-code-review");
+    assert.equal(cfg("hooks.post_grill_me"), null);
+    assert.equal(cfg("hooks.post_plan"), null);
+    assert.equal(cfg("hooks.post_verification"), null);
     assert.equal(config.lookup(config.parse(p.read(".ai/long-run.yml")), "hooks.telemetry"), null);
     assert.equal(cfg("limits.max_duration"), "3h");
     assert.equal(cfg("limits.max_tokens"), "5M");
@@ -81,7 +81,7 @@ describe("init.sh", () => {
 
   it("bad arguments", () => {
     for (const args of [["--defaults", "--language"], ["--defaults", "--env", "--force"], ["--bogus"],
-      ["--defaults", "--env", "vscode"], ["--defaults", "--hooks", "all"]]) {
+      ["--defaults", "--env", "vscode"], ["--defaults", "--hooks", "all"], ["--defaults", "--hooks", "review"], ["--defaults", "--companions", "install"]]) {
       const r = p.run("init.sh", args);
       assert.equal(r.status, 1, args.join(" "));
       assert.ok(r.stderr.includes("[init]"), args.join(" "));

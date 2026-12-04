@@ -100,11 +100,6 @@ Saying "toca sozinho", "vou sair" or `/long-run` triggers it even on a small tas
 | [Architecture](docs/architecture.md) | how the pieces fit |
 | [Tests and evals](docs/evals.md) | how it is tested and what was measured |
 
-## Works well with
-
-- [`smart-plan-review`](https://github.com/marcuspmd/smart-plan-review): review the plan before the run starts.
-- [`smart-code-review`](https://github.com/marcuspmd/smart-code-review): review the diff before "done".
-
 ## License
 
 MIT © Marcus Paulo

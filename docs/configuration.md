@@ -4,7 +4,7 @@
 
 ## Set up a project
 
-In the agent: `/smart-long-run init`. It surveys the project, asks about language, mode, commands, agent, review skills, budget, git, hooks, subagents at once, verification rounds and context size, then writes `.ai/long-run.yml` and the memory file. If a config is already there, it shows it and asks before replacing it. Protocol: [`references/init-workflow.md`](../references/init-workflow.md).
+In the agent: `/smart-long-run init`. It surveys the project, asks about language, mode, commands, agent, budget, git, hooks, subagents at once, verification rounds and context size, then writes `.ai/long-run.yml` and the memory file. If a config is already there, it shows it and asks before replacing it. Protocol: [`references/init-workflow.md`](../references/init-workflow.md).
 
 Without a project config, a run uses the defaults (and your global config, if any), and the agent tells you init was not done.
 
@@ -80,11 +80,11 @@ commands: # become "nothing broken" criteria in every run
   build: ""
 
 always_criteria:
-  - "smart-code-review returns no blocking findings"
+  - "no new TODO without a ticket"
 
 hooks: # optional lifecycle hooks (references/optional.md)
-  post_plan: "smart-plan-review"
-  post_verification: "smart-code-review"
+  post_plan: "my-plan-review"
+  post_verification: "my-review-skill"
 
 state: { dir: ".longrun", per_run_dir: true, versioned: true, archive: true }
 git: { commit_per_milestone: false }
@@ -202,7 +202,7 @@ bash scripts/install-hook.sh --uninstall
 
 In Claude Code, Codex and Antigravity a PreToolUse guard (`edit-guard.mjs`) also keeps the main session from writing the files of steps that run in parallel: those go to subagents. While the run is `IN_PROGRESS` with open criteria, the session that owns it cannot end its turn — it is told to re-read `STATE.md` and continue. `DONE` is refused while criteria are open or the integrity check has findings; over budget, the agent is told to pause the run cleanly and is then let go. It never touches a session that does not own a run, and gives up after 30 forced continuations without progress or 200 in all. See [`references/environments.md`](../references/environments.md).
 
-Lifecycle hooks that call review skills (`smart-plan-review`, `smart-code-review`), the companion-skills manager and the decision-log helper are optional extras: [`references/optional.md`](../references/optional.md).
+Lifecycle hooks that call any skill or command and the decision-log helper are optional extras: [`references/optional.md`](../references/optional.md).
 
 After updating the skill, run `install-hook.sh` again and start a new session. `node scripts/env.mjs` warns about missing hooks.
 

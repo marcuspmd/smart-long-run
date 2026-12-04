@@ -145,6 +145,8 @@ export function parseDone(d) {
 // ---------- PLAN.md ----------
 // "## Stage 2 — Base UI · parallel"  (also Etapa / Fase / Wave, paralelo / sequencial)
 const STAGE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*?)(?:\s*[·|—–]|\s+-)\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)(?:[\s,(:;]+[^·|—–]*|\s*[—–-]\s+.*)?$/i;
+// strong separator first: the name is greedy, so the mode after the LAST "·" / "|" wins ("API — sequential — then UI · parallel")
+const STAGE_STRONG_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+(\d+)\s*[—–:-]\s*(.*)\s*[·|]\s*(parallel|sequential|paralel[oa]|sequencial|em paralelo|em sequência|em sequencia)(?:[\s,(:;]+[^·|—–]*|\s*[—–-]\s+.*)?$/i;
 const STAGE_LIKE_RE = /^#{2,3}\s+(?:stage|etapa|fase|wave|onda)\s+\d+/i;
 // "- [ ] T2.1 Header with the co-branding (D1) | files: src/Header* | by: subagent"
 const TASK_RE = /^(?<ind>\s*)-\s*\[(?<mark>[ xX~!])\]\s*(?<id>T\d+(?:\.\d+)*)\b\s*(?<rest>.*)$/;
@@ -174,7 +176,7 @@ export function parsePlan(d) {
     return stage;
   };
   lines.forEach((line, i) => {
-    const sm = line.match(STAGE_RE);
+    const sm = line.match(STAGE_STRONG_RE) || line.match(STAGE_RE);
     if (sm) {
       stage = { n: parseInt(sm[1], 10), name: sm[2].trim(), mode: /^(parallel|paralel|em paralelo)/i.test(sm[3]) ? "parallel" : "sequential", why: "", tasks: [] };
       out.stages.push(stage);

@@ -27,7 +27,6 @@
 | `bash scripts/install-commands.sh [--env …] [--user] [--uninstall]` | install the slash commands |
 | `bash scripts/install-mcp.sh [--env …] [--print \| --uninstall]` | register the MCP server ([MCP server](mcp.md)) |
 | `bash scripts/install-statusline.sh [--user] [--uninstall]` | status line with context use (Claude Code) |
-| `bash scripts/skills.sh status \| install \| init \| upgrade` | companion review skills |
 | `node scripts/env.mjs [--json]` | detected agent, hooks, models, budget, warnings |
 | `bash scripts/load-config.sh` | print the effective config files |
 

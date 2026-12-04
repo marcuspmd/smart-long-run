@@ -42,7 +42,7 @@ The round limit (`max_rounds`) counts regular rounds since the last `follow-up N
 6. **Work, verify, report.** Phases 2 to 6 as usual, scaled to the follow-up. Plan the new criteria only.
    `verify.mjs` re-runs every command criterion, since the new work may break old ones. The independent verifier
    judges the new and the changed criteria (`verification.mjs scope`). Regenerate `REPORT.md` with `report.mjs`
-   and say in its summary what the follow-up changed: `PARTIAL → DONE`, a new criterion, a fixed bug.
+   and say in its summary what the follow-up changed: `PARTIAL → DONE`, a new criterion, a fixed bug. The criteria a follow-up adds are listed together after the gate in the report (not as no-gate assumptions), and the docs-only rule of `references/verifier.md` applies to follow-ups too.
 
 ## What not to do
 

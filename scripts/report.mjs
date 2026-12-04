@@ -78,11 +78,22 @@ export function build(d) {
   // assumptions and corrected provisional criteria
   const spec = isFile(path.join(d, "SPEC.md")) ? readText(path.join(d, "SPEC.md")) : "";
   const assumed = spec.split("\n").filter((l) => /\((assumed|assumido|presumido)[^)]*\)/i.test(l)).map((l) => `- ${one(l.replace(/^\s*[-*]\s*/, ""), 300)}`);
-  const provisional = crits.filter((c) => c.provisional).map((c) => `- ${c.id} is provisional (no gate): ${one(c.text)}`);
+  // gate approved: provisional criteria the lock does not know were added after the gate (follow-ups, findings): one line, no ⚠
+  const lockIds = st.gate === "approved" ? safe(() => guard.readLock(d), null)?.criteria || {} : null;
+  const isLate = (c) => lockIds && !lockIds[c.id];
+  const provisional = crits.filter((c) => c.provisional && !isLate(c)).map((c) => `- ${c.id} is provisional (no gate): ${one(c.text)}`);
+  const late = crits.filter((c) => c.provisional && isLate(c));
   const corrected = log.filter((e) => /^criterion corrected|^critério corrigido/i.test(e.title)).map((e) => `- ${e.title}: ${one(e.body, 300)}`);
   const firsts = [...assumed, ...provisional, ...corrected];
   if (firsts.length || st.gate === "assumed") {
     out.push("## ⚠ Assumptions made without a gate / provisional criteria corrected", "", ...(firsts.length ? firsts : ["- gate: assumed — see SPEC.md"]), "");
+  }
+
+  if (late.length) {
+    const pt0 = /^pt/i.test(String(safe(() => cfgGet("language", projectRoot(d), null), "") || ""));
+    out.push(pt0 ? "## Critérios adicionados depois do gate" : "## Criteria added after the gate", "",
+      pt0 ? `${late.length} critérios adicionados depois do gate (follow-ups e achados da verificação — sem gate próprio): ${late.map((c) => c.id).join(", ")}`
+        : `${late.length} criteria added after the gate (follow-ups and verification findings — no gate of their own): ${late.map((c) => c.id).join(", ")}`, "");
   }
 
   // criteria no independent round (not a self-check) ever judged: passed on the main session's word alone
@@ -148,7 +159,8 @@ export function build(d) {
     for (const r of rounds) {
       const who = r.subagent ? ` · subagent ${r.subagent.provider} ${String(r.subagent.id).slice(0, 8)}` : "";
       const dev = r.deviation ? ` · deviation: ${one(r.deviation, 120)}` : "";
-      out.push(`- round ${r.round}${r.early ? " (early)" : ""} · ${String(r.at).slice(0, 16).replace("T", " ")} · ${r.by}${r.model ? ` (${r.model})` : ""}${who}${dev}: ` +
+      const reg = rounds.length > regular.length && !r.early ? ` (regular ${regular.indexOf(r) + 1})` : "";
+      out.push(`- round ${r.round}${r.early ? " (early)" : reg} · ${String(r.at).slice(0, 16).replace("T", " ")} · ${r.by}${r.model ? ` (${r.model})` : ""}${who}${dev}: ` +
         `${r.final}${r.failed?.length ? ` (${r.failed.join(", ")})` : ""} — ${r.file}`);
     }
     out.push("");
@@ -174,7 +186,7 @@ export const unfilled = (text) => (String(text).replace(/<!--[\s\S]*?-->/g, "").
 export const isTemplate = (text) => !String(text || "").trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(text);
 
 // the "## " sections build() writes from the records: a refresh replaces them; every other section is the agent's
-const GENERATED = /^(⚠ Assumptions made without a gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Background processes still running|Usage|Appendix — screenshots|Appendix — files)\b/;
+const GENERATED = /^(⚠ Assumptions made without a gate|Criteria added after the gate|Critérios adicionados depois do gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Background processes still running|Usage|Appendix — screenshots|Appendix — files)\b/;
 // written with <fill…> by build(), then by the agent: kept once filled in
 const FILLED_BY_AGENT = /^(How to run it|Blocker|Paused)\b/;
 

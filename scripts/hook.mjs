@@ -3,16 +3,16 @@
  * Lifecycle hooks runner for smart-long-run.
  *
  * Supports running custom validation commands, telemetry logging, and triggering
- * external skills (such as running smart-plan-review after grill-me).
+ * external skills (such as running my-plan-review after grill-me).
  *
  * Configured under `hooks:` in `.ai/long-run.yml`:
  *   hooks:
- *     post_grill_me: "smart-plan-review"   # skill to run after /grill-me / contract
+ *     post_grill_me: "my-plan-review"   # skill to run after /grill-me / contract
  *     post_contract: ""
- *     post_plan: "smart-plan-review"
+ *     post_plan: "my-plan-review"
  *     pre_execution: ""
  *     post_execution: ""
- *     post_verification: "smart-code-review"
+ *     post_verification: "my-review-skill"
  *     on_change_of_approach: ""
  *     on_decision: ""
  *
@@ -29,9 +29,9 @@
  *   node hook.mjs list [--json]
  *
  * A skill hook counts as done only once `done` (or `skip`) is recorded: `run` only hands the skill to the agent.
- * e2e-flows / all-tests-green: the "Delegating to skill" line counted as the review, smart-code-review (installed
+ * e2e-flows / all-tests-green: the "Delegating to skill" line counted as the review, my-review-skill (installed
  * in .agents/skills, which Claude Code's Skill tool does not list) was declared "not installed" and never ran,
- * and post_plan's smart-plan-review never ran at all. `run` now names the skill's SKILL.md wherever it is.
+ * and post_plan's my-plan-review never ran at all. `run` now names the skill's SKILL.md wherever it is.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -147,7 +147,7 @@ export function runHook(name, stateDir, { reason = "", evidence = "", envExtra =
     return { status: "executed", hook: name, command: value, exit_code: code, stdout, stderr };
   }
 
-  // 2. Skill invocation required (e.g. smart-plan-review, smart-code-review)
+  // 2. Skill invocation required (e.g. my-plan-review, my-review-skill)
   recordEvent({ stateDir, event: `hook_${name}`, decision: `Delegating to skill '${value}' via hook '${name}'`,
     rationale: reason || `Post-hook '${name}' requires running skill '${value}'`, evidence, metadata: { hook: name, skill: value } });
   const extra = name === "post_verification"
@@ -158,7 +158,7 @@ export function runHook(name, stateDir, { reason = "", evidence = "", envExtra =
   if (!file) {
     return { status: "invoke_skill", hook: name, skill: value, skill_file: null,
       message: `Skill '${value}' (hook ${name}) is not installed in any skill folder of this project or user. ` +
-        `Install it (\`bash ${path.join(SCRIPTS_DIR, "skills.sh")} install ${value}\`) and run it, or — only if that is impossible here — ` +
+        `Install it (e.g. \`npx -y skills add <owner>/${value}\`) and run it, or — only if that is impossible here — ` +
         `\`hook.mjs skip ${name} <state_dir> --reason "why"\` (logged as a deviation, shown in the report).` + close };
   }
   return { status: "invoke_skill", hook: name, skill: value, skill_file: file,

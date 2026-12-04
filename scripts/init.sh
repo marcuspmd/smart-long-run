@@ -12,8 +12,6 @@
 #   bash init.sh --mode lean          auto | lean | full (default auto)
 #   bash init.sh --env claude-code    claude-code | antigravity | gemini-cli | codex | other | auto
 #                                     (default: detected by env.mjs) — sets models.* for that agent
-#   bash init.sh --hooks review       review: smart-plan-review after grill-me/plan and
-#                                     smart-code-review after verification · none (default)
 #   bash init.sh --budget-time 3h     default active-time budget per run (default: 4h; "none" = no limit)
 #   bash init.sh --budget-tokens 5M   default token budget per run (default: 10M; "none" = no limit)
 #   bash init.sh --max-agents 4       subagents at once (default 4)
@@ -23,9 +21,6 @@
 #   bash init.sh --unversioned        state.versioned: false and the state dir goes to .gitignore
 #   bash init.sh --criterion "..."    add an always_criteria entry (repeatable)
 #   bash init.sh --no-auto-memory     memory.auto_update: false (only suggest learnings)
-#   bash init.sh --companions install smart-code-review + smart-plan-review: install the missing ones
-#                                     and init them here · init: only init the installed ones ·
-#                                     skip (default with --defaults; interactive mode asks)
 #   bash init.sh --global             write ~/.ai/long-run.yml instead (no command detection, no memory)
 #   bash init.sh --force              overwrite an existing config
 #   bash init.sh --detect             only print the detected commands and environment
@@ -36,7 +31,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/_node.sh"; require_node init
 ROOT="${PWD}"
 DEFAULTS=0; GLOBAL=0; FORCE=0; DETECT_ONLY=0; LANGUAGE=""; MODE=""; AUTO_MEM=""
-ENVNAME=""; HOOKS=""; MAX_AGENTS=""; MAX_ROUNDS=""; HANDOFF=""; CTX_WINDOW=""; BUDGET_TIME=""; BUDGET_TOKENS=""; VERSIONED=""; CRITERIA=(); COMPANIONS=""
+ENVNAME=""; MAX_AGENTS=""; MAX_ROUNDS=""; HANDOFF=""; CTX_WINDOW=""; BUDGET_TIME=""; BUDGET_TOKENS=""; VERSIONED=""; CRITERIA=()
 
 die() { echo "[init] $*" >&2; exit 1; }
 need() { # need <flag> <value...>
@@ -52,7 +47,6 @@ while [[ $# -gt 0 ]]; do
     --language|-l)   need "$@"; LANGUAGE="$2"; shift 2 ;;
     --mode|-m)       need "$@"; MODE="$2"; shift 2 ;;
     --env|-e)        need "$@"; ENVNAME="$2"; shift 2 ;;
-    --hooks)         need "$@"; HOOKS="$2"; shift 2 ;;
     --max-agents)    need "$@"; MAX_AGENTS="$2"; shift 2 ;;
     --max-rounds)    need "$@"; MAX_ROUNDS="$2"; shift 2 ;;
     --handoff-context) need "$@"; HANDOFF="$2"; shift 2 ;;
@@ -62,8 +56,7 @@ while [[ $# -gt 0 ]]; do
     --criterion)     need "$@"; CRITERIA+=("$2"); shift 2 ;;
     --unversioned)   VERSIONED="false"; shift ;;
     --no-auto-memory) AUTO_MEM="false"; shift ;;
-    --companions)    need "$@"; COMPANIONS="$2"; shift 2 ;;
-    -h|--help)       sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help)       sed -n '2,26p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (bash init.sh --help)" ;;
   esac
 done
@@ -134,18 +127,6 @@ if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
   read -r -p "Language for reports and state files [${LANGUAGE:-pt-BR}]: " a; LANGUAGE="${a:-${LANGUAGE:-pt-BR}}"
   read -r -p "Mode (auto/lean/full) [${MODE:-auto}]: " a; MODE="${a:-${MODE:-auto}}"
   read -r -p "Agent (claude-code/antigravity/gemini-cli/codex/other/auto) [${ENVNAME:-$DETECTED_ENV}]: " a; ENVNAME="${a:-${ENVNAME:-$DETECTED_ENV}}"
-  if [ -z "$COMPANIONS" ] && [ "$GLOBAL" -ne 1 ]; then
-    MISSING="$(bash "$SCRIPT_DIR/skills.sh" missing | tr '\n' ' ')"
-    UNINIT="$(bash "$SCRIPT_DIR/skills.sh" uninitialized | tr '\n' ' ')"
-    COMPANIONS="skip"
-    if [ -n "${MISSING// /}" ]; then
-      read -r -p "Not installed: ${MISSING% }. Install and initialize them for the review hooks? (Y/n): " a; no "$a" || COMPANIONS="install"
-    elif [ -n "${UNINIT// /}" ]; then
-      read -r -p "Not initialized in this project: ${UNINIT% }. Initialize them now? (Y/n): " a; no "$a" || COMPANIONS="init"
-    fi
-    [ "$COMPANIONS" != "skip" ] && [ -z "$HOOKS" ] && HOOKS="review"
-  fi
-  read -r -p "Review hooks: smart-plan-review after grill-me/plan, smart-code-review after verification (review/none) [${HOOKS:-none}]: " a; HOOKS="${a:-${HOOKS:-none}}"
   read -r -p "Default time budget per run (e.g. 3h; 'none' = no limit) [${BUDGET_TIME:-4h}]: " a; BUDGET_TIME="${a:-$BUDGET_TIME}"
   read -r -p "Default token budget per run (e.g. 5M; 'none' = no limit) [${BUDGET_TOKENS:-10M}]: " a; BUDGET_TOKENS="${a:-$BUDGET_TOKENS}"
   read -r -p "Subagents at once [${MAX_AGENTS:-4}]: " a; MAX_AGENTS="${a:-$MAX_AGENTS}"
@@ -167,14 +148,11 @@ if [ "$DEFAULTS" -ne 1 ] && [ -t 0 ]; then
   fi
   while read -r -p "Extra done criterion for every run (empty to finish): " a && [ -n "$a" ]; do CRITERIA+=("$a"); done
 fi
-LANGUAGE="${LANGUAGE:-pt-BR}"; MODE="${MODE:-auto}"; ENVNAME="${ENVNAME:-$DETECTED_ENV}"; HOOKS="${HOOKS:-none}"
+LANGUAGE="${LANGUAGE:-pt-BR}"; MODE="${MODE:-auto}"; ENVNAME="${ENVNAME:-$DETECTED_ENV}"
 case "$MODE" in auto|lean|full) ;; *) die "invalid --mode '$MODE' (auto|lean|full)" ;; esac
 case "$ENVNAME" in auto|claude-code|antigravity|gemini-cli|codex|other) ;; *) die "invalid --env '$ENVNAME' (claude-code|antigravity|gemini-cli|codex|other|auto)" ;; esac
-case "$HOOKS" in review|none) ;; *) die "invalid --hooks '$HOOKS' (review|none)" ;; esac
-COMPANIONS="${COMPANIONS:-skip}"
-case "$COMPANIONS" in install|init|skip) ;; *) die "invalid --companions '$COMPANIONS' (install|init|skip)" ;; esac
 
-ARGS=(--language "$LANGUAGE" --mode "$MODE" --env "$ENVNAME" --detected-env "$DETECTED_ENV" --hooks "$HOOKS"
+ARGS=(--language "$LANGUAGE" --mode "$MODE" --env "$ENVNAME" --detected-env "$DETECTED_ENV"
       --test "$TEST" --lint "$LINT" --typecheck "$TYPECHECK" --build "$BUILD"
       --budget-time "$BUDGET_TIME" --budget-tokens "$BUDGET_TOKENS"
       --max-agents "$MAX_AGENTS" --max-rounds "$MAX_ROUNDS" --handoff-context "$HANDOFF" --context-window "$CTX_WINDOW")
@@ -182,7 +160,7 @@ ARGS=(--language "$LANGUAGE" --mode "$MODE" --env "$ENVNAME" --detected-env "$DE
 [ "$AUTO_MEM" = "false" ] && ARGS+=(--no-auto-memory)
 for c in "${CRITERIA[@]+"${CRITERIA[@]}"}"; do ARGS+=(--criterion "$c"); done
 node "$SCRIPT_DIR/render_config.mjs" "$CFG" "${ARGS[@]}"
-echo "[init] Wrote $CFG (environment: $ENVNAME, mode: $MODE, hooks: $HOOKS)"
+echo "[init] Wrote $CFG (environment: $ENVNAME, mode: $MODE)"
 
 if [ "$GLOBAL" -ne 1 ]; then
   # state dir out of git when not versioned
@@ -208,15 +186,6 @@ if [ "$GLOBAL" -ne 1 ]; then
   MEMF="$(node "$SCRIPT_DIR/config_get.mjs" memory.file .ai/long-run-memory.md --root "$ROOT")"
   if [ "$SEEDED" -gt 0 ]; then echo "[init] Memory at $MEMF seeded with $SEEDED detected command(s)"
   else echo "[init] Memory at $MEMF created empty (no project commands detected — that is expected for a bare folder)"; fi
-
-  # companion skills (review hooks): a failure here never undoes the config written above
-  if [ "$COMPANIONS" != "skip" ]; then
-    bash "$SCRIPT_DIR/skills.sh" "$COMPANIONS" || echo "[init] WARNING: companion skills step failed — re-run: bash $SCRIPT_DIR/skills.sh $COMPANIONS" >&2
-  fi
-  if [ "$HOOKS" = "review" ]; then
-    MISSING="$(bash "$SCRIPT_DIR/skills.sh" missing | tr '\n' ' ')"
-    [ -n "${MISSING// /}" ] && echo "[init] WARNING: review hooks need ${MISSING% } — bash $SCRIPT_DIR/skills.sh install" >&2
-  fi
 
   case "$ENVNAME" in
     claude-code|gemini-cli|antigravity|codex)

@@ -32,8 +32,11 @@ describe("verifier runs in the LOG", () => {
     assert.equal(log(), before);
     const ev = fs.readFileSync(path.join(p.state, "evidence.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     assert.equal(ev.at(-1).by, "verifier");
+    // D68 (follow-up 4): ids that all pass write no entry of their own; a run of every criterion does
     p.run("verify.mjs", ["D1", "--force"]);
-    assert.match(log(), /verify\.mjs: 1\/1 passed/);
+    assert.equal(log(), before);
+    p.run("verify.mjs", ["--force"]);
+    assert.match(log(), /verify\.mjs: 3\/3 passed/);
   });
   it("record puts one summary line in the round's entry", () => {
     markPending(p.state);

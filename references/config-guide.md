@@ -104,12 +104,12 @@ state:
 # Optional lifecycle hooks (references/optional.md): a skill name (the agent invokes it) or a shell
 # command (run from the project root). Not the stop hook — that one is installed by install-hook.sh.
 hooks:
-  post_grill_me: "smart-plan-review"   # skill or command executed after /grill-me to validate the plan/contract
+  post_grill_me: ""   # skill or command executed after /grill-me to validate the plan/contract
   post_contract: ""                   # skill or command after contract gate
-  post_plan: "smart-plan-review"       # skill or command after plan creation
+  post_plan: ""       # skill or command after plan creation
   pre_execution: ""                   # check/command before execution loop
   post_execution: ""                  # command after execution loop
-  post_verification: "smart-code-review" # skill or command before the final verifier round
+  post_verification: "" # skill or command before the final verifier round
   on_change_of_approach: ""           # hook when 3 failures trigger approach change
   on_decision: ""                     # hook when a key decision is recorded
 
@@ -146,14 +146,10 @@ memory:
 | `commands.*` | detected from the project at the contract phase |
 | `always_criteria` | `[]` |
 | `state.dir` / `per_run_dir` / `versioned` / `archive` | `.longrun` / true / true / true |
-| `hooks.*` | `""` (init `--hooks review` sets smart-plan-review / smart-code-review) |
+| `hooks.*` | `""` (any skill name or shell command) |
 | `git.commit_per_milestone` | false |
 | `memory.file` / `auto_update` | `.ai/long-run-memory.md` / true |
 
 Budget formats, what each model class covers and the parallelism rules: `budget-and-models.md`.
 
 **Upgrading from 1.2.** A config written by an older `init` has `max_duration: ""` and `max_tokens: 0`. The empty duration now means "the default" (4h), while `0` still means "no token limit" — `node scripts/env.mjs` prints the budget a new run would get. Set both explicitly to what you want.
-
-## Sharing with smart-code-review / smart-plan-review
-
-All three keep their files under `.ai/`. They do not read each other's config, but a long run can end by invoking `smart-code-review` on its diff — add it to `always_criteria` (e.g. `"smart-code-review returns no blocking findings"`).

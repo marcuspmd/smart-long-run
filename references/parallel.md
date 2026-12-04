@@ -40,7 +40,7 @@ Shared wiring files (a module that registers every feature, a barrel `index.ts`,
 
 `plan.mjs start` / `done` respect `limits.max_parallel_agents`: steps beyond the cap are printed as "ready next … start each as one finishes", and the stop hook lets the turn end when every active step is a subagent's (`by: subagent`, with or without a suffix such as `(codex)`) and they fill the cap.
 
-A `| by: main` written on a step is not dropped silently: above `limits.handoff_context` the step still goes to a subagent, and `start` prints a note — to keep it in the main session, `--by main --deviation "why"`.
+A `| by: main` written on a step is not dropped silently: above `limits.handoff_context` the step still goes to a subagent, and `start` prints a note — to keep it in the main session, `--by main --deviation "why"`. The note applies only to steps of a sequential stage; in a parallel stage the step is a subagent's anyway, so nothing is printed.
 
 A **sequential stage** is the same with one step at a time (`--by main`, or one subagent). Past `limits.handoff_context` (150k) it goes to a subagent: `--by main` then needs `--deviation "why"`.
 

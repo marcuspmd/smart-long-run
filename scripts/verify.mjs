@@ -449,8 +449,9 @@ function main(argv) {
     }
   }
   const { results, failed } = verify(d, ids, { timeoutS, ...(a.verifier ? { by: "verifier" } : {}) });
+  // ids that all pass leave only the evidence record; a failure or a run of every criterion reaches the LOG
   // the verifier's runs are summarized once, in its round's entry (cost-tracker round 8: 22 "verify.mjs: 1/1 passed" entries)
-  if (!a.verifier || failed) logRun(d, results, failed); // failures reach the LOG even if the verifier dies before `record`
+  if (failed || (!a.verifier && !ids.length)) logRun(d, results, failed); // failures reach the LOG even if the verifier dies before `record`
   if (a.json) {
     console.log(JSON.stringify({ dir: d, results, failed }, null, 2));
     return failed ? 1 : 0;

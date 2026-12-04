@@ -4,7 +4,7 @@
  *
  * Usage: node render_config.mjs <out> --language L --mode M --env E [--detected-env E]
  *                        [--test CMD] [--lint CMD] [--typecheck CMD] [--build CMD]
- *                        [--hooks review|none] [--budget-time 3h|none] [--budget-tokens 5M|none]
+ *                        [--budget-time 3h|none] [--budget-tokens 5M|none]
  *                        (budget flags left out → the defaults: 4h and 10M tokens)
  *                        [--max-agents 4] [--max-rounds 10] [--handoff-context 150k|none] [--context-window 200k|1M]
  *                        (--context-window left out → commented in the file: the dashboard reads it from the agent)
@@ -38,7 +38,6 @@ export function render(a) {
   if (!/^(none|\d+(\.\d+)?\s*[km]?)$/i.test(handoff)) throw new Error(`invalid --handoff-context '${handoff}' (e.g. 150k, none)`);
   const modelEnv = a.env === "auto" ? a.detected_env : a.env;
   const mdl = DEFAULT_MODELS[modelEnv] || DEFAULT_MODELS.other;
-  const review = a.hooks === "review";
   const subs = {
     "{{MAX_ROUNDS}}": count(a.max_rounds, 10, "--max-rounds"),
     "{{MAX_AGENTS}}": count(a.max_agents, 4, "--max-agents"),
@@ -51,8 +50,6 @@ export function render(a) {
     "{{MAX_TOKENS}}": q(a.budget_tokens || "10M"),
     "{{VERSIONED}}": a.unversioned ? "false" : "true",
     "{{AUTO_MEMORY}}": a.no_auto_memory ? "false" : "true",
-    "{{HOOK_PLAN_REVIEW}}": review ? "smart-plan-review" : "",
-    "{{HOOK_CODE_REVIEW}}": review ? "smart-code-review" : "",
   };
   for (const c of CLASSES) subs[`{{MODEL_${c.toUpperCase()}}}`] = mdl[c];
   let s = readText(TPL);
@@ -69,7 +66,6 @@ const SPEC = {
   "--mode": { name: "mode", type: "string", default: "auto" },
   "--env": { name: "env", type: "string", default: "auto" },
   "--detected-env": { name: "detected_env", type: "string", default: "other" },
-  "--hooks": { name: "hooks", type: "string", default: "none" },
   "--test": { name: "test", type: "string", default: "" },
   "--lint": { name: "lint", type: "string", default: "" },
   "--typecheck": { name: "typecheck", type: "string", default: "" },
@@ -88,7 +84,7 @@ const SPEC = {
 if (isMain(import.meta.url)) {
   try {
     const { opts: a, positionals } = parseArgs(process.argv.slice(2), SPEC);
-    const choices = { mode: ["auto", "lean", "full"], env: ["auto", ...ENVIRONMENTS], detected_env: ENVIRONMENTS, hooks: ["review", "none"] };
+    const choices = { mode: ["auto", "lean", "full"], env: ["auto", ...ENVIRONMENTS], detected_env: ENVIRONMENTS };
     for (const [k, allowed] of Object.entries(choices)) {
       if (!allowed.includes(a[k])) throw new Error(`invalid ${k} '${a[k]}' (${allowed.join("|")})`);
     }

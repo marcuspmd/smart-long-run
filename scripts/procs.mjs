@@ -30,17 +30,6 @@ const save = (d, list) => {
   fs.renameSync(tmp, file(d));
 };
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/** The leader pid or any member of its process group is still there (ESRCH: gone; EPERM: alive). */
-const groupAlive = (pid) => {
-  if (exists(pid)) return true;
-  if (process.platform === "win32") return false;
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (e) {
-    return e?.code === "EPERM";
-  }
-};
 /** Poll until the leader and its whole group are gone, up to ms. */
 const waitGone = (pid, ms) => {
   for (let t = 0; t < ms; t += 50) {
@@ -71,11 +60,49 @@ const exists = (pid) => {
 };
 /** Still the process we started: exists, and (when recorded) same start time. */
 const ours = (p) => Number.isInteger(p.pid) && exists(p.pid) && (!p.lstart || identity(p.pid) === p.lstart);
-const alive = ours;
+/** `ps` state of the pid ("" when gone or unavailable); `Z…` is a zombie: dead, only waiting for its parent to reap it. */
+const psStat = (pid) => {
+  try {
+    const r = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+    return r.status === 0 ? String(r.stdout || "").trim() : "";
+  } catch {
+    return "";
+  }
+};
+const zombie = (pid) => psStat(pid).startsWith("Z");
+/** Some non-zombie process is still in the process group `pgid` (win32: unknown, false). */
+const groupMembers = (pgid) => {
+  if (process.platform === "win32") return false;
+  try {
+    const r = spawnSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8" });
+    if (r.status !== 0) return false;
+    return String(r.stdout || "").split("\n").some((l) => {
+      const m = l.trim().match(/^(\d+)\s+(\S+)/);
+      return m && Number(m[1]) === pgid && !m[2].startsWith("Z");
+    });
+  } catch {
+    return false;
+  }
+};
+/** The leader itself is ours and not a zombie. */
+const leaderLive = (p) => ours(p) && !zombie(p.pid);
+/** The leader exited: its pid is gone, or is our own process left as a zombie. A pid now held by another process is not (D50). */
+const leaderExited = (p) => !exists(p.pid) || (zombie(p.pid) && (!p.lstart || identity(p.pid) === p.lstart));
+/** Leader exited but a live process remains in its group. */
+const groupOnly = (p) => Number.isInteger(p.pid) && !leaderLive(p) && leaderExited(p) && groupMembers(p.pid);
+const alive = (p) => leaderLive(p) || groupOnly(p);
+/** The leader pid or any live member of its process group is still there. */
+const groupAlive = (pid) => (exists(pid) && !zombie(pid)) || groupMembers(pid);
 
-/** Registered, not stopped and still running. */
+/** Registered, not stopped and still running (group_only: only the group is left, the leader exited). */
 export function liveProcs(d) {
-  return readProcs(d).filter((p) => !p.stopped && !p.stale && alive(p));
+  const out = [];
+  for (const p of readProcs(d)) {
+    if (p.stopped || p.stale) continue;
+    if (leaderLive(p)) out.push(p);
+    else if (groupOnly(p)) out.push({ ...p, group_only: true });
+  }
+  return out;
 }
 
 export function start(d, cmd, name, argv = null) {
@@ -111,7 +138,7 @@ export function stop(d, pids = null) {
   const failed = [];
   for (const p of list) {
     if (p.stopped || p.stale || (pids && !pids.includes(p.pid))) continue;
-    if (!ours(p)) {
+    if (!alive(p)) {
       p.stale = true; // the pid is gone or belongs to another process now: never signal it
       continue;
     }
@@ -168,7 +195,7 @@ function main(argv) {
   }
   if (cmd === "list") {
     const live = liveProcs(d);
-    for (const p of live) console.log(`${p.pid}\t${p.name}\t${p.cmd}`);
+    for (const p of live) console.log(`${p.pid}\t${p.name}\t${p.cmd}${p.group_only ? "  (group: leader exited)" : ""}`);
     if (!live.length) console.log("no live background processes");
     return 0;
   }

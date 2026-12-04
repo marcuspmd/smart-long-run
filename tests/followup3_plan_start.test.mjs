@@ -21,9 +21,10 @@ afterEach(() => p.cleanup());
 describe("start: max_parallel_agents and 'ready too'", () => {
   it("with the cap reached, the ready step is 'next, as each one finishes'", () => {
     p.write(".ai/long-run.yml", "limits:\n  max_parallel_agents: 2\n");
-    writePlan("# Plan\n\n## Stage 1 — par (parallel)\n\n- [ ] T1.1 a | files: a/** | by: subagent\n- [ ] T1.2 b | files: b/** | by: subagent\n- [ ] T1.3 c | files: c/** | by: subagent\n");
+    writePlan("# Plan\n\n## Stage 1 — par · parallel\n\n- [ ] T1.1 a | files: a/** | by: subagent\n- [ ] T1.2 b | files: b/** | by: subagent\n- [ ] T1.3 c | files: c/** | by: subagent\n");
     const r = plan("start", "T1.1", "T1.2");
     assert.equal(r.status, 0, r.stderr);
+    assert.match(fs.readFileSync(path.join(p.state, "PLAN.md"), "utf8"), /\[~\] T1\.1 a[\s\S]*\[~\] T1\.2 b[\s\S]*\[ \] T1\.3 c/);
     assert.match(r.stdout, /ready next \(limits\.max_parallel_agents 2 reached\): T1\.3 — start each as one finishes/);
     assert.doesNotMatch(r.stdout, /ready too/);
     assert.doesNotMatch(r.stdout, /T1\.3 in this same turn/);
@@ -31,7 +32,7 @@ describe("start: max_parallel_agents and 'ready too'", () => {
 
   it("with room for part of them, only those go in 'ready too'; the rest in 'ready next'", () => {
     p.write(".ai/long-run.yml", "limits:\n  max_parallel_agents: 2\n");
-    writePlan("# Plan\n\n## Stage 1 — par (parallel)\n\n- [ ] T1.1 a | files: a/** | by: subagent\n- [ ] T1.2 b | files: b/** | by: subagent\n- [ ] T1.3 c | files: c/** | by: subagent\n");
+    writePlan("# Plan\n\n## Stage 1 — par · parallel\n\n- [ ] T1.1 a | files: a/** | by: subagent\n- [ ] T1.2 b | files: b/** | by: subagent\n- [ ] T1.3 c | files: c/** | by: subagent\n");
     const r = plan("start", "T1.1");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /ready too .*: start T1\.2 in this same turn/);
@@ -47,7 +48,7 @@ describe("start: by: main written in the PLAN", () => {
     const r = plan("start", "T1.1");
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /T1\.1 says by: main in PLAN\.md.*goes to a subagent.*--by main --deviation/);
-    assert.match(fs.readFileSync(path.join(p.state, "PLAN.md"), "utf8"), /\[~\] T1\.1|\[ \] T1\.1/);
+    assert.match(fs.readFileSync(path.join(p.state, "PLAN.md"), "utf8"), /- \[~\] T1\.1/);
     assert.equal(plan("start", "T1.1").status, 0);
   });
 
@@ -78,10 +79,13 @@ describe("done: fast close of a confirmed subagent step", () => {
 describe("brief model", () => {
   it("uses models.implement.pass", () => {
     process.env.LONGRUN_ENV = "antigravity";
+    p.write(".ai/long-run.yml", "models:\n  antigravity:\n    implement: gemini-3-pro\n");
     const m = models(p.root, "antigravity").implement;
+    assert.notEqual(m.pass, m.config);
+    assert.equal(m.pass, "gemini_3_pro");
     const head = subagentBrief(p.state, { id: "T1", title: "Thing", details: [], criteria: [], files: ["a.mjs"] }).split("\n")[0];
-    if (m.pass && m.pass !== "inherit" && m.pass !== "(omit model)") assert.ok(head.includes(`model: "${m.pass}"`), head);
-    else assert.ok(!head.includes("model:"), head);
+    assert.ok(head.includes(`model: "${m.pass}"`), head);
+    assert.ok(!head.includes(`model: "${m.config}"`), head);
     delete process.env.LONGRUN_ENV;
   });
 });
@@ -89,7 +93,7 @@ describe("brief model", () => {
 describe("done: ready NOW respects max_parallel_agents", () => {
   it("with the cap full of other subagents, a ready step is 'ready next'", () => {
     p.write(".ai/long-run.yml", "limits:\n  max_parallel_agents: 1\n");
-    writePlan("# Plan\n\n## Stage 1 — par (parallel)\n\n- [~] T1.1 a | files: a/** | by: subagent\n- [~] T1.2 b | files: b/** | by: subagent\n- [ ] T1.3 c | files: c/** | by: subagent\n");
+    writePlan("# Plan\n\n## Stage 1 — par · parallel\n\n- [~] T1.1 a | files: a/** | by: subagent\n- [~] T1.2 b | files: b/** | by: subagent\n- [ ] T1.3 c | files: c/** | by: subagent\n");
     const r = plan("done", "T1.1", "--summary", "implemented the thing fully", "--files", "a/x.js");
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /ready NOW/);

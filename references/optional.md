@@ -21,25 +21,12 @@ node {baseDir}/scripts/hook.mjs list                      # what is configured (
 node {baseDir}/scripts/hook.mjs run post_plan <state_dir> # at that moment of the run
 ```
 
-- The value is a **skill name** (no spaces or shell characters, e.g. `smart-plan-review`): the script answers `invoke_skill` and names the skill's `SKILL.md` wherever it is installed (`.claude/skills`, `.agents/skills`, `~/.claude/skills`, …) — run that skill now (if your skill tool does not list it, read that file and follow it) and fold its findings into `SPEC.md` / `PLAN.md` / the code before going on. Then record it: `hook.mjs done <hook> <state_dir> --evidence "what it found and what changed"`. Running the hook only hands the skill over: until `done` (or `skip --reason`, a logged deviation, when it truly cannot run here) the hook is pending — `plan.mjs start` refuses the first step while `post_plan` is pending, and `verification.mjs scope` keeps asking for `post_verification`.
+- The value is a **skill name** (no spaces or shell characters, e.g. `my-plan-review`): the script answers `invoke_skill` and names the skill's `SKILL.md` wherever it is installed (`.claude/skills`, `.agents/skills`, `~/.claude/skills`, …) — run that skill now (if your skill tool does not list it, read that file and follow it) and fold its findings into `SPEC.md` / `PLAN.md` / the code before going on. Then record it: `hook.mjs done <hook> <state_dir> --evidence "what it found and what changed"`. Running the hook only hands the skill over: until `done` (or `skip --reason`, a logged deviation, when it truly cannot run here) the hook is pending — `plan.mjs start` refuses the first step while `post_plan` is pending, and `verification.mjs scope` keeps asking for `post_verification`.
 - The value is a **command** (has a space, a path separator, or ends in `.sh` / `.py` / `.js` / `.mjs`): it runs from the project root with `LONGRUN_RUN` (and, as before, `LONGRUN_DIR`) = the state dir, `LONGRUN_SLUG` and `HOOK_NAME` set; a non-zero exit is reported, not fatal.
 - Every trigger is appended to `LOG.md`.
 - `env.mjs` (phase 0) prints a WARNING when a configured hook (any of `post_*`, `pre_execution`, `on_*`) names a skill that is not installed: install it or clear the key, or the hook will have nothing to run.
 
-`init.sh --hooks review` sets `post_grill_me` / `post_plan` to `smart-plan-review` and `post_verification` to `smart-code-review`.
-
-## Companion skills (`scripts/skills.sh`)
-
-[`smart-plan-review`](https://github.com/marcuspmd/smart-plan-review) and [`smart-code-review`](https://github.com/marcuspmd/smart-code-review) are separate skills the hooks above can call.
-
-```bash
-bash {baseDir}/scripts/skills.sh status                 # installed? initialized in this project?
-bash {baseDir}/scripts/skills.sh install [--global]     # install the missing ones, then init them here
-bash {baseDir}/scripts/skills.sh init                   # only initialize the installed ones here
-bash {baseDir}/scripts/skills.sh upgrade                # update smart-long-run and the installed companions
-```
-
-"/smart-long-run upgrade", "atualiza as skills" → `skills.sh upgrade`, then `skills.sh status`; offer `skills.sh install` for a missing one and tell the user to restart the session.
+Hooks take any skill or command, with no preset: `init.sh` writes them empty. To update smart-long-run itself ("/smart-long-run upgrade", "atualiza as skills"): `npx -y skills update smart-long-run`, then tell the user to restart the session.
 
 ## Decision log helper (`scripts/telemetry.mjs`)
 

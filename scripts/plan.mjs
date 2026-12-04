@@ -38,6 +38,7 @@ import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
 import { SCRIPTS_DIR, fmtLocal, isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { PLAN_MARK, parseDone, parsePlan, parseState } from "./state.mjs";
+import * as guard from "./guard.mjs";
 import { hookPending } from "./hook.mjs";
 import { findStateDir } from "./statedir.mjs";
 import { budgetCheck, checkpoint, measure, parseTokens } from "./usage.mjs";
@@ -412,7 +413,7 @@ function editTask(d, id, fn) {
 
 function setMark(line, status, by) {
   let l = line.replace(/^(\s*-\s*\[)[ xX~!](\])/, `$1${PLAN_MARK[status]}$2`);
-  if (by) l = /\s\|\s*(by|por)\s*:/i.test(l) ? l.replace(/(\s\|\s*(?:by|por)\s*:\s*)[^|]*/i, `$1${by}`) : `${l} | by: ${by}`;
+  if (by) l = /\s\|\s*(by|por)\s*:/i.test(l) ? l.replace(/(\s\|\s*(?:by|por)\s*:\s*)[^|]*?(?=\s*\||\s*$)/i, `$1${by}`) : `${l} | by: ${by}`;
   return l;
 }
 
@@ -437,12 +438,30 @@ export function markStarted(d, ids, by = "subagent") {
   return marked;
 }
 
+/** "- verified: D1 PASS 21:45" per criterion of the step with an evidence record after the step started. */
+function verifiedLines(d, t, since) {
+  try {
+    const ev = guard.latestEvidence(d);
+    const out = [];
+    for (const id of t.criteria || []) {
+      const e = ev.get(id);
+      const at = e && Date.parse(e.at);
+      if (!e || !at || (since && at < Math.floor(since / 1000) * 1000)) continue;
+      const hm = new Date(at).toTimeString().slice(0, 5);
+      out.push(`- verified: ${id} ${e.exit === 0 ? "PASS" : `FAIL exit ${e.exit}`} ${hm}`);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 /** Keep STATE.md's "In progress" / "Next step" on the plan's real position. */
 function syncState(d) {
   const p = progress(d);
   const P = pt(d);
   const line = (t) => `${t.id} ${short(t.title, 90)}${t.by ? ` (${t.by})` : ""}`;
-  const head = p.stage ? `${P ? "Etapa" : "Stage"} ${p.stage.index}/${p.stage.of} (${p.stage.mode}) · ${p.done}/${p.total} ${P ? "passos" : "steps"} (${p.pct}%)` : `${p.done}/${p.total} (${p.pct}%)`;
+  const head = p.stage ? `${P ? "Etapa" : "Stage"} ${p.stage.index}/${p.stage.of} (${p.stage.mode}) · ${p.done}/${p.total} ${P ? "passos" : "steps"} (${p.pct}%)` : `${P ? "passos" : "steps"} ${p.done}/${p.total} (${p.pct}%)`;
   const now = p.activeTasks.length ? [head, ...p.activeTasks.map((t) => `- ${line(t)}`)].join("\n") : `${head}\n- ${P ? "nenhum passo em andamento" : "no step running"}`;
   const extra = p.ready.filter((t) => !p.next.some((x) => x.id === t.id));
   const readyNote = extra.length ? `\n${P ? "Prontos agora também (dependências feitas — não espere o resto da etapa)" : "Ready now too (dependencies done — do not wait for the rest of the stage)"}:\n${extra.map((t) => `- ${line(t)}`).join("\n")}` : "";
@@ -1213,9 +1232,11 @@ function main(argv) {
         const line = `  - done: ${fmtLocal()} — ${a.summary.trim()}${shown.length ? ` · files: ${shown.join(", ")}` : none}`;
         editTask(d, id, (block) => [setMark(block[0], "done"), ...block.slice(1).filter((l) => !/^\s+[-*]\s+(done|feito)\s*:/i.test(l)), line]);
         const dur = since ? Date.now() - since : null;
+        const ver = verifiedLines(d, t, since);
         appendLog(d, `step done: ${id} — ${short(t.title, 80)}`,
           [`- what: ${a.summary.trim()}`, `- by: ${byNote}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
             `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`,
+            ...ver,
             ...(dur != null ? [`- took: ${took(dur)} (start → done)`] : [])].join("\n"));
         // billing-e2e-realistic: T2.1–T2.3 were started and closed in the same minute because their work had
         // been done inside T1.2/T1.3 — the plan's timeline then says nothing about where the time went

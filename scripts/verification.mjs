@@ -113,19 +113,26 @@ const WORDS = {
   "NAO VERIFICAVEL": "NOT_VERIFIABLE", "NÃO VERIFICAVEL": "NOT_VERIFIABLE",
 };
 // one id ("D3"), a range ("D1..D11", "D1–D11", "D13 a D19", "D1 to D4") or a list ("D2, D5 e D7")
-const IDS = String.raw`D\d+(?:\s*(?:\.\.\.?|–|—|-|\bto\b|\ba\b|\baté\b)\s*D\d+|(?:\s*(?:,|\be\b|\band\b)\s*D\d+)+)?`;
+const IDS = String.raw`D\d+(?:\s*(?:\.\.\.?|…|–|—|-|\bto\b|\ba\b|\baté\b)\s*D\d+)?(?:\s*(?:,|&|\be\b|\band\b)\s*D\d+(?:\s*(?:\.\.\.?|…|–|—|-|\bto\b|\ba\b|\baté\b)\s*D\d+)?)*`;
 const VERDICT_RE = new RegExp(String.raw`^\s*(?:[-*+]\s*)?(?:\*\*)?(${IDS})(?:\*\*)?\s*(?:\([^)]*\)\s*)?[:—–-]\s*(?:\*\*)?(NOT[ _]VERIFIABLE|N[ÃA]O VERIFIC[ÁA]VEL|PASSED|PASSOU|PASS|APROVADO|FAILED|FALHOU|FAIL|FALHA|REPROVADO|OK)\b(?:\*\*)?\s*(?:[—–:-]\s*)?(.*)$`, "i");
 const FINAL_HEAD_RE = /^#+\s*(final verdict|veredito final|veredicto final)/i;
 const FINAL_RE = /\b(APPROVED|REJECTED|APROVADO|REPROVADO|REJEITADO)\b/i;
 
-/** "D1..D4" → [D1, D2, D3, D4]; "D2, D5" → [D2, D5]; "D3" → [D3]. */
+/** "D1..D4" → [D1..D4]; "D19, D21–D26, D28" → D19, D21..D26, D28; "D3 e D4" → [D3, D4]; "D3" → [D3]. */
 export function expandIds(s) {
-  const ids = String(s).toUpperCase().match(/D\d+/g) || [];
-  if (ids.length === 2 && !/,|\bE\b|\bAND\b/i.test(s)) {
-    const [a, b] = ids.map((x) => +x.slice(1));
-    if (b >= a && b - a < 200) return Array.from({ length: b - a + 1 }, (_, i) => `D${a + i}`);
+  const out = [];
+  for (const piece of String(s).toUpperCase().split(/,|\bE\b|\bAND\b|&/)) {
+    const ids = piece.match(/D\d+/g) || [];
+    if (ids.length === 2 && /^\s*D\d+\s*(?:\.\.\.?|…|–|—|-|\bA\b|\bATÉ\b|\bTO\b)\s*D\d+\s*$/.test(piece)) {
+      const [a, b] = ids.map((x) => +x.slice(1));
+      if (b >= a && b - a < 200) {
+        for (let i = a; i <= b; i++) out.push(`D${i}`);
+        continue;
+      }
+    }
+    out.push(...ids);
   }
-  return ids;
+  return [...new Set(out)];
 }
 
 /** { criteria: [{id, verdict, evidence, grouped}], final: 'APPROVED' | 'REJECTED' | null, failed: [ids] } */
@@ -222,13 +229,24 @@ export function scope(d, { full = false, early = false } = {}) {
     const s = seen.get(c.id);
     const mine = owns(c, changed, adopted);
     if (!s) judge.push({ id: c.id, why: "not judged yet" });
+    else if (s.v === "MISSING") judge.push({ id: c.id, why: `not judged in round ${s.missedIn}` });
     else if (s.v !== "PASSED") judge.push({ id: c.id, why: `${s.v.replace("_", " ")} in round ${s.round}` });
     else if (mine.length) judge.push({ id: c.id, why: `files changed: ${mine.slice(0, 3).join(", ")}${mine.length > 3 ? ` (+${mine.length - 3})` : ""}` });
     else if (!c.files.length && changed.length && !c.command) judge.push({ id: c.id, why: "no files: (end to end) and something changed" });
     else carry.push({ id: c.id, from: s.from, command: c.command || "" });
   }
+  // D67: only documentation changed after an APPROVED regular round, and every criterion it pulled in is a command one: re-run, no verifier round
+  const reg = rounds.findLast((r) => !r.early);
+  const byId = new Map(crits.map((c) => [c.id, c]));
+  if (reg?.final === "APPROVED" && judge.length && changed.length && changed.every(isDoc) &&
+      judge.every((j) => j.why.startsWith("files changed") && byId.get(j.id)?.command)) {
+    return { full: false, round, judge: [], rerun: judge.map((j) => j.id), docsOnly: true, carry: [...carry, ...judge.map((j) => ({ id: j.id, from: seen.get(j.id).from, command: byId.get(j.id).command }))], changed, outside, why: "only documentation changed" };
+  }
   return { full: false, round, judge, carry, changed, outside, why: "incremental" };
 }
+
+/** Documentation outside test directories: changing it never needs a verifier, only the command criteria that own it. */
+const isDoc = (f) => /\.(md|mdx|txt|rst)$/i.test(f) && !/(^|\/)(tests?|__tests__|spec)\//.test(f);
 
 /** A path under the run's own state dir (.longrun/…), relative to the project root. */
 function inState(d, f) {
@@ -282,7 +300,11 @@ const owns = (c, changed, adopted) => [...changed.filter((f) => c.files.some((g)
 /** criterion → { v, from, round } from the latest round that judged or carried it. */
 function latestVerdicts(rounds) {
   const seen = new Map();
-  for (const r of rounds) for (const [id, v] of Object.entries(r.verdicts || {})) seen.set(id, { v, from: (r.carried || {})[id] || r.round, round: r.round });
+  for (const r of rounds) {
+    for (const [id, v] of Object.entries(r.verdicts || {})) seen.set(id, { v, from: (r.carried || {})[id] || r.round, round: r.round });
+    // in the round's scope but given no verdict (R56): the earlier verdict no longer stands, the next scope judges it
+    for (const id of r.missing || []) if (!(id in (r.verdicts || {}))) seen.set(id, { ...(seen.get(id) || {}), v: "MISSING", missedIn: r.round, round: r.round });
+  }
   return seen;
 }
 
@@ -311,6 +333,7 @@ function earlyScope(d, rounds, crits, round) {
     }
     const mine = owns(c, changed, adopted);
     if (!s) judge.push({ id: c.id, why: "delivered, not judged yet" });
+    else if (s.v === "MISSING") judge.push({ id: c.id, why: `not judged in round ${s.missedIn}` });
     else if (s.v !== "PASSED") judge.push({ id: c.id, why: `${s.v.replace("_", " ")} in round ${s.round}` });
     else if (mine.length) judge.push({ id: c.id, why: `files changed: ${mine.slice(0, 3).join(", ")}${mine.length > 3 ? ` (+${mine.length - 3})` : ""}` });
     else carry.push({ id: c.id, from: s.from, command: c.command || "" });
@@ -338,6 +361,7 @@ export function scopeText(s) {
   const note = s.outside?.length ? [`  committed outside the run (not judged): ${s.outside.slice(0, 8).join(", ")}${s.outside.length > 8 ? ` (+${s.outside.length - 8})` : ""}`] : [];
   const hold = "  While it runs, do not re-run the suite or the other long commands yourself (verify.mjs holds those until `record`): wait for its answer.";
   if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...note, hold, ...review];
+  if (s.docsOnly) return [`[verification] round ${s.round}: only documentation changed since round ${s.round - 1} (approved) — no verifier round: re-run \`verify.mjs <state_dir> ${s.rerun.join(" ")}\`; a pass keeps them [x].`, ...note];
   if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`, ...note, ...review];
   const cmds = s.carry.filter((c) => c.command).map((c) => c.id);
   return [
