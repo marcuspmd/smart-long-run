@@ -30,13 +30,24 @@ const save = (d, list) => {
   fs.renameSync(tmp, file(d));
 };
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-/** Poll until the pid is gone, up to ms. */
+/** The leader pid or any member of its process group is still there (ESRCH: gone; EPERM: alive). */
+const groupAlive = (pid) => {
+  if (exists(pid)) return true;
+  if (process.platform === "win32") return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+};
+/** Poll until the leader and its whole group are gone, up to ms. */
 const waitGone = (pid, ms) => {
   for (let t = 0; t < ms; t += 50) {
-    if (!exists(pid)) return true;
+    if (!groupAlive(pid)) return true;
     sleepMs(50);
   }
-  return !exists(pid);
+  return !groupAlive(pid);
 };
 
 /** Process start time (`ps -o lstart=`): tells a pid from a later process that reused it. "" when unavailable (win32, failure). */
@@ -119,7 +130,7 @@ export function stop(d, pids = null) {
       sig("SIGKILL");
       waitGone(p.pid, 1000);
     }
-    if (exists(p.pid)) {
+    if (groupAlive(p.pid)) {
       failed.push(p);
       continue;
     }

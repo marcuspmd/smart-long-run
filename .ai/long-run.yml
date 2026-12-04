@@ -74,12 +74,12 @@ state:
 
 # Optional lifecycle hooks (references/optional.md): a skill name (the agent invokes it) or a shell command
 hooks:
-  post_grill_me: "smart-plan-review"               # after /grill-me (e.g. "smart-plan-review")
+  post_grill_me: ""               # after /grill-me (e.g. "smart-plan-review")
   post_contract: ""               # after the contract gate
-  post_plan: "smart-plan-review"                   # after PLAN.md (e.g. "smart-plan-review")
+  post_plan: ""                   # after PLAN.md (e.g. "smart-plan-review")
   pre_execution: ""               # pre-flight check before the execution loop
   post_execution: ""              # after the execution loop
-  post_verification: "smart-code-review"           # before the final verifier round (e.g. "smart-code-review")
+  post_verification: ""           # before the final verifier round (e.g. "smart-code-review")
   on_change_of_approach: ""       # when 3 failures force a change of approach
   on_decision: ""                 # when a key decision is recorded
 

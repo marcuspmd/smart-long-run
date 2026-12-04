@@ -618,7 +618,7 @@ export function scope(d, allowed, { from } = {}) {
     const log = git(root, ["log", "--format=%h %an", `${b.head}..HEAD`]).out.split("\n").map((l) => l.trim()).filter(Boolean);
     if (log.length) notes.push(`${log.length} commit(s) after the seal count as changes: ${log.join(", ")} — \`--from <rev>\` compares from another revision`);
   }
-  const diff = git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--end-of-options", base]);
+  const diff = git(root, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", base]);
   // a bad --from (or a seal head gone from history) must not read as "nothing changed"
   if (!diff.ok) return { ok: false, error: `git diff ${base} failed — is it a revision of this repo?` };
   const changed = new Set([

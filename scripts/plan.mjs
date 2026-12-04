@@ -1025,10 +1025,9 @@ function main(argv) {
         }
         const stage = plan.stages.find((s) => s.n === t.stage);
         const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
-        // `by: main` written on the step in PLAN.md is a choice: above the handoff it needs --deviation, not a silent subagent
-        const writtenMain = !parallel && over && !a.by && /\bby:\s*main\b/i.test(readLines(path.join(d, "PLAN.md"))[t.line] || "") &&
-          !(t.details || []).some((l) => /<(?:fill|preencher)/i.test(l)); // an untouched draft's default by: main is not a choice
-        const by = a.by || (writtenMain ? "main" : !parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
+        // `draft` writes `by: main` on every sequential step, so above the handoff it is not refused: the step goes to a subagent, with a note
+        const writtenMain = !parallel && over && !a.by && /\bby:\s*main\b/i.test(readLines(path.join(d, "PLAN.md"))[t.line] || "");
+        const by = a.by || (!parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
         if (!parallel && over) {
           handed[id] = /subagent/i.test(by);
           if (/^main/i.test(by)) {
@@ -1038,7 +1037,8 @@ function main(argv) {
               return 3;
             }
             skipped.push(id);
-          } else console.log(`[plan] ${id} goes to a subagent: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit})`);
+          } else if (writtenMain) console.log(`[plan] ${id} says by: main in PLAN.md, but the context is above limits.handoff_context (${over.ctx} > ${over.limit}) — it goes to a subagent; to keep it here: --by main --deviation "why"`);
+          else console.log(`[plan] ${id} goes to a subagent: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit})`);
         }
         if (parallel && /^main/i.test(by) && a.deviation && WEAK(a.deviation)) {
           console.error(`plan.mjs start: "${a.deviation}" is not a reason to skip subagents — the user asked for the work to run in parallel. ` +

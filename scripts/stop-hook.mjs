@@ -193,7 +193,7 @@ export function idleWaiting(d, plan) {
   if (!plan?.exists || !plan.total || (plan.ready || []).length) return null;
   const active = plan.activeTasks || [];
   if (active.length) {
-    if (!active.every((t) => t.by === "subagent")) return null;
+    if (!active.every((t) => /subagent/i.test(t.by || ""))) return null;
     return `smart-long-run: waiting on subagents (${active.map((t) => t.id).join(", ")}) — the turn may end; you will be woken when they finish`;
   }
   if (plan.done === plan.total && roundOpen(d)) return "smart-long-run: a verification round is open — the turn may end; you will be woken when the verifier finishes";
@@ -279,7 +279,7 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
   // the subagent steps running already fill limits.max_parallel_agents: starting more now would exceed it, so the
   // main session only waits (like "waiting on subagents")
   const capN = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
-  const running = (s.plan?.activeTasks || []).filter((t) => t.by === "subagent");
+  const running = (s.plan?.activeTasks || []).filter((t) => /subagent/i.test(t.by || ""));
   if (capN > 0 && running.length >= capN && running.length === (s.plan?.activeTasks || []).length) {
     if (onIdle) onIdle(`smart-long-run: waiting on subagents (${running.map((t) => t.id).join(", ")}) — limits.max_parallel_agents ${capN} reached, the turn may end; you will be woken when one finishes`);
     return null;

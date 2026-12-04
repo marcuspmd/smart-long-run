@@ -40,14 +40,24 @@ describe("start: max_parallel_agents and 'ready too'", () => {
 });
 
 describe("start: by: main written in the PLAN", () => {
-  it("a sequential by: main step above the handoff, without --by, is refused (exit 3) asking for --deviation", () => {
-    writePlan("# Plan\n\n## Stage 1 — serial\n\n- [ ] T1.1 thing | by: main\n");
+  it("a sequential by: main step above the handoff goes to a subagent (exit 0) with a note naming --by main --deviation; no error loop", () => {
+    writePlan("# Plan\n\n## Stage 1 — serial\n\n- [ ] T1.1 thing | by: main\n  - detail already filled\n");
     p.register("s1");
     p.writeTranscript("s1", [assistant(new Date(), "m1", { cr: 200_000 })]);
     const r = plan("start", "T1.1");
-    assert.equal(r.status, 3, r.stdout + r.stderr);
-    assert.match(r.stderr, /--deviation/);
-    assert.match(fs.readFileSync(path.join(p.state, "PLAN.md"), "utf8"), /\[ \] T1\.1/);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /T1\.1 says by: main in PLAN\.md.*goes to a subagent.*--by main --deviation/);
+    assert.match(fs.readFileSync(path.join(p.state, "PLAN.md"), "utf8"), /\[~\] T1\.1|\[ \] T1\.1/);
+    assert.equal(plan("start", "T1.1").status, 0);
+  });
+
+  it("--by main --deviation still keeps it in the main session", () => {
+    writePlan("# Plan\n\n## Stage 1 — serial\n\n- [ ] T1.1 thing | by: main\n");
+    p.register("s1");
+    p.writeTranscript("s1", [assistant(new Date(), "m1", { cr: 200_000 })]);
+    const r = plan("start", "T1.1", "--by", "main", "--deviation", "quick edit");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, /says by: main in PLAN\.md/);
   });
 });
 

@@ -263,13 +263,16 @@ function changes(d, crits, last) {
     return !cs.length;
   });
   // no step built it and the working tree is clean: it changed in a commit made outside the run (R35) — noted, not judged
-  const outside = unowned.filter((f) => !built.has(f) && cleanInTree(d, f));
+  // with git.commit_per_milestone the run itself commits, so a later commit may be its own rework: never "outside"
+  const perMilestone = /^(true|yes|on|1)$/i.test(String(cfgGet("git.commit_per_milestone", projectRoot(d), null) ?? ""));
+  const outside = perMilestone ? [] : unowned.filter((f) => !built.has(f) && cleanInTree(d, f));
   const orphans = unowned.filter((f) => !outside.includes(f));
   return { changed: changed.filter((f) => !outside.includes(f)), adopted, orphans, outside };
 }
 
 /** True when git says the file has no uncommitted change (false outside git or on error). */
 function cleanInTree(d, f) {
+  if (f.startsWith('"')) return false; // git quoted a non-ASCII/special name: a pathspec would match nothing, so be conservative
   const r = spawnSync("git", ["status", "--porcelain", "--", f], { cwd: projectRoot(d), encoding: "utf8" });
   return r.status === 0 && !r.stdout.trim();
 }

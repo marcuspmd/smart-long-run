@@ -38,9 +38,9 @@ Shared wiring files (a module that registers every feature, a barrel `index.ts`,
 
 **Speed comes from the plan.** A subagent starts cold: without `context:` it spends most of its time and tokens re-reading the repo. Before `start`, write each step's `context:` from what you already explored — the files to open, the pattern to copy, the exact interfaces it uses and exposes (function signatures, types, routes, component props, test helpers) — and a `how:` concrete enough to type from. Split a step that would take a subagent more than ~5 min into steps with disjoint `files:`; the slowest step sets the pace of everything that waits on it.
 
-`plan.mjs start` / `done` respect `limits.max_parallel_agents`: steps beyond the cap are printed as "ready next … start each as one finishes", and the stop hook lets the turn end when the running subagents fill the cap.
+`plan.mjs start` / `done` respect `limits.max_parallel_agents`: steps beyond the cap are printed as "ready next … start each as one finishes", and the stop hook lets the turn end when every active step is a subagent's (`by: subagent`, with or without a suffix such as `(codex)`) and they fill the cap.
 
-A `| by: main` written on a step (outside the untouched draft) is honoured: above `limits.handoff_context`, `start` refuses it without `--deviation "why"`.
+A `| by: main` written on a step is not dropped silently: above `limits.handoff_context` the step still goes to a subagent, and `start` prints a note — to keep it in the main session, `--by main --deviation "why"`.
 
 A **sequential stage** is the same with one step at a time (`--by main`, or one subagent). Past `limits.handoff_context` (150k) it goes to a subagent: `--by main` then needs `--deviation "why"`.
 
