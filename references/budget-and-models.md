@@ -91,7 +91,7 @@ Defaults per environment (init writes them for the agent chosen there; `node {ba
 | `mechanical` | `haiku` | `inherit` | `flash-lite` | `inherit` | `inherit` |
 | `implement` | `sonnet` | `inherit` | `flash` | `inherit` | `inherit` |
 | `complex` | `opus` | `pro` | `pro` | `inherit` | `inherit` |
-| `verifier` | `opus` | `pro` | `pro` | `inherit` | `inherit` |
+| `verifier` | `match` | `pro` | `match` | `inherit` | `inherit` |
 
 | Class        | Examples |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -99,7 +99,7 @@ Defaults per environment (init writes them for the agent chosen there; `node {ba
 | `mechanical` | renames, formatting, boilerplate from a clear template, run a command and report the output, update many call sites the same way |
 | `implement`  | code or write a section against a clear spec and tests; ordinary bug fixes |
 | `complex`    | architecture or data-model decisions, hard debugging (no reproducible cause yet), the retry after a CHANGE OF APPROACH, security-sensitive code |
-| `verifier`   | the independent verifier of phase 4 |
+| `verifier`   | the independent verifier of phase 4. `match` (default): the strongest model that did the work the round judges, never below `implement` — `verification.mjs scope` prints it and the spawn hook refuses a weaker or stronger one (`verifier-model.mjs`). A fixed model in `models.verifier` wins |
 
 In **Antigravity**, pass `Model` explicitly in `invoke_subagent(TypeName="self"|"research", Role="...", Model="inherit"|"pro", Prompt="...")`. Its tier aliases resolve to the newest model generation, not to the session's model: under a "Gemini 3.8 Flash (Medium)" session, `Model="flash"` ran `gemini-4-hydrogen-tiered-high`, a stronger model than the session's. The log said `implement → flash` while the subagent ran "hydrogen". So `inherit` (the model the user picked) is the default for explore, mechanical and implement, and `pro` is kept for complex work and the verifier. `flash_lite`/`flash` only when you have checked, in the usage report's subagent table, what they run. In **Gemini CLI** the aliases are the CLI's own (`flash-lite`, `flash`, `pro`). Subagents run in the background; the system notifies reactively on finish.
 

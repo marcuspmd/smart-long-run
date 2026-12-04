@@ -29,6 +29,7 @@
 | `bash scripts/install-statusline.sh [--user] [--uninstall]` | status line with context use (Claude Code) |
 | `node scripts/env.mjs [--json]` | detected agent, hooks, models, budget, warnings |
 | `bash scripts/load-config.sh` | print the effective config files |
+| `node scripts/boot.mjs` | phase 0 in one call: config without comments, memory, `env.mjs` |
 
 ## Follow a run
 
@@ -51,11 +52,12 @@ You rarely call these yourself.
 |---|---|
 | `bash scripts/new-run.sh <slug> [--lean \| --full]` | create a run |
 | `node scripts/session.mjs attach \| show \| whoami` | which session owns a run |
-| `node scripts/plan.mjs draft \| start \| brief \| done \| fail \| report` | plan and steps |
+| `node scripts/plan.mjs draft \| start \| brief \| done \| fail \| report` | plan and steps; `done … --verify --next` runs the step's criteria and starts what is ready in the same call, `--note` adds a LOG line |
 | `node scripts/waves.mjs [--stages]` | what can run now and in parallel |
 | `node scripts/resources.mjs` | how much parallelism the machine takes |
 | `node scripts/quiet.mjs [dir] -- <command>` | run with long output kept in a file |
-| `node scripts/verify.mjs [D1 …] [--lint]` | run the command criteria and record them |
+| `node scripts/verify.mjs [D1 …] [--lint] [--fresh]` | run the command criteria and record them; a pass on unchanged files is reused unless `--fresh` |
+| `node scripts/verifier-model.mjs [D1 …]` | the verifier's model for these criteria (`models.verifier: match`) |
 | `node scripts/verification.mjs scope \| record \| list \| show` | independent verifier rounds |
 | `node scripts/evidence.mjs attach \| list \| refresh \| standalone` | screenshots and files |
 | `node scripts/guard.mjs scope <state_dir> <paths…> [--from <rev>]` | exit 1 when a file changed since the seal falls outside the allowed prefixes/globs; files that already existed at the seal and are unchanged are ignored. Notes the commits made after the seal (sha7 + author), since they count as changes; `--from <rev>` compares from another revision (a bad rev or a value starting with `-`: refused) |

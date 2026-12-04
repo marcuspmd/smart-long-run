@@ -38,6 +38,7 @@
  * Node.js 18+, built-in modules only.
  */
 import { spawnSync } from "node:child_process";
+import { verifierModel } from "./verifier-model.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fmtLocal, isFile, isMain, isoLocal, parseArgs, readText } from "./lib.mjs";
@@ -767,6 +768,15 @@ function main(argv) {
     if (s.weak.length && s.judge.length) {
       lines.push("  Tell the verifier — these commands can pass without proving the criterion; judge what each criterion says:",
         ...s.weak.map((w) => `    - ${w.id}: ${w.why}`));
+    }
+    if (s.judge.length) {
+      try { // the verifier's model for this round: the strongest that did the judged work (models.verifier: match)
+        const v = verifierModel(d, s.judge.map((j) => j.id));
+        s.verifier_model = v.model;
+        lines.push(`  Verifier model: ${v.model} (${v.why}) — spawn it with model: "${v.model}"; a weaker or stronger one is refused.`);
+      } catch {
+        /* the model hint is a bonus: never break the scope */
+      }
     }
     console.log(a.json ? JSON.stringify(s, null, 2) : lines.join("\n"));
     return 0;

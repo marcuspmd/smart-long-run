@@ -45,13 +45,14 @@ export const CLASSES = ["explore", "mechanical", "implement", "complex", "verifi
 
 // Default model per task class, per environment (written by init.sh --env)
 export const DEFAULT_MODELS = {
-  "claude-code": { explore: "haiku", mechanical: "haiku", implement: "sonnet", complex: "opus", verifier: "opus" },
+  // verifier "match": the strongest model that did the work the round judges, never below implement (verifier-model.mjs)
+  "claude-code": { explore: "haiku", mechanical: "haiku", implement: "sonnet", complex: "opus", verifier: "match" },
   // Antigravity resolves the tier aliases to its newest model generation, not to the main session's family:
   // with the session on "Gemini 3.8 Flash (Medium)", Model="flash" ran gemini-4-hydrogen-tiered-high and "pro"
   // gemini-4-hydrogen-tiered-xhigh, so every "flash" subagent ran on a stronger model than the main session.
   // inherit = the model the user picked; only the classes that should be stronger ask for "pro".
   antigravity: { explore: "inherit", mechanical: "inherit", implement: "inherit", complex: "pro", verifier: "pro" },
-  "gemini-cli": { explore: "flash-lite", mechanical: "flash-lite", implement: "flash", complex: "pro", verifier: "pro" },
+  "gemini-cli": { explore: "flash-lite", mechanical: "flash-lite", implement: "flash", complex: "pro", verifier: "match" },
   // Codex: spawn_agent inherits the session's model, and its own guidance is to leave `model` unset
   codex: Object.fromEntries(CLASSES.map((c) => [c, "inherit"])),
   other: Object.fromEntries(CLASSES.map((c) => [c, "inherit"])),
@@ -209,10 +210,13 @@ export function models(root, env) {
     const own = String(cfgGet(`models.${env}.${c}`, root, "") || "").trim();
     const flat = String(cfgGet(`models.${c}`, root, "") || "").trim();
     const raw = own || (foreignModel(env, flat) ? "" : flat);
-    const v = !raw || raw.toLowerCase() === "auto" ? d : raw;
+    let v = !raw || raw.toLowerCase() === "auto" ? d : raw;
+    // match exists only where verifier-model.mjs reads the work (Claude Code, Gemini CLI): elsewhere, the default
+    if (v === "match" && !["claude-code", "gemini-cli"].includes(env)) v = d;
     let passed = v;
     if (env === "antigravity") passed = v === "inherit" ? "inherit" : v.replace(/-/g, "_");
     else if (env === "claude-code" || env === "codex") passed = v === "inherit" ? "(omit model)" : v;
+    if (v === "match") passed = "match (verification.mjs scope names it: the strongest model that did the judged work)";
     out[c] = { config: v, pass: passed };
     if (!own && foreignModel(env, flat)) out[c].ignored = flat;
   }
@@ -382,6 +386,9 @@ export function human(info) {
     `budget:      ${info.budget}  (confirmed at the gate; "none" must be an explicit choice)`,
     "models:      " + Object.entries(info.models).map(([c, m]) => `${c} → ${m.pass}`).join(" · "),
   ];
+  const v = info.models?.verifier?.config;
+  if (["claude-code", "gemini-cli"].includes(info.environment) && v && v === info.models?.complex?.config)
+    lines.push(`note:        models.verifier is ${v} for every round — \`verifier: "match"\` in .ai/long-run.yml runs it on the strongest model that did the work (cheaper when the work was ${info.models.implement?.config}), never weaker`);
   if (info.cache) lines.push(`cache:       ${info.cache}`);
   for (const w of info.warnings) lines.push(`WARNING: ${w}`);
   if (!info.initialized) lines.push(`WARNING: ${NOT_INITIALIZED}`);

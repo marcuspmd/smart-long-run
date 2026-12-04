@@ -23,10 +23,15 @@
  * does not re-run the heavy commands (last run ≥ 60 s): the verifier is running them. all-tests-green: the main
  * session ran `npm run test:all` while the verifier ran it too — 1010 s instead of ~380 s, and the same work twice.
  * The verifier passes --verifier; --force runs them anyway.
+ * A pass is reused (no run, no new record) when the criterion's latest record passed on the very same files: same
+ * criterion hash and command, and the same treeFingerprint (git HEAD + diff + untracked files, the state dir left
+ * out). Never for `repeat:` criteria, with --fresh, with `verification.cache: false`, or for the verifier of a
+ * regular round — the round that can approve the run always runs the commands (docs/specs/speed-and-cost.md).
  * Exit code: 0 when every command run passed, 1 otherwise.
  * Node.js 18+, built-in modules only.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
@@ -287,8 +292,53 @@ export function envPrefix(env) {
   return env.map(([k, v]) => `${k}=${v}; export ${k}; `).join("");
 }
 
+const MAX_UNTRACKED = 5000;
+const HASH_LIMIT = 2 * 1024 * 1024;
+
+/**
+ * The state of the project's files, as one hash: git HEAD, the diff against it (staged and not) and every
+ * untracked, not-ignored file (path, size, content hash up to 2 MB, else mtime). The state dir is left out: the
+ * run's own records are not an input of the code under test. null outside git or past MAX_UNTRACKED files.
+ */
+export function treeFingerprint(root, stateDir = null) {
+  const g = (...args) => spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 256 * 1024 * 1024 });
+  const head = g("rev-parse", "--verify", "-q", "HEAD");
+  if (head.error || (head.status !== 0 && head.status !== 1)) return null;
+  const top = g("rev-parse", "--show-toplevel");
+  if (top.status !== 0) return null;
+  const real = (x) => { try { return fs.realpathSync(x); } catch { return path.resolve(x); } }; // /var vs /private/var
+  const rel = stateDir ? path.relative(real(root), real(stateDir)).split(path.sep).join("/") : "";
+  const ex = rel && !rel.startsWith("..") ? [`:(exclude)${rel}`] : [];
+  const h = createHash("sha256");
+  h.update(head.stdout || "");
+  const diff = g("diff", "HEAD", "--binary", "--no-ext-diff", "--", ".", ...ex);
+  if (diff.status !== 0 && head.status === 0) return null;
+  h.update(diff.stdout || "");
+  const un = g("ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...ex);
+  if (un.status !== 0) return null;
+  const files = String(un.stdout || "").split("\0").filter(Boolean).sort();
+  if (files.length > MAX_UNTRACKED) return null;
+  for (const f of files) {
+    try {
+      const st = fs.statSync(path.join(root, f));
+      h.update(`${f}\0${st.size}\0`);
+      h.update(st.size <= HASH_LIMIT ? fs.readFileSync(path.join(root, f)) : String(st.mtimeMs));
+    } catch {
+      h.update(`${f}\0gone`);
+    }
+  }
+  return h.digest("hex").slice(0, 20);
+}
+
+/** Why a criterion must run even with a cache, or null when its latest record may stand in for a run. */
+function cachedPass(c, last, tree) {
+  if (!tree || !last || (c.repeat || 1) > 1) return null;
+  if (last.exit !== 0 || last.empty_run || last.tree !== tree || last.hash !== c.hash || last.cmd !== c.command) return null;
+  return last;
+}
+
 /** Run one criterion's command and append the record. Returns the record. */
-export function runCriterion(d, c, { timeoutS = 900, by = "" } = {}) {
+export function runCriterion(d, c, { timeoutS = 900, by = "", tree = null } = {}) {
   const root = projectRoot(d);
   const t0 = Date.now();
   const env = specEnv(d);
@@ -324,6 +374,7 @@ export function runCriterion(d, c, { timeoutS = 900, by = "" } = {}) {
     at: isoLocal(),
     tail: output.slice(-TAIL),
   };
+  if (tree) rec.tree = tree; // the files it ran on: an identical later call may reuse this pass
   if (total > 1) rec.duration_each_s = Math.round(eachMax / 100) / 10; // the slowest single run; duration_s is the total wall time
   if (by) rec.by = by; // "verifier": counted in the round's LOG entry by `verification.mjs record`, not logged per run
   if (empty) Object.assign(rec, { exit_raw: 0, empty_run: empty });
@@ -372,18 +423,35 @@ export function logRun(d, results, failed) {
   }
 }
 
-/** { results: [{id, kind: 'command' | 'manual', record?}], failed } */
+/** Whether this call may reuse passes: not --fresh, not `verification.cache: false`, not a regular round's verifier. */
+export function cacheAllowed(d, { fresh = false, by = "" } = {}) {
+  if (fresh) return false;
+  if (String(cfgGet("verification.cache", projectRoot(d), "true")) === "false") return false;
+  if (by === "verifier" && openRound(d)) return false;
+  return true;
+}
+
+/** { results: [{id, kind: 'command' | 'manual', record?, cached?}], failed } */
 export function verify(d, ids = [], opts = {}) {
   const want = new Set(ids.map((x) => x.toUpperCase()));
   const crits = parseDone(d).filter((c) => !want.size || want.has(c.id.toUpperCase()));
   const results = [];
   let failed = 0;
+  // the files as they are before anything runs: a command that writes files must not change its own key
+  const tree = crits.some((c) => c.command) ? treeFingerprint(projectRoot(d), d) : null;
+  const reuse = tree && cacheAllowed(d, opts);
+  const latest = reuse ? latestEvidence(d) : null;
   for (const c of crits) {
     if (!c.command) {
       results.push({ id: c.id, kind: "manual", verify: c.verify });
       continue;
     }
-    const record = runCriterion(d, c, opts);
+    const hit = reuse ? cachedPass(c, latest.get(c.id), tree) : null;
+    if (hit) {
+      results.push({ id: c.id, kind: "command", record: hit, cached: true });
+      continue;
+    }
+    const record = runCriterion(d, c, { ...opts, tree });
     if (record.exit !== 0) failed++;
     results.push({ id: c.id, kind: "command", record });
   }
@@ -400,6 +468,7 @@ function main(argv) {
       "--lint": { name: "lint", type: "bool" },
       "--verifier": { name: "verifier", type: "bool" },
       "--force": { name: "force", type: "bool" },
+      "--fresh": { name: "fresh", type: "bool" },
     }));
   } catch (e) {
     console.error(`verify.mjs: ${e.message}`);
@@ -448,7 +517,7 @@ function main(argv) {
       return 3;
     }
   }
-  const { results, failed } = verify(d, ids, { timeoutS, ...(a.verifier ? { by: "verifier" } : {}) });
+  const { results, failed } = verify(d, ids, { timeoutS, fresh: !!a.fresh, ...(a.verifier ? { by: "verifier" } : {}) });
   // ids that all pass leave only the evidence record; a failure or a run of every criterion reaches the LOG
   // the verifier's runs are summarized once, in its round's entry (cost-tracker round 8: 22 "verify.mjs: 1/1 passed" entries)
   if (failed || (!a.verifier && !ids.length)) logRun(d, results, failed); // failures reach the LOG even if the verifier dies before `record`
@@ -463,6 +532,10 @@ function main(argv) {
       continue;
     }
     const e = r.record;
+    if (r.cached) {
+      console.log(`${r.id}  PASS     cached — passed at ${String(e.at).slice(11, 16)} on these same files (${e.duration_s}s then) — --fresh runs it`);
+      continue;
+    }
     console.log(`${r.id}  ${e.exit === 0 ? "PASS" : "FAIL"}     exit ${e.exit}${e.timed_out ? " (timed out)" : ""} in ${e.duration_s}s — \`${e.cmd}\`` +
       (e.artifacts?.length ? ` · ${e.artifacts.length} evidence file(s) kept` : ""));
     if (e.runs) console.log(`      ${e.passed}/${e.runs} runs passed${e.passed === e.runs ? "" : " — the criterion must pass every time"}`);
@@ -473,7 +546,8 @@ function main(argv) {
     if (e.exit !== 0 && e.tail.trim()) console.log(e.tail.trim().split("\n").slice(-15).map((l) => `      ${l}`).join("\n"));
   }
   const ran = results.filter((r) => r.kind === "command").length;
-  console.log(`verify: ${ran - failed}/${ran} command(s) passed, ${results.length - ran} manual — recorded in ${path.join(path.basename(d), EVIDENCE_FILE)}`);
+  const hits = results.filter((r) => r.cached).length;
+  console.log(`verify: ${ran - failed}/${ran} command(s) passed${hits ? ` (${hits} cached)` : ""}, ${results.length - ran} manual — recorded in ${path.join(path.basename(d), EVIDENCE_FILE)}`);
   return failed ? 1 : 0;
 }
 

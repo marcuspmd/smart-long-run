@@ -20,7 +20,9 @@
  *   - is not done, and has no valid `deviation:` in LOG.md (the only valid one: subagents cannot be used).
  * The step's files are its `files:` plus the test files named after them (test_x.py for x.py).
  * It also denies the main session a test/build/lint command not run through quiet.mjs (loudCommand;
- * `limits.quiet_commands: false` turns it off) — docs/specs/main-context.md.
+ * `limits.quiet_commands: false` turns it off) — docs/specs/main-context.md — and a shell loop that polls with
+ * sleep (pollingLoop; `limits.no_polling: false` turns it off): ~50 such loops of up to 10 min held the main
+ * session in 20 runs, while a background command notifies when it ends — docs/specs/speed-and-cost.md.
  * Bash commands are checked for redirections (`> f`, `>> f`) and `tee f` only — a best effort.
  * Anything unexpected lets the call through: a broken guard must never block the agent.
  * Node.js 18+, built-in modules only.
@@ -93,6 +95,15 @@ export function loudCommand(cmd) {
     if (HEAVY.some((re) => re.test(c))) return shown;
   }
   return null;
+}
+
+/** The loop in `cmd` that waits by sleeping (`for`/`while`/`until` … `sleep`), or null. Quoted text is data. */
+export function pollingLoop(cmd) {
+  const bare = String(cmd || "")
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, "")
+    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
+  const m = bare.match(/(?:^|[;&|\n({]\s*)((?:for|while|until)\b[\s\S]*\bdone\b)/); // the last `done`: `grep -q done` may come first
+  return m && /\bsleep\s+\d/.test(m[1]) ? m[1].replace(/\s+/g, " ").slice(0, 80) : null;
 }
 
 /** A shell tool's command as one string: Codex may send argv (`["bash","-lc",script]` or `["npm","test"]`). */
@@ -177,7 +188,8 @@ export function decide(payload, environ = process.env, envFlag = null) {
   const files = targets(n.tool, n.input);
   const command = n.input?.command ?? n.input?.CommandLine ?? n.input?.cmd ?? "";
   const loud = SHELL_TOOLS.has(n.tool) ? loudCommand(commandText(command)) : null;
-  if ((!files.length && !loud) || !n.sessionId) return null;
+  const poll = SHELL_TOOLS.has(n.tool) ? pollingLoop(commandText(command)) : null;
+  if ((!files.length && !loud && !poll) || !n.sessionId) return null;
   // Claude Code: same lookup as the stop hook (binds a session whose transcript shows the attach token).
   // Codex and Antigravity export the session id to the shell, so attach already registered the main
   // session — never bind here: a subagent's own thread/conversation must not become an owner.
@@ -186,6 +198,12 @@ export function decide(payload, environ = process.env, envFlag = null) {
     : runOfSession(findAllStateDirs(n.base), n.sessionId);
   if (!d || runStatus(parseState(d)) !== "IN_PROGRESS") return null;
   const root = projectRoot(d);
+  if (poll && String(cfgGet("limits.no_polling", root, "true")) !== "false") {
+    return `smart-long-run: \`${poll}\` polls with sleep and holds the main session while it waits. Start the long command in the ` +
+      "background instead (Claude Code: Bash with run_in_background; Codex/Antigravity: a background terminal) and you are notified " +
+      "when it ends — or wait on a condition with the Monitor tool. Waiting for subagents needs nothing: end the turn, you are woken " +
+      "when they finish. Meanwhile do other work of the run.";
+  }
   if (loud && String(cfgGet("limits.quiet_commands", root, "true")) !== "false") {
     return `smart-long-run: \`${loud.slice(0, 80)}\` would put its whole output in the main session's context, re-read by every later request. ` +
       `Run it as \`node ${path.join(SCRIPTS_DIR, "quiet.mjs")} ${d} -- <command>\`: full output in a file, failures and tail to you.`;

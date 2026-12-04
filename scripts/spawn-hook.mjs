@@ -30,6 +30,7 @@ import { parseState, runStatus } from "./state.mjs";
 import { findAllStateDirs, runOfSession } from "./statedir.mjs";
 import { ownedRun } from "./stop-hook.mjs";
 import { openRound } from "./verify.mjs";
+import { verifierModel } from "./verifier-model.mjs";
 
 export const SPAWN_TOOLS = new Set(["Agent", "Task", "spawn_agent"]);
 const RANK = { haiku: 1, "flash-lite": 1, sonnet: 2, flash: 2, opus: 3, pro: 3, fable: 4 };
@@ -64,7 +65,28 @@ export function judge(d, env, input = {}) {
   const extra = ids.filter((x) => !new RegExp(`\\b${x.replaceAll(".", "\\.")}\\b`).test(desc)); // ids the description does not already name
   const title = `spawn (${cls || "unclassified"} → ${given || "inherit"}): ${[extra.join(" "), desc].filter(Boolean).join(" — ")}`;
   let deny = null;
-  if (cls && cls !== "complex" && env === "claude-code") {
+  const match = cls === "verifier" && env === "claude-code" && String(models(projectRoot(d), env).verifier?.config || "") === "match";
+  if (match) {
+    // the round's own scope (frozen when it opened), else every criterion
+    let ids = null;
+    try {
+      ids = JSON.parse(fs.readFileSync(path.join(d, "verification", "pending.json"), "utf8")).judge || null;
+    } catch {
+      ids = null;
+    }
+    const v = verifierModel(d, ids);
+    const wantRank = RANK[family(v.model)];
+    const givenRank = given ? RANK[family(given)] : Infinity;
+    const escalated = /escalat|escalad/i.test(`${input.description || ""} ${String(input.prompt || "").slice(0, 600)}`);
+    if (wantRank && givenRank < wantRank) {
+      deny = `smart-long-run: this verifier would run on ${given}, weaker than the work it judges (${v.why}) — the verifier is never weaker than the work. ` +
+        `Spawn it again with model: "${v.model}".`;
+    } else if (wantRank && givenRank > wantRank && !escalated) {
+      deny = `smart-long-run: this verifier would run on ${given || "the main session's model (no \`model\` passed)"}, but the work it judges ` +
+        `was done on ${v.model} (${v.why}). Spawn it again with model: "${v.model}" — models.verifier is match. ` +
+        `If a ${v.model} verifier already failed at it, say "escalated from ${v.model}: <why>" in the description.`;
+    }
+  } else if (cls && cls !== "complex" && env === "claude-code") {
     const want = String(models(projectRoot(d), env)[cls]?.config || "");
     const escalated = /escalat|escalad/i.test(`${input.description || ""} ${String(input.prompt || "").slice(0, 600)}`);
     const wantRank = RANK[family(want)];

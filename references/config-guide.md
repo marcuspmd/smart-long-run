@@ -137,11 +137,13 @@ memory:
 | `limits.max_parallel_agents` | 2 (`init` writes 4) |
 | `limits.handoff_context` | `150k` — above it `plan.mjs start` hands a step that runs alone to a subagent; `--by main` needs `--deviation` (`none` = off) |
 | `limits.quiet_commands` | `true` — the guard denies the main session a test/build/lint outside `quiet.mjs` |
+| `limits.no_polling` | `true` — the guard denies the main session a `for`/`while`/`until` loop that sleeps: run it in the background and wait for the notification |
 | `usage.cost_weights.input` / `cache_write` / `cache_write_1h` / `cache_read` / `output` | per model by default (cache read 0.025× Fable, 0.05× Opus/Sonnet 5.5, 0.1× others; write 1.25×, 2× for 1-hour; output 5×) — a key set here replaces that weight for every model in the report's "Relative cost" and "Cache misses" |
-| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / opus · Gemini CLI: flash-lite / flash-lite / flash / pro / pro · Antigravity: inherit / inherit / inherit / pro / pro · Codex, other: inherit |
+| `models.explore` / `mechanical` / `implement` / `complex` / `verifier` | by environment — Claude Code: haiku / haiku / sonnet / opus / match · Gemini CLI: flash-lite / flash-lite / flash / pro / match · Antigravity: inherit / inherit / inherit / pro / pro · Codex, other: inherit |
 | `verification.independent_verifier` | true |
 | `verification.reread_request` | true |
 | `verification.command_timeout` | 900 (seconds) |
+| `verification.cache` | `true` — `verify.mjs` reuses a pass on identical files (git HEAD + diff + untracked); never for `repeat:`, `--fresh` or a regular round's verifier |
 | `integrity.protected_paths` | `[]` → the default test globs |
 | `commands.*` | detected from the project at the contract phase |
 | `always_criteria` | `[]` |

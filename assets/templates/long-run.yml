@@ -43,7 +43,7 @@ models:
   mechanical: "{{MODEL_MECHANICAL}}"        # renames, formatting, boilerplate, run a command and report
   implement: "{{MODEL_IMPLEMENT}}"         # coding / writing against a clear spec
   complex: "{{MODEL_COMPLEX}}"           # architecture, hard debugging, the retry after a change of approach
-  verifier: "{{MODEL_VERIFIER}}"          # independent verifier (never weaker than what did the work)
+  verifier: "{{MODEL_VERIFIER}}"          # independent verifier — match = the strongest model that did the work it judges (never weaker), floor implement
 
 verification:
   independent_verifier: true      # use a subagent when the environment has one

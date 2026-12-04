@@ -13,7 +13,12 @@
  *                                                         parallel stage is refused `by: main` unless --deviation says why
  *   node plan.mjs [dir] brief T2.1                        the subagent brief of a step again
  *   node plan.mjs [dir] done T2.1 --summary "what was built" [--files a.ts,b.ts]
+ *                          [--verify]            run the step's command criteria first (verify.mjs, cache included);
+ *                                                a failure prints it and records nothing (exit 1)
+ *                          [--start T2.2,T3.1 | --next]   then start those steps / every ready one, in the same call
  *   node plan.mjs [dir] fail T2.1 --reason "why"
+ *   --note "text" on start, done and fail: one more line in that step's LOG entry (no separate log.mjs call).
+ *   One call instead of two or three: each call is a request that re-reads the whole context (speed-and-cost.md).
  *   node plan.mjs [dir] report                            "What was done" block for REPORT.md (markdown)
  *   add --json to the progress view for the raw data
  *
@@ -47,6 +52,10 @@ import { models, resolveEnvironment } from "./env.mjs";
 import { currentSession } from "./session.mjs";
 import { mainContextNow } from "./activity.mjs";
 import { configuredParallel, globRe, overlaps, schedule } from "./waves.mjs";
+import { verify as runVerify } from "./verify.mjs";
+
+/** "- note: …" for a step's LOG entry, or nothing. */
+const noteLines = (a) => (a.note?.trim() ? [`- note: ${a.note.trim()}`] : []);
 
 const pt = (d) => /^pt/i.test(String(cfgGet("language", projectRoot(d), null) || ""));
 
@@ -927,6 +936,134 @@ function printProgress(d, p) {
   }
 }
 
+/**
+ * `plan.mjs start` for `ids` (also run by `done --start/--next`): marks them active, logs, prints the briefs.
+ * Returns the exit code. Throws on an unknown step.
+ */
+function startSteps(d, ids, a) {
+  const plan = parsePlan(d);
+  // the plan review comes before the first step (e2e-flows, all-tests-green: configured, never run)
+  const review = plan.tasks.every((t) => t.status === "pending") ? hookPending(d, "post_plan") : "";
+  if (review) {
+    console.error(`plan.mjs start: the post_plan review (${review}) has not run for this plan — \`hook.mjs run post_plan ${d}\` says how, ` +
+      `then \`hook.mjs done post_plan ${d} --evidence "what it found and what changed in PLAN.md"\`. ` +
+      `Only if it cannot run here: \`hook.mjs skip post_plan ${d} --reason "why"\` (a logged deviation).`);
+    return 3;
+  }
+  const chosen = [];
+  const again = [];
+  const over = overHandoff(d);
+  const handed = {}; // id → true: handed to a subagent for the context · false: kept in the main session
+  const skipped = [];
+  for (const id of ids) {
+    const t = plan.tasks.find((x) => x.id === id);
+    if (!t) throw new Error(`no step ${id} in PLAN.md`);
+    // already running: a repeated command must not reset its start time or log it twice
+    if (t.status === "active" && !a.force && (!a.by || a.by === t.by)) {
+      again.push(t);
+      continue;
+    }
+    const stage = plan.stages.find((s) => s.n === t.stage);
+    const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
+    // `draft` writes `by: main` on every sequential step, so above the handoff it is not refused: the step goes to a subagent, with a note
+    const writtenMain = !parallel && over && !a.by && /\bby:\s*main\b/i.test(readLines(path.join(d, "PLAN.md"))[t.line] || "");
+    const by = a.by || (!parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
+    if (!parallel && over) {
+      handed[id] = /subagent/i.test(by);
+      if (/^main/i.test(by)) {
+        if (!a.deviation?.trim()) {
+          console.error(`plan.mjs start: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit}) — ${id} goes to a subagent: ` +
+            `\`plan.mjs start ${id}\` prints its brief. To do it here anyway (a quick edit): --by main --deviation "why" (logged).`);
+          return 3;
+        }
+        skipped.push(id);
+      } else if (writtenMain) console.log(`[plan] ${id} says by: main in PLAN.md, but the context is above limits.handoff_context (${over.ctx} > ${over.limit}) — it goes to a subagent; to keep it here: --by main --deviation "why"`);
+      else console.log(`[plan] ${id} goes to a subagent: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit})`);
+    }
+    if (parallel && /^main/i.test(by) && a.deviation && WEAK(a.deviation)) {
+      console.error(`plan.mjs start: "${a.deviation}" is not a reason to skip subagents — the user asked for the work to run in parallel. ` +
+        "The only valid deviation is that subagents cannot be used here (no spawn tool, spawning denied or failing). Launch them with the briefs `plan.mjs start` prints.");
+      return 3;
+    }
+    if (parallel && /^main/i.test(by) && !a.deviation) {
+      console.error(`plan.mjs start: ${id} is in parallel stage ${stage.n} — its steps go to subagents launched in the same turn ` +
+        `(\`plan.mjs start ${stage.tasks.filter((x) => x.status !== "done").map((x) => x.id).join(" ")}\` prints each brief). ` +
+        "Only if that is impossible here: --by main --deviation \"why\" (logged, shown in the report).");
+      return 3;
+    }
+    chosen.push([id, by, stage, parallel]);
+  }
+  for (const t of again) console.log(`[plan] ${t.id} is already started (by: ${t.by || "main"}) — nothing logged again; when it is finished: \`plan.mjs done ${t.id} --summary "…"\``);
+  if (!chosen.length) return 0;
+  // at most limits.max_parallel_agents subagents at once (all-tests-green: 7 running with 6 configured)
+  const cap = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
+  const running = plan.tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
+  const asked = chosen.filter(([, by]) => /subagent/i.test(by));
+  if (cap > 0 && asked.length && running + asked.length > cap && !a.force) {
+    const room = Math.max(0, cap - running);
+    console.error(`plan.mjs start: ${running} subagent step(s) already running and limits.max_parallel_agents is ${cap} — ` +
+      (room ? `start ${asked.slice(0, room).map(([id]) => id).join(" ")} now and the rest as each one finishes` : "wait for one to finish (\`plan.mjs done\`)") +
+      ". More at once slows every one of them (shared CPU, test databases).");
+    return 3;
+  }
+  const newIds = chosen.map(([id]) => id);
+  for (const [id, by, stage, parallel] of chosen) {
+    editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
+    // a deviation excuses doing a parallel step in the main session; a step that runs alone needs none
+    if (a.deviation && /^main/i.test(by) && parallel) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
+    else if (skipped.includes(id)) {
+      // the same reason once per run: every later step would repeat it (D11)
+      const why = `- why: ${String(a.deviation).trim()}`;
+      const seen = (readText(path.join(d, "LOG.md")).split(/^## /m).slice(1))
+        .some((e) => /^[^\n]*context handoff skipped:/.test(e) && e.split(/\r?\n/).slice(1).some((l) => l.trim() === why));
+      if (seen) console.log(`[plan] context handoff skipped again for ${id} (same reason as before, not logged)`);
+      else appendLog(d, `context handoff skipped: ${id} in the main session`, why);
+    }
+    else if (a.deviation) console.log(`[plan] ${id} runs alone (sequential): it needs no deviation — --deviation ignored, nothing logged`);
+  }
+  starts(d, Object.fromEntries(newIds.map((id) => [id, Date.now()])));
+  handoffs(d, Object.fromEntries(newIds.map((id) => [id, !!handed[id]])));
+  const st = parseState(d);
+  const keys = ["contract", "gate", "plan", "contrato", "plano"].includes(String(st.phase || "").toLowerCase()) ? { phase: "execution" } : {};
+  const fresh = parsePlan(d);
+  const started = fresh.tasks.filter((t) => newIds.includes(t.id));
+  appendLog(d, `step started: ${newIds.join(" + ")}`, [...started.map((t) => `- ${t.id} ${t.title} (by: ${t.by || "main"})`), ...noteLines(a)].join("\n"));
+  if (Object.keys(keys).length) {
+    // "plan drafted" logged the skeleton from DONE.md; the plan that runs is the one filled in since
+    const shape = planShape(fresh);
+    appendLog(d, `plan final: ${shape.head}`, shape.body);
+    setPhase(d, keys.phase);
+  }
+  const p = syncState(d);
+  console.log(`[plan] started ${newIds.join(", ")} · ${progressLine(p)}`);
+  printNotes(d);
+  const subs = started.filter((t) => /subagent/i.test(t.by));
+  if (subs.length) {
+    console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs. ` +
+      "Start each one's description / Role with its step id (\"T2.1 …\"): `plan.mjs done` confirms the step from the subagent that names it in the transcripts.");
+    for (const t of subs) console.log("\n" + subagentBrief(d, t));
+    console.log(`\n[plan] when each returns: review its diff, run its check (verify.mjs <dir> D…), then \`plan.mjs done <id> --summary "…"\`.`);
+  }
+  const alsoReady = readySteps(d, fresh);
+  if (alsoReady.length) {
+    const busy = fresh.tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
+    const room = cap > 0 ? Math.max(0, cap - busy) : alsoReady.length;
+    const now = alsoReady.slice(0, room);
+    const next = alsoReady.slice(room);
+    if (now.length) {
+      console.log(`[plan] ready too (their dependencies are done, files disjoint): start ${now.map((t) => t.id).join(", ")} in this same turn — ` +
+        `\`plan.mjs start ${now.map((t) => t.id).join(" ")}\`, one subagent each`);
+    }
+    if (next.length) console.log(`[plan] ready next (limits.max_parallel_agents ${cap} reached): ${next.map((t) => t.id).join(", ")} — start each as one finishes`);
+  }
+  for (const s of fresh.stages.filter((x) => x.mode === "parallel" && started.some((t) => t.stage === x.n))) {
+    if (started.some((t) => t.stage === s.n && /^main/i.test(t.by)) && s.tasks.length > 1) {
+      console.log(`[plan] ⚠ a step of parallel stage ${s.n} is marked by: main — hand it to a subagent unless it must run alone (log why)`);
+    }
+  }
+  return 0;
+}
+
 function main(argv) {
   let a;
   let pos;
@@ -941,6 +1078,10 @@ function main(argv) {
       "--reason": { name: "reason", type: "string" },
       "--serial": { name: "serial", type: "string" },
       "--deviation": { name: "deviation", type: "string" },
+      "--verify": { name: "verify", type: "bool" },
+      "--start": { name: "start", type: "string" },
+      "--next": { name: "next", type: "bool" },
+      "--note": { name: "note", type: "string" },
     }));
   } catch (e) {
     console.error(`plan.mjs: ${e.message}`);
@@ -1019,133 +1160,33 @@ function main(argv) {
       }
       return 0;
     }
-    if (cmd === "start") {
-      const plan = parsePlan(d);
-      // the plan review comes before the first step (e2e-flows, all-tests-green: configured, never run)
-      const review = plan.tasks.every((t) => t.status === "pending") ? hookPending(d, "post_plan") : "";
-      if (review) {
-        console.error(`plan.mjs start: the post_plan review (${review}) has not run for this plan — \`hook.mjs run post_plan ${d}\` says how, ` +
-          `then \`hook.mjs done post_plan ${d} --evidence "what it found and what changed in PLAN.md"\`. ` +
-          `Only if it cannot run here: \`hook.mjs skip post_plan ${d} --reason "why"\` (a logged deviation).`);
-        return 3;
-      }
-      const chosen = [];
-      const again = [];
-      const over = overHandoff(d);
-      const handed = {}; // id → true: handed to a subagent for the context · false: kept in the main session
-      const skipped = [];
-      for (const id of ids) {
-        const t = plan.tasks.find((x) => x.id === id);
-        if (!t) throw new Error(`no step ${id} in PLAN.md`);
-        // already running: a repeated command must not reset its start time or log it twice
-        if (t.status === "active" && !a.force && (!a.by || a.by === t.by)) {
-          again.push(t);
-          continue;
-        }
-        const stage = plan.stages.find((s) => s.n === t.stage);
-        const parallel = (stage?.mode === "parallel" && stage.tasks.length > 1) || inParallelGroup(d, t);
-        // `draft` writes `by: main` on every sequential step, so above the handoff it is not refused: the step goes to a subagent, with a note
-        const writtenMain = !parallel && over && !a.by && /\bby:\s*main\b/i.test(readLines(path.join(d, "PLAN.md"))[t.line] || "");
-        const by = a.by || (!parallel && over ? "subagent" : (parallel && /^main/i.test(t.by) ? "subagent" : t.by) || (parallel ? "subagent" : "main"));
-        if (!parallel && over) {
-          handed[id] = /subagent/i.test(by);
-          if (/^main/i.test(by)) {
-            if (!a.deviation?.trim()) {
-              console.error(`plan.mjs start: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit}) — ${id} goes to a subagent: ` +
-                `\`plan.mjs start ${id}\` prints its brief. To do it here anyway (a quick edit): --by main --deviation "why" (logged).`);
-              return 3;
-            }
-            skipped.push(id);
-          } else if (writtenMain) console.log(`[plan] ${id} says by: main in PLAN.md, but the context is above limits.handoff_context (${over.ctx} > ${over.limit}) — it goes to a subagent; to keep it here: --by main --deviation "why"`);
-          else console.log(`[plan] ${id} goes to a subagent: the main session's context is ${over.ctx} (limits.handoff_context ${over.limit})`);
-        }
-        if (parallel && /^main/i.test(by) && a.deviation && WEAK(a.deviation)) {
-          console.error(`plan.mjs start: "${a.deviation}" is not a reason to skip subagents — the user asked for the work to run in parallel. ` +
-            "The only valid deviation is that subagents cannot be used here (no spawn tool, spawning denied or failing). Launch them with the briefs `plan.mjs start` prints.");
-          return 3;
-        }
-        if (parallel && /^main/i.test(by) && !a.deviation) {
-          console.error(`plan.mjs start: ${id} is in parallel stage ${stage.n} — its steps go to subagents launched in the same turn ` +
-            `(\`plan.mjs start ${stage.tasks.filter((x) => x.status !== "done").map((x) => x.id).join(" ")}\` prints each brief). ` +
-            "Only if that is impossible here: --by main --deviation \"why\" (logged, shown in the report).");
-          return 3;
-        }
-        chosen.push([id, by, stage, parallel]);
-      }
-      for (const t of again) console.log(`[plan] ${t.id} is already started (by: ${t.by || "main"}) — nothing logged again; when it is finished: \`plan.mjs done ${t.id} --summary "…"\``);
-      if (!chosen.length) return 0;
-      // at most limits.max_parallel_agents subagents at once (all-tests-green: 7 running with 6 configured)
-      const cap = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
-      const running = plan.tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
-      const asked = chosen.filter(([, by]) => /subagent/i.test(by));
-      if (cap > 0 && asked.length && running + asked.length > cap && !a.force) {
-        const room = Math.max(0, cap - running);
-        console.error(`plan.mjs start: ${running} subagent step(s) already running and limits.max_parallel_agents is ${cap} — ` +
-          (room ? `start ${asked.slice(0, room).map(([id]) => id).join(" ")} now and the rest as each one finishes` : "wait for one to finish (\`plan.mjs done\`)") +
-          ". More at once slows every one of them (shared CPU, test databases).");
-        return 3;
-      }
-      const newIds = chosen.map(([id]) => id);
-      for (const [id, by, stage, parallel] of chosen) {
-        editTask(d, id, (block) => [setMark(block[0], "active", by), ...block.slice(1)]);
-        // a deviation excuses doing a parallel step in the main session; a step that runs alone needs none
-        if (a.deviation && /^main/i.test(by) && parallel) appendLog(d, `deviation: stage ${stage?.n} — ${id} in the main session`, `- why: ${a.deviation}`);
-        else if (skipped.includes(id)) {
-          // the same reason once per run: every later step would repeat it (D11)
-          const why = `- why: ${String(a.deviation).trim()}`;
-          const seen = (readText(path.join(d, "LOG.md")).split(/^## /m).slice(1))
-            .some((e) => /^[^\n]*context handoff skipped:/.test(e) && e.split(/\r?\n/).slice(1).some((l) => l.trim() === why));
-          if (seen) console.log(`[plan] context handoff skipped again for ${id} (same reason as before, not logged)`);
-          else appendLog(d, `context handoff skipped: ${id} in the main session`, why);
-        }
-        else if (a.deviation) console.log(`[plan] ${id} runs alone (sequential): it needs no deviation — --deviation ignored, nothing logged`);
-      }
-      starts(d, Object.fromEntries(newIds.map((id) => [id, Date.now()])));
-      handoffs(d, Object.fromEntries(newIds.map((id) => [id, !!handed[id]])));
-      const st = parseState(d);
-      const keys = ["contract", "gate", "plan", "contrato", "plano"].includes(String(st.phase || "").toLowerCase()) ? { phase: "execution" } : {};
-      const fresh = parsePlan(d);
-      const started = fresh.tasks.filter((t) => newIds.includes(t.id));
-      appendLog(d, `step started: ${newIds.join(" + ")}`, started.map((t) => `- ${t.id} ${t.title} (by: ${t.by || "main"})`).join("\n"));
-      if (Object.keys(keys).length) {
-        // "plan drafted" logged the skeleton from DONE.md; the plan that runs is the one filled in since
-        const shape = planShape(fresh);
-        appendLog(d, `plan final: ${shape.head}`, shape.body);
-        setPhase(d, keys.phase);
-      }
-      const p = syncState(d);
-      console.log(`[plan] started ${newIds.join(", ")} · ${progressLine(p)}`);
-      printNotes(d);
-      const subs = started.filter((t) => /subagent/i.test(t.by));
-      if (subs.length) {
-        console.log(`[plan] launch ${subs.length} subagent(s) NOW, all in this same turn (one spawn call each, in the same message), with these briefs. ` +
-          "Start each one's description / Role with its step id (\"T2.1 …\"): `plan.mjs done` confirms the step from the subagent that names it in the transcripts.");
-        for (const t of subs) console.log("\n" + subagentBrief(d, t));
-        console.log(`\n[plan] when each returns: review its diff, run its check (verify.mjs <dir> D…), then \`plan.mjs done <id> --summary "…"\`.`);
-      }
-      const alsoReady = readySteps(d, fresh);
-      if (alsoReady.length) {
-        const busy = fresh.tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
-        const room = cap > 0 ? Math.max(0, cap - busy) : alsoReady.length;
-        const now = alsoReady.slice(0, room);
-        const next = alsoReady.slice(room);
-        if (now.length) {
-          console.log(`[plan] ready too (their dependencies are done, files disjoint): start ${now.map((t) => t.id).join(", ")} in this same turn — ` +
-            `\`plan.mjs start ${now.map((t) => t.id).join(" ")}\`, one subagent each`);
-        }
-        if (next.length) console.log(`[plan] ready next (limits.max_parallel_agents ${cap} reached): ${next.map((t) => t.id).join(", ")} — start each as one finishes`);
-      }
-      for (const s of fresh.stages.filter((x) => x.mode === "parallel" && started.some((t) => t.stage === x.n))) {
-        if (started.some((t) => t.stage === s.n && /^main/i.test(t.by)) && s.tasks.length > 1) {
-          console.log(`[plan] ⚠ a step of parallel stage ${s.n} is marked by: main — hand it to a subagent unless it must run alone (log why)`);
-        }
-      }
-      return 0;
-    }
+    if (cmd === "start") return startSteps(d, ids, a);
     if (cmd === "done") {
       if (!a.summary || a.summary.trim().length < 10) {
         console.error("plan.mjs done: --summary is required — say what was built (components, behaviour, files), not only that tests pass");
         return 2;
+      }
+      if (a.verify) {
+        // the step's own checks, in this call: no separate verify.mjs call before done
+        const all = parsePlan(d).tasks;
+        const tasks = all.filter((t) => ids.includes(t.id));
+        // only criteria this done completes: one split across steps cannot pass before its last step
+        const complete = (c) => all.filter((t) => t.criteria.includes(c)).every((t) => ids.includes(t.id) || t.status === "done");
+        const want = [...new Set(tasks.flatMap((t) => t.criteria))].filter(complete);
+        const crit = parseDone(d).filter((c) => want.includes(c.id) && c.command).map((c) => c.id);
+        if (crit.length) {
+          const timeoutS = parseInt(cfgGet("verification.command_timeout", projectRoot(d), null) || 900, 10) || 900;
+          const { results, failed } = runVerify(d, crit, { timeoutS });
+          for (const r of results) {
+            const e = r.record;
+            console.log(`${r.id}  ${e.exit === 0 ? "PASS" : "FAIL"}  ${r.cached ? `cached (passed at ${String(e.at).slice(11, 16)} on these same files)` : `exit ${e.exit} in ${e.duration_s}s`} — \`${e.cmd}\``);
+            if (e.exit !== 0 && e.tail?.trim()) console.log(e.tail.trim().split("\n").slice(-15).map((l) => `      ${l}`).join("\n"));
+          }
+          if (failed) {
+            console.error(`plan.mjs done: ${ids.join(", ")} not recorded — ${failed} criterion command(s) failed. Fix it, then run done again.`);
+            return 1;
+          }
+        }
       }
       const changed = changedFiles(d);
       const devs = deviations(d);
@@ -1237,7 +1278,8 @@ function main(argv) {
           [`- what: ${a.summary.trim()}`, `- by: ${byNote}`, `- criteria: ${t.criteria.join(", ") || "—"}`,
             `- files: ${files.length ? files.join(", ") : "(none found — pass --files)"}`,
             ...ver,
-            ...(dur != null ? [`- took: ${took(dur)} (start → done)`] : [])].join("\n"));
+            ...(dur != null ? [`- took: ${took(dur)} (start → done)`] : []),
+            ...noteLines(a)].join("\n"));
         // billing-e2e-realistic: T2.1–T2.3 were started and closed in the same minute because their work had
         // been done inside T1.2/T1.3 — the plan's timeline then says nothing about where the time went
         if (dur != null && dur < 60_000 && !ids.slice(1).length && !confirmed && !spawnedFor(d, t, since)) {
@@ -1250,7 +1292,19 @@ function main(argv) {
       const p = syncState(d);
       console.log(`[plan] done ${recorded.join(", ")} · ${progressLine(p)}`);
       printNotes(d);
-      if (p.ready.length) {
+      const room = () => { // what limits.max_parallel_agents still lets start (subagent steps)
+        const cap = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
+        const busy = parsePlan(d).tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
+        return cap > 0 ? Math.max(0, cap - busy) : Infinity;
+      };
+      const startIds = a.next ? p.ready.slice(0, room()).map((t) => t.id)
+        : String(a.start || "").split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^T\d+(\.\d+)*$/.test(x));
+      if (startIds.length) {
+        // the next steps in the same call: one request less (start's rules and limits apply)
+        const code = startSteps(d, startIds, { ...a, note: undefined, force: false });
+        if (code) return code;
+      } else if (a.next) console.log("[plan] --next: no step is ready yet");
+      if (p.ready.length && !startIds.length) {
         const cap2 = parseInt(cfgGet("limits.max_parallel_agents", projectRoot(d), null) ?? "", 10);
         const busy2 = parsePlan(d).tasks.filter((t) => t.status === "active" && /subagent/i.test(t.by || "")).length;
         const room2 = cap2 > 0 ? Math.max(0, cap2 - busy2) : p.ready.length;
@@ -1286,7 +1340,7 @@ function main(argv) {
     if (cmd === "fail") {
       for (const id of ids) {
         const t = editTask(d, id, (block) => [setMark(block[0], "failed"), ...block.slice(1)]);
-        appendLog(d, `step failed: ${id} — ${short(t.title, 80)}`, `- reason: ${a.reason || "(not given)"}`);
+        appendLog(d, `step failed: ${id} — ${short(t.title, 80)}`, [`- reason: ${a.reason || "(not given)"}`, ...noteLines(a)].join("\n"));
       }
       const p = syncState(d);
       console.log(`[plan] failed ${ids.join(", ")} · ${progressLine(p)}`);

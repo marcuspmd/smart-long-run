@@ -44,7 +44,7 @@ describe("init.sh", () => {
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!p.read(".ai/long-run.yml").includes("{{"));
     assert.equal(cfg("environment"), "claude-code");
-    assert.deepEqual(env.CLASSES.map((c) => cfg(`models.${c}`)), ["haiku", "haiku", "sonnet", "opus", "opus"]);
+    assert.deepEqual(env.CLASSES.map((c) => cfg(`models.${c}`)), ["haiku", "haiku", "sonnet", "opus", "match"]);
     assert.equal(cfg("hooks.post_grill_me"), null);
     assert.equal(cfg("hooks.post_plan"), null);
     assert.equal(cfg("hooks.post_verification"), null);
@@ -64,7 +64,7 @@ describe("init.sh", () => {
     const r = p.run("init.sh", ["--defaults", "--env", "gemini-cli"]);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(cfg("models.explore"), "flash-lite");
-    assert.equal(cfg("models.verifier"), "pro");
+    assert.equal(cfg("models.verifier"), "match"); // the strongest model that did the work (verifier-model.mjs)
     assert.equal(cfg("limits.max_duration"), "4h"); // a budget by default; "none" must be asked for
     assert.equal(cfg("limits.max_tokens"), "10M");
     assert.equal(cfg("hooks.post_plan"), null); // empty → not configured
@@ -189,7 +189,7 @@ describe("env.mjs", () => {
     assert.ok(env.describe(p.root, { LONGRUN_ENV: "claude-code" }).warnings.length);
     assert.equal(env.describe(p.root, { LONGRUN_ENV: "gemini-cli" }).warnings.length, 0);
     // unset classes fall back to the environment default
-    assert.equal(env.describe(p.root, { LONGRUN_ENV: "claude-code" }).models.verifier.pass, "opus");
+    assert.match(env.describe(p.root, { LONGRUN_ENV: "claude-code" }).models.verifier.pass, /^match /);
   });
 
   it("CLI --get and --json", () => {

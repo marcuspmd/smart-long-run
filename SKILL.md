@@ -50,7 +50,7 @@ The **only mandatory gate with the user ends phase 1.** After it, work alone: no
 
 `bash {baseDir}/scripts/new-run.sh <slug> [--lean|--full]` creates a run in its own folder; runs live side by side.
 
-**Golden rule:** `plan.mjs start`/`done` around every step (they update `STATE.md`; `done` prints the budget check — no separate `usage.mjs --check`).
+**Golden rule:** `plan.mjs start`/`done` around every step (they update `STATE.md`; `done` runs the budget check).
 
 ## What holds the run mechanically
 
@@ -64,7 +64,7 @@ The **only mandatory gate with the user ends phase 1.** After it, work alone: no
 
 ## Phase 0 — Load context, then resume or start
 
-1. `bash {baseDir}/scripts/load-config.sh`, `bash {baseDir}/scripts/read-memory.sh`, `node {baseDir}/scripts/env.mjs` (tools, models, hook, budget — act on any WARNING). Memory: Project Commands feed "Nothing broken", Conventions are constraints, Standing Decisions are settled, Known Pitfalls are plan risks.
+1. `node {baseDir}/scripts/boot.mjs`: config, memory, `env.mjs` (tools, models, hook, budget — act on any WARNING). Memory: Project Commands feed "Nothing broken", Conventions are constraints, Standing Decisions are settled, Known Pitfalls are plan risks.
 2. **Resume** — only when asked to continue or clearly the unfinished run (`status.mjs --all`). Attach; read `STATE.md`, `DONE.md`, `PLAN.md`, the tail of `LOG.md`. **Re-verify what is `[x]`** (`verify.mjs` + manual ones): it passed *then*. What fails is `[!]`, a regression handled first. Continue from "Next step"; never redo what is green or the contract. A `PAUSED` run needs a new budget first: confirm it, then `status: IN_PROGRESS`, `stop_reason: none`, `budget_since: <now>`.
 3. **Follow-up** — more work on what a finished run delivered: reopen that run (`references/follow-up.md`), never work outside it.
 4. **New run** — a different task, even with other runs unfinished: leave those alone. Reconnaissance first (code, files, conventions, commands). Then `new-run.sh <slug>`.
@@ -93,7 +93,7 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 ## Phase 3 — Execution loop
 
-Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → its local checks → `plan.mjs done T<n> --summary "what was built"` (records files) → commit per stage if enabled
+Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → `plan.mjs done T<n> --summary "what was built" --verify --next` (runs its criteria, starts what is ready; `--note` logs) → commit per stage if enabled
 
 **Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
 
@@ -105,7 +105,7 @@ Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (fa
 
 **Start early:** when `plan.mjs done` says a stage is delivered, spawn the verifier in the background on `verification.mjs scope <state_dir> --early`, keep executing, `record --early`. When every step is done, verify **all** criteria (the final round judges what is left or changed).
 
-1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion (and keeps the screenshots/reports e2e commands write); do the manual ones yourself and keep every screenshot: `evidence.mjs attach <state_dir> D<n> <file> --caption "…"`.
+1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion (a pass on unchanged files is reused; `--fresh` reruns) (and keeps the screenshots/reports e2e commands write); do the manual ones yourself and keep every screenshot: `evidence.mjs attach <state_dir> D<n> <file> --caption "…"`.
 2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report`, `guard.mjs check` and, after a round, `verification.mjs scope` — never `LOG.md`. It opens the built output (green test on a stub ≠ pass). No spawn tool: self-check. **Record it:** `node {baseDir}/scripts/verification.mjs record <state_dir>` reads its answer verbatim from its transcript; no approved round → the guard holds `DONE`.
 3. Re-read `REQUEST.md` sentence by sentence against the result (not SPEC).
 4. `node {baseDir}/scripts/guard.mjs check <state_dir>` must be clean. A test that legitimately had to change gets `guard.mjs ack <id> --reason "…"` and stays in the report; everything else gets fixed.
