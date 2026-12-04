@@ -71,7 +71,10 @@ export function recent(sinceMs) {
   return out;
 }
 
-/** {events: [ms], rows: [{key, ts, model, input, output, cache_write, cache_read}], lines, skipped} */
+/**
+ * {events: [ms], rows: [{key, ts, model, input, output, cache_write, cache_read, cache_write_1h, ttl, effort, speed,
+ * thinking}], lines, skipped}. ttl: "1h" | "5m" | null (no cache write, or an older transcript).
+ */
 export function scan(file, since = null, until = null) {
   const events = [];
   const rows = new Map();
@@ -107,8 +110,15 @@ export function scan(file, since = null, until = null) {
     // one message is written once per content block with the same usage: keep it once.
     // Without an id the line number is the key — never a shared null that merges every message.
     const key = m.id || o.requestId || o.uuid || `line:${n}`;
+    const cc = u.cache_creation && typeof u.cache_creation === "object" ? u.cache_creation : null;
+    const w1h = cc ? parseInt(cc.ephemeral_1h_input_tokens || 0, 10) || 0 : 0;
+    const w5m = cc ? parseInt(cc.ephemeral_5m_input_tokens || 0, 10) || 0 : 0;
+    // how the request was made: a change between two requests rebuilds the prompt cache (cachewatch.mjs)
     rows.set(key, { key, ts, model: m.model || "?", input: num("input_tokens"), output: num("output_tokens"),
-      cache_write: num("cache_creation_input_tokens"), cache_read: num("cache_read_input_tokens") });
+      cache_write: num("cache_creation_input_tokens"), cache_read: num("cache_read_input_tokens"),
+      cache_write_1h: w1h, ttl: w1h ? "1h" : w5m ? "5m" : null,
+      effort: typeof o.effort === "string" ? o.effort : null, speed: typeof u.speed === "string" ? u.speed : null,
+      thinking: parseInt(u.output_tokens_details?.thinking_tokens || 0, 10) || 0 });
   }
   return { events, rows: [...rows.values()], lines, skipped };
 }

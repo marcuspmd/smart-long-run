@@ -12,8 +12,11 @@
  *     as a follow-up of that run (references/follow-up.md) unless it is unrelated;
  *   - the session is not attached to any run and the project's most recent run ended with a final status
  *     less than `limits.followup_window` ago (default 24h): say which run it was and how to reopen it.
- * It never adds anything for a run IN_PROGRESS (the stop hook holds it), PAUSED or WAITING_USER, or for a
- * subagent. Anything unexpected adds nothing: a broken hook must never block the prompt.
+ * For a run IN_PROGRESS in this session it adds context only when `/model`, `/effort` or `/fast` was used after
+ * the run started (read from the transcript, once per change): each rebuilds the prompt cache, so the next
+ * request writes the whole context again (docs/specs/token-economy.md). Nothing else for a run IN_PROGRESS
+ * (the stop hook holds it), PAUSED or WAITING_USER, or for a subagent. Anything unexpected adds nothing: a
+ * broken hook must never block the prompt.
  *
  * `/smart-long-run dashboard` / `/long-run-dashboard` alone on the line: opens the dashboard (open-dashboard.mjs) and
  * blocks the prompt, so it never reaches the model (DASHBOARD_RE). `/smart-long-run footprint` / `/long-run-footprint`:
@@ -82,6 +85,74 @@ function standing(d) {
     (open.length ? `; not passed: ${open.slice(0, 6).join(", ")}` : "") };
 }
 
+/** STATE.md date ('2026-11-15 14:32', local time) → ms; null when unreadable. */
+function localMs(s) {
+  const m = String(s || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime() : null;
+}
+
+const STDOUT_RE = /<local-command-stdout>(Set model to `([^`]+)`|Set effort level to (\w+))/;
+const FAST_RE = /<command-name>\/fast<\/command-name>/;
+
+/** `/model`, `/effort` and `/fast` written to a Claude Code transcript after `sinceMs`: [{ts, kind, value}]. */
+export function settingChanges(file, sinceMs) {
+  let text;
+  try {
+    text = readText(file);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split("\n")) {
+    if (!line.includes("local-command-stdout") && !line.includes("/fast</command-name>")) continue;
+    const m = line.match(STDOUT_RE);
+    const fast = !m && FAST_RE.test(line);
+    if (!m && !fast) continue;
+    let ts;
+    try {
+      ts = Date.parse(JSON.parse(line).timestamp);
+    } catch {
+      continue;
+    }
+    if (Number.isNaN(ts) || (sinceMs && ts < sinceMs)) continue;
+    out.push(fast ? { ts, kind: "fast", value: "toggled" } : m[2] ? { ts, kind: "model", value: m[2] } : { ts, kind: "effort", value: m[3] });
+  }
+  return out;
+}
+
+/** The context of the last request in the transcript (what the next one writes again on a cold cache). */
+function lastContext(file) {
+  try {
+    const lines = readText(file).split("\n").filter((l) => l.includes('"cache_read_input_tokens"')).slice(-1);
+    const u = lines.length ? JSON.parse(lines[0]).message.usage : null;
+    return u ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
+
+/** A run IN_PROGRESS whose session changed model, effort or fast mode since it started: the note, once per change. */
+function cacheNote(d, sessionId, transcript) {
+  if (!transcript) return null;
+  const started = localMs(parseState(d).started);
+  const changes = settingChanges(transcript, started);
+  if (!changes.length) return null;
+  const stamp = `cache:${changes.at(-1).ts}`;
+  if (seenBefore(d, `${sessionId}#cache`, stamp)) return null;
+  const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
+  const what = changes.map((c) => (c.kind === "fast" ? `fast mode toggled at ${hhmm(c.ts)}` : `${c.kind} → ${c.value} at ${hhmm(c.ts)}`)).join("; ");
+  const ctx = lastContext(transcript);
+  return `smart-long-run: during the run "${path.basename(d)}" this session changed ${what}. Each model has its own prompt ` +
+    `cache, and turning fast mode on uses a separate one: the next request writes the whole context again` +
+    `${ctx ? ` (~${kTok(ctx)} tokens)` : ""} at 1.25–2× the input price instead of reading it at 0.025–0.1×. An effort change keeps ` +
+    `the cache only on the 5.5 models and Fable 5.1+ with an API key or subscription. If the change was not meant for ` +
+    `the rest of the run, tell the user in one line and suggest switching back before the next request; for cheaper ` +
+    `work inside the run, spawn a subagent with its model instead. Rules: ` +
+    `${path.join(path.dirname(SCRIPTS_DIR), "references", "token-economy.md")}.`;
+}
+
 /** The context to add before this prompt, or null. */
 export function decide(payload, environ = process.env, envFlag = null) {
   const n = normalize(payload, envFlag, environ);
@@ -94,6 +165,7 @@ export function decide(payload, environ = process.env, envFlag = null) {
   const mine = runOfSession(dirs, n.sessionId);
   if (mine) {
     const s = standing(mine);
+    if (s.status === "IN_PROGRESS") return cacheNote(mine, n.sessionId, n.transcript || payload?.transcript_path || null);
     if (!FINAL.has(s.status) || seenBefore(mine, n.sessionId, mtime(mine))) return null;
     const name = path.basename(mine);
     return `smart-long-run: this session's run "${name}" ended ${s.status} (${s.line}). If this message asks for more ` +

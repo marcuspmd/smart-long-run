@@ -81,7 +81,7 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 **Vague request** ("e tudo mais", "etc.", no observable outcome) → turn each filler into options from the code and run `/grill-me` (`references/grill-me.md`). So do architectural decisions, several valid paths, ambiguous edge cases.
 
-**The gate.** Present at once the contract summary and **every** question that changes the work, via the question tool `env.mjs` names (≤ 4 per call, recommended first); a second round for questions that depend on it, and after a free-text answer that changes the approach (restate the new reading first). Include the **budget** (default or Run History) and, if relevant, dependencies, commits, delivery, the hook. Record `gate: approved` and the budget in `STATE.md` and `LOG.md`; the next `--check` seals the contract.
+**The gate.** Present at once the contract summary and **every** question that changes the work, via the question tool `env.mjs` names (≤ 4 per call, recommended first); a second round for questions that depend on it, and after a free-text answer that changes the approach (restate the new reading first). Include the **budget** (default or Run History), `env.mjs`'s cache line and, if relevant, dependencies, commits, delivery, the hook. Record `gate: approved` and the budget in `STATE.md` and `LOG.md`; the next `--check` seals the contract.
 
 **User not present** ("vou sair", no answer): do not stall. Take the most reasonable reading, mark the choices `(assumed, no gate)` in `SPEC.md` and your criteria `(provisional)`, set `gate: assumed`, keep the default budget, go on. The report puts these first.
 

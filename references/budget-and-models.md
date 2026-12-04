@@ -153,7 +153,7 @@ does not eat the time budget.
 
 ## What a run really costs: the context
 
-The token budget counts input + output + cache writes. The bill is mostly something else: **every request re-reads the whole context** (cache reads, ~0.1× the input price on Claude). In billing-e2e-realistic: 396k "tokens", but 22.5M of cache reads; the main session started at 92k before any work (system prompt, tools, MCP servers, skills) and re-read it on every one of its requests. `usage.mjs` and the report show it: **Relative cost** (input-token equivalents, weights in `usage.cost_weights`) and **Context** (read, carried in before any work, share of all context read).
+The token budget counts input + output + cache writes. The bill is mostly something else: **every request re-reads the whole context** (cache reads, 0.025×–0.1× the input price on Claude, depending on the model). In billing-e2e-realistic: 396k "tokens", but 22.5M of cache reads; the main session started at 92k before any work (system prompt, tools, MCP servers, skills) and re-read it on every one of its requests. `usage.mjs` and the report show it: **Relative cost** (input-token equivalents, weights in `usage.cost_weights`) and **Context** (read, carried in before any work, share of all context read).
 
 What lowers it, biggest first:
 
@@ -162,3 +162,4 @@ What lowers it, biggest first:
 3. **Long output to a file:** `quiet.mjs <state_dir> -- <cmd>` keeps the full output in `tmp/out/` and gives you the failures and the tail.
 4. **Heavy steps in subagents** once the main context passes `limits.handoff_context` (150k): `plan.mjs start` hands the step to one. A subagent pays the fixed start too, so a quick edit stays here with `--by main --deviation "why"`.
 5. **Fewer calls.** Batch independent commands in one call; `plan.mjs done` already runs the budget check.
+6. **Keep the cache warm.** A model switch, fast mode, most effort changes, a compaction and an idle gap longer than the TTL make the next request write the whole context again (1.25–2× instead of 0.025–0.1×). `usage.mjs` and the report show **Cache misses** (when, which agent, why, extra cost). `--check` warns when the main session switched model, effort or fast mode, and the prompt hook says so on the next prompt after `/model`, `/effort` or `/fast`. What breaks the cache in each agent, its TTL, prices, the sources and the rules: `references/token-economy.md`.

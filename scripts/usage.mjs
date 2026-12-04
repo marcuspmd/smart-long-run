@@ -40,6 +40,7 @@ import { SCRIPTS_DIR, fmtLocal, isFile, isMain, isoLocal, readText } from "./lib
 import { PROVIDERS, providerOf } from "./providers/index.mjs";
 import { ENV_PROVIDER, PROVIDER_NAMES, addSession, attach, bindFromTranscript, currentSession, hasSession, loadMeta, saveMeta } from "./session.mjs";
 import { findStateDir } from "./statedir.mjs";
+import { AVOIDABLE, cacheEvents, summarize, weightsFor } from "./cachewatch.mjs";
 
 export { loadMeta };
 
@@ -213,8 +214,9 @@ function activeSeconds(stamps) {
   return total;
 }
 
-const tokenRow = (r) => ({ input: r.input, output: r.output, cache_write: r.cache_write, cache_read: r.cache_read,
-  tokens: r.input + r.output + r.cache_write });
+// cache_write_1h: the part of the cache writes made with the 1-hour TTL (priced 2×, not 1.25×)
+const tokenRow = (r) => ({ input: r.input, output: r.output, cache_write: r.cache_write, cache_write_1h: r.cache_write_1h || 0,
+  cache_read: r.cache_read, tokens: r.input + r.output + r.cache_write });
 
 function add(acc, row) {
   for (const [k, v] of Object.entries(row)) acc[k] = (acc[k] || 0) + v;
@@ -245,25 +247,36 @@ export function contextStats(mains, subagents) {
   };
 }
 
-// relative prices, input = 1 (Claude: cache write 1.25× with the 5-min cache, cache read 0.1×, output 5×)
-export const DEFAULT_COST_WEIGHTS = { input: 1, cache_write: 1.25, cache_read: 0.1, output: 5 };
+// relative prices, input = 1, for a model with no row of its own in cachewatch.mjs (weightsFor)
+export const DEFAULT_COST_WEIGHTS = weightsFor("");
 
-function costWeights(d) {
-  const w = { ...DEFAULT_COST_WEIGHTS };
-  for (const k of Object.keys(w)) {
+/** The keys `usage.cost_weights.*` sets: they replace that weight for every model. */
+function costOverride(d) {
+  const o = {};
+  for (const k of Object.keys(DEFAULT_COST_WEIGHTS)) {
     const v = parseFloat(cfg(d, `usage.cost_weights.${k}`, ""));
-    if (Number.isFinite(v) && v >= 0) w[k] = v;
+    if (Number.isFinite(v) && v >= 0) o[k] = v;
   }
-  return w;
+  return o;
 }
 
-/** The run's cost in input-token equivalents, and how much of it is cache reads. */
-export function relativeCost(byModel, w = DEFAULT_COST_WEIGHTS) {
-  const t = { input: 0, output: 0, cache_write: 0, cache_read: 0 };
-  for (const u of Object.values(byModel)) for (const k of Object.keys(t)) t[k] += u[k] || 0;
-  const part = Object.fromEntries(Object.keys(t).map((k) => [k, t[k] * (w[k] ?? 0)]));
+/**
+ * The run's cost in input-token equivalents, and how much of it is cache reads. Each model is weighed with its
+ * own prices (cachewatch.mjs weightsFor: Opus/Sonnet 5.5 read 0.05×, Fable 0.025×…), 1-hour writes at 2×.
+ * It adds equivalents of different models: it says where the cost is, it is not a bill.
+ */
+export function relativeCost(byModel, override = {}) {
+  const part = { input: 0, output: 0, cache_write: 0, cache_read: 0 };
+  for (const [model, u] of Object.entries(byModel)) {
+    const w = weightsFor(model, override);
+    const w1h = Math.min(u.cache_write_1h || 0, u.cache_write || 0);
+    part.input += (u.input || 0) * w.input;
+    part.output += (u.output || 0) * w.output;
+    part.cache_write += ((u.cache_write || 0) - w1h) * w.cache_write + w1h * w.cache_write_1h;
+    part.cache_read += (u.cache_read || 0) * w.cache_read;
+  }
   const total = Object.values(part).reduce((a, b) => a + b, 0);
-  return { total: Math.round(total), cache_read_pct: total ? Math.round((part.cache_read / total) * 100) : 0, weights: w };
+  return { total: Math.round(total), cache_read_pct: total ? Math.round((part.cache_read / total) * 100) : 0, override };
 }
 
 // ---------- measure ----------
@@ -301,6 +314,8 @@ export function measure(d, meta = null, now = null) {
   const subagents = [];
   const counted = new Set(); // a resumed session may repeat messages in a second file
   const scans = [];
+  const override = costOverride(d);
+  const cache = { events: [], nocache: [] };
   for (const { file, kind, info, provider, session } of files) {
     // `ended` is stored to the second: count everything written within that second
     const { events, rows, lines, skipped, untracked = 0 } = provider.scan(file, started.getTime(), until ? until.getTime() + 999 : null);
@@ -318,10 +333,12 @@ export function measure(d, meta = null, now = null) {
     let n = 0;
     let firstReq = null; // the context of this agent's first request: what it carried before doing anything
     let ctxRead = 0;
+    const kept = [];
     for (const r of rows) {
       const k = `${session}|${kind === "subagent" ? info.id : ""}|${r.key}`;
       if (counted.has(k)) continue;
       counted.add(k);
+      kept.push(r);
       n++;
       const row = tokenRow(r);
       add((byModel[r.model] ??= {}), row);
@@ -334,6 +351,13 @@ export function measure(d, meta = null, now = null) {
       if (r.ts >= since.getTime()) add(windowAcc, row);
     }
     scans.push({ file, provider: provider.name, kind, session, lines, skipped, model_calls: n, untracked });
+    // cold cache rebuilds in this transcript: when, why, what they cost (compactions read only when needed)
+    const agent = kind === "main" ? "main" : "subagent";
+    const label = kind === "main" ? `main ${String(session).slice(0, 8)}` : (info.description || info.id || "subagent").slice(0, 60);
+    const ce = cacheEvents(kept, { override,
+      compactions: () => { try { return provider.context?.(file)?.compactions || []; } catch { return []; } } });
+    for (const e of ce.events) cache.events.push({ ...e, agent, session, label });
+    if (ce.nocache) cache.nocache.push(label);
     if (kind === "main") {
       add(main, acc);
       // the session's very first request (before the run, too): the fixed part — system prompt, tools, MCP, skills
@@ -394,7 +418,8 @@ export function measure(d, meta = null, now = null) {
     subagents: subagents.sort((a, b) => b.tokens - a.tokens),
     sessions: meta.sessions.map((s) => s.id ?? null),
     context: hasTokens ? contextStats([...mains.values()], subagents) : null,
-    cost: hasTokens ? relativeCost(byModel, costWeights(d)) : null,
+    cost: hasTokens ? relativeCost(byModel, override) : null,
+    cache: hasTokens ? { ...cache, events: cache.events.sort((a, b) => a.ts - b.ts), summary: summarize(cache.events) } : null,
     window: {
       active_s: hasData ? activeSeconds(winEvents) : (end - since) / 1000,
       tokens: hasTokens ? windowAcc.tokens || 0 : null,
@@ -545,6 +570,12 @@ export async function budgetCheck(d, { session = null, allWarnings = false } = {
     const root = projectRoot(d);
     const missing = missingHooks(root, resolveEnvironment(root)[0]);
     if (missing.length) warnings.push(`the ${missing.join(", ")} is not installed — \`bash ${path.join(SCRIPTS_DIR, "install-hook.sh")}\`, then start a new session`);
+    for (const e of r.cache?.events || []) {
+      if (e.agent !== "main" || !AVOIDABLE.has(e.cause)) continue;
+      warnings.push(`cache rebuilt in the main session at ${fmtLocal(new Date(e.ts)).slice(11)} — ${e.cause} (${e.detail}): ` +
+        `${fmtTok(e.rewritten)} written again (≈ ${fmtTok(e.extra_cost)} extra input-token equivalents). Keep model, effort and ` +
+        `fast mode as they were at the gate; for cheaper work spawn a subagent with its model (references/token-economy.md)`);
+    }
   } catch {
     /* scheduling hints never break the budget check */
   }
@@ -667,10 +698,13 @@ export function costLines(r, { bold = true } = {}) {
   const b = (x) => (bold ? `**${x}:**` : `${x}:`);
   const out = [];
   if (r.cost) {
-    const w = r.cost.weights;
+    const o = Object.entries(r.cost.override || {}).map(([k, v]) => `${k} ${v}`).join(", ");
     out.push(`${b("Relative cost")} ≈ ${fmtTok(r.cost.total)} input-token equivalents — ${r.cost.cache_read_pct}% of it cache reads ` +
-      `(weights: input 1, cache write ${w.cache_write}, cache read ${w.cache_read}, output ${w.output}; \`usage.cost_weights\`)`);
+      `(each model at its own prices, input 1: cache read 0.025–0.1, cache write 1.25 or 2 for 1-hour, output 5` +
+      `${o ? `; overridden: ${o}` : ""}; \`usage.cost_weights\`)`);
   }
+  const cl = cacheLine(r);
+  if (cl) out.push(`${b("Cache misses")} ${cl}`);
   const c = r.context;
   if (c) {
     const parts = [];
@@ -683,6 +717,22 @@ export function costLines(r, { bold = true } = {}) {
       `re-read by every request, ${c.fixed_pct}% of all context read${c.fixed_pct >= 30 ? " (what it is and how to turn off what the project does not use: `footprint.mjs`)" : ""}`);
   }
   return out;
+}
+
+/** "3 rebuild(s) — model switch 1, cache expired 2 · 300k re-written · ≈ 340k extra … Worst: …"; null when none. */
+export function cacheLine(r) {
+  const c = r.cache;
+  if (!c || (!c.summary.count && !c.nocache.length)) return null;
+  const parts = [];
+  if (c.summary.count) {
+    const s = c.summary;
+    const causes = Object.entries(s.by_cause).sort((a, b) => b[1].extra_cost - a[1].extra_cost).map(([k, v]) => `${k} ${v.events}`).join(", ");
+    const worst = s.worst.slice(0, 3).map((e) => `${fmtLocal(new Date(e.ts)).slice(11)} ${e.label} ${e.cause}${e.detail ? ` (${e.detail})` : ""} ${fmtTok(e.rewritten)}`).join("; ");
+    parts.push(`${s.count} rebuild(s) of the prompt cache — ${causes} · ${fmtTok(s.rewritten)} re-written · ≈ ${fmtTok(s.extra_cost)} extra ` +
+      `input-token equivalents. Worst: ${worst}`);
+  }
+  if (c.nocache.length) parts.push(`no prompt cache at all in: ${c.nocache.slice(0, 5).join(", ")} (Gemini CLI with OAuth does not cache)`);
+  return parts.join(" · ") + " — what rebuilds it and how to avoid it: references/token-economy.md";
 }
 
 export function sourceLine(r) {

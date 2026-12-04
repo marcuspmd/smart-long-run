@@ -257,6 +257,7 @@ export function claudeInventory(root, { context = runClaudeContext } = {}) {
     memory, skills: parsed?.skills || [], agents: parsed?.agents || [],
     plugins, mcp: Object.values(servers), mcpjson, disabledMcpjson: local.disabledMcpjsonServers || [],
     hooks: hookContext(files[0]), used, measured: measured(files.slice(0, 5), providerOf({ provider: "claude" })),
+    cache: cacheInfo([user, shared, local], process.env, files[0] ? lastRequest(files[0]) : null),
   };
 }
 
@@ -337,6 +338,32 @@ export function antigravityInventory(root, { home = HOME(), agy = () => spawnSyn
   };
 }
 
+const CACHE_ENV = /^(ENABLE_PROMPT_CACHING_1H|FORCE_PROMPT_CACHING_5M|DISABLE_PROMPT_CACHING\w*|CLAUDE_CODE_(SUBAGENT_)?PROMPT_CACHE_TTL)$/;
+
+/**
+ * Claude Code prompt cache: the TTL the last request wrote with, and every cache setting that is set — in the
+ * settings files (`promptCacheTtl`, `subagentPromptCacheTtl`, their `env`) or the environment. `off` when a
+ * DISABLE_PROMPT_CACHING* is on: every request then pays for the whole context.
+ */
+export function cacheInfo(settingsList, environ = process.env, lastRow = null) {
+  const set = {};
+  for (const st of settingsList) {
+    for (const k of ["promptCacheTtl", "subagentPromptCacheTtl"]) if (st?.[k]) set[k] = String(st[k]);
+    for (const [k, v] of Object.entries(st?.env || {})) if (CACHE_ENV.test(k)) set[k] = String(v);
+  }
+  for (const [k, v] of Object.entries(environ)) if (CACHE_ENV.test(k) && v) set[k] = String(v);
+  const off = Object.entries(set).some(([k, v]) => k.startsWith("DISABLE_PROMPT_CACHING") && v && v !== "0");
+  return { ttl: lastRow?.ttl || null, model: lastRow?.model || null, effort: lastRow?.effort || null, settings: set, off };
+}
+
+function lastRequest(file) {
+  try {
+    return providerOf({ provider: "claude" }).scan(file).rows.sort((a, b) => a.ts - b.ts).at(-1) || null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- report ----------
 
 const T = {
@@ -350,6 +377,8 @@ const T = {
     applyAll: "Disable every unused plugin listed above for this project", nothing: "nothing to suggest", over: "over the 32 KiB AGENTS.md cap: Codex drops the rest",
     agents: "Custom agents", ofTotal: "of the estimated start", free: "costs no context", ifLoaded: "only if its tools are loaded (on demand)", viaPlugin: "comes with a plugin — disable the plugin:",
     runIn: "run the commands below from the project root: they change only this project, except where it says global",
+    cache: "Prompt cache", lastTtl: "last request wrote with TTL", noTtl: "TTL not in the transcript", settingsSet: "settings",
+    cacheOff: "caching is OFF: every request pays for the whole context — remove it", cacheRule: "a model, effort or fast-mode change rebuilds it: references/token-economy.md",
   },
   pt: {
     title: "Contexto fixo — o que toda chamada carrega antes de qualquer trabalho", measured: "Medido (1ª chamada das sessões recentes)",
@@ -361,6 +390,8 @@ const T = {
     applyAll: "Desativar neste projeto todos os plugins não usados acima", nothing: "nada a sugerir", over: "acima do limite de 32 KiB do AGENTS.md: o Codex descarta o resto",
     agents: "Agentes customizados", ofTotal: "do início estimado", free: "não ocupa contexto", ifLoaded: "só se as ferramentas forem carregadas (sob demanda)", viaPlugin: "vem de um plugin — desative o plugin:",
     runIn: "rode os comandos abaixo na raiz do projeto: mudam só este projeto, exceto onde diz global",
+    cache: "Cache de prompt", lastTtl: "a última chamada gravou com TTL", noTtl: "TTL não está na transcrição", settingsSet: "configurações",
+    cacheOff: "o cache está DESLIGADO: toda chamada paga o contexto inteiro — remova", cacheRule: "trocar modelo, effort ou fast mode o reconstrói: references/token-economy.md",
   },
 };
 
@@ -444,6 +475,13 @@ export function render(invs, root, lang = "en") {
           out.push(`    ${k(c.tokens).padStart(6)}  ${c.name}${c.deferred ? ` — ${t.deferred}` : ""}`);
         }
       }
+    }
+    if (inv.cache) {
+      const c = inv.cache;
+      const set = Object.entries(c.settings).map(([k2, v]) => `${k2}=${v}`).join(", ");
+      out.push(`  ${t.cache}: ${c.ttl ? `${t.lastTtl} ${c.ttl}${c.model ? ` (${c.model}${c.effort ? `, effort ${c.effort}` : ""})` : ""}` : t.noTtl}` +
+        `${set ? ` · ${t.settingsSet}: ${set}` : ""} — ${t.cacheRule}`);
+      if (c.off) out.push(`  ⚠ ${t.cacheOff}`);
     }
     memoryLines(inv, t, out);
     if (inv.hooks?.length) {

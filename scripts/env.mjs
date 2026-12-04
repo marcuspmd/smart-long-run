@@ -32,6 +32,8 @@ import path from "node:path";
 import { get as cfgGet, resolvePath } from "./config_get.mjs";
 import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { KNOWN_HOOKS, findSkill, getHookConfig, isCommand } from "./hook.mjs";
+import * as claudeProvider from "./providers/claude.mjs";
+import { currentSession } from "./session.mjs";
 
 /** Budget of a run when neither STATE.md nor the config sets one (kept in sync with usage.mjs). */
 const DEFAULT_BUDGET = { time: "4h", tokens: "10M" };
@@ -260,6 +262,38 @@ export function mcpServerInstalled(root) {
   return false;
 }
 
+const CACHE_RULE = "set model, effort and fast mode before the gate and do not change them during the run: each change " +
+  "rebuilds the prompt cache, writing the whole context again (references/token-economy.md)";
+
+/** Claude Code: how this session's last request was made — "claude-opus-5-5 · effort high · speed standard · cache TTL 1h". */
+function claudeSessionLine(environ) {
+  const s = currentSession(environ);
+  if (!s || s.provider !== "claude") return null;
+  try {
+    const f = claudeProvider.locate({ id: s.id }).find((x) => x.kind === "main");
+    const last = f ? claudeProvider.scan(f.file).rows.sort((a, b) => a.ts - b.ts).at(-1) : null;
+    if (!last) return null;
+    return [last.model, last.effort && `effort ${last.effort}`, last.speed && `speed ${last.speed}`, last.ttl && `cache TTL ${last.ttl}`]
+      .filter(Boolean).join(" · ");
+  } catch {
+    return null;
+  }
+}
+
+/** Gemini CLI auth type from the workspace or user settings ("oauth-personal", "gemini-api-key", "vertex-ai"…), or null. */
+function geminiAuth(root, home = os.homedir()) {
+  for (const f of [path.join(root, ".gemini/settings.json"), path.join(home, ".gemini/settings.json")]) {
+    try {
+      const o = JSON.parse(readText(f));
+      const t = o?.security?.auth?.selectedType || o?.selectedAuthType;
+      if (t) return String(t);
+    } catch {
+      /* no settings here */
+    }
+  }
+  return null;
+}
+
 const MCP_GATE = "the smart-long-run MCP tool longrun_gate (a form; kind=contract for the gate, decision for an irreversible step) — if it is not in your tools, ";
 
 export function describe(root = null, environ = process.env) {
@@ -298,6 +332,8 @@ export function describe(root = null, environ = process.env) {
     info.questions = "AskUserQuestion (≤ 4 per call, recommended option first)";
     info.continuity = hooked("Stop");
     info.usage = "time and tokens, from the session transcripts";
+    const now = claudeSessionLine(environ);
+    info.cache = now ? `this session: ${now} — ${CACHE_RULE}` : CACHE_RULE;
   } else if (env === "antigravity") {
     info.subagents = 'invoke_subagent(TypeName="self"|"research", Role=..., Model=<models.* below: inherit|pro>, Prompt=...) — ' +
       "tier aliases run Antigravity's newest generation, not the session's model; the usage report shows the model each subagent really ran";
@@ -309,6 +345,11 @@ export function describe(root = null, environ = process.env) {
     info.questions = "a structured question tool when present, else numbered options in the chat (recommended first)";
     info.continuity = hooked("AfterAgent") + "; resume with 'continua de onde parou'";
     info.usage = "time and tokens, from the session recording";
+    info.cache = "do not change the model or thinking level during the run: each change rebuilds the prompt cache (references/token-economy.md)";
+    const auth = geminiAuth(root, environ.HOME || os.homedir());
+    if (auth && /oauth|login_with_google/i.test(auth))
+      info.warnings.push(`Gemini CLI is signed in with OAuth (${auth}): it has no prompt cache, so every request pays for the whole context — ` +
+        "an API key or Vertex AI enables caching (references/token-economy.md). Tell the user at the gate");
   } else if (env === "codex") {
     info.subagents = "spawn_agent (then wait_agent only when blocked on the result; close_agent when done) — " +
       "omit `model` unless models.* names one; no multi_agent → adversarial self-check, recorded with --deviation (references/verifier.md)";
@@ -341,6 +382,7 @@ export function human(info) {
     `budget:      ${info.budget}  (confirmed at the gate; "none" must be an explicit choice)`,
     "models:      " + Object.entries(info.models).map(([c, m]) => `${c} → ${m.pass}`).join(" · "),
   ];
+  if (info.cache) lines.push(`cache:       ${info.cache}`);
   for (const w of info.warnings) lines.push(`WARNING: ${w}`);
   if (!info.initialized) lines.push(`WARNING: ${NOT_INITIALIZED}`);
   return lines.join("\n");
