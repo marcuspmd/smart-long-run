@@ -29,6 +29,7 @@ import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { reportMarkdown } from "./plan.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
+import { resolveEnvironment, stopHookInstalled } from "./env.mjs";
 import * as usage from "./usage.mjs";
 import { readRounds } from "./verification.mjs";
 
@@ -77,6 +78,18 @@ export function effectiveStatus(d, st = parseState(d), crits = parseDone(d)) {
   return refused.length ? { status: "PARTIAL", refused } : { status, refused };
 }
 
+/** "stop hook" | "protocol only": what LOG.md recorded in goal mode, else whether the stop hook is installed now. */
+export function continuity(d, log = logEntries(d)) {
+  const said = log.map((e) => e.title.match(/continuity:\s*(stop hook|protocol only)/i)?.[1]).filter(Boolean).at(-1);
+  if (said) return said.toLowerCase();
+  try {
+    const root = projectRoot(d);
+    return stopHookInstalled(root, resolveEnvironment(root)[0]) ? "stop hook" : "protocol only";
+  } catch {
+    return null;
+  }
+}
+
 /** The whole REPORT.md text. */
 export function build(d) {
   const st = parseState(d);
@@ -97,6 +110,9 @@ export function build(d) {
   if (u) stats.push(`${usage.fmtDur(u.active_s)} active`);
   const shown = eff.refused.length ? `${status} (DONE refused: ${eff.refused.slice(0, 6).join(", ")}${eff.refused.length > 6 ? ` +${eff.refused.length - 6}` : ""})` : status;
   out.push(`# Report — ${name}`, "", `**Status: ${shown}** — <fill: one sentence on the result> · ${stats.join(" · ")}`, "");
+  // no gate and no stop hook: nothing held the session on the run but the protocol — the user should know that first
+  const cont = st.gate === "assumed" || st.gate === "assumido" ? continuity(d, log) : null;
+  if (cont === "protocol only") out.push("**Continuity: protocol only** — no stop hook held this run while you were away (gate: assumed); `bash scripts/install-hook.sh` or `/smart-long-run init` installs it.", "");
   if (eff.refused.length) {
     out.push("## DONE refused", "", "STATE.md said DONE, but the records do not support it, so this run is reported as PARTIAL:",
       ...eff.refused.map((id) => `- ${id}`), "");
