@@ -40,7 +40,7 @@ started: 2026-11-15 13:05
 budget_time: 3h           # "90m", "3h", "1h30m" | none
 budget_tokens: 5M         # "500k", "5M" | none — uncached input + output + cache writes
 budget_since:             # set when a PAUSED run resumes with a new budget (empty = started)
-stop_reason: none         # none | time_limit | token_limit | user | done_refused
+stop_reason: none         # none | time_limit | token_limit | user | done_refused | no_progress | hook_limit | waiting_user_decision
 updated: 2026-11-15 14:32
 
 ## In progress
@@ -52,7 +52,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 
 `WAITING_USER` only during the gate or an irreversible decision; the stop hook lets the agent stop in that status.
 `gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook). A manual `guard.mjs seal` before that is refused (exit 3): record the approval first. A lock sealed early by an older version gets `gate`, `gate_was` and `gate_at` filled in when the gate closes.
-`PAUSED` when the budget ran out or the user asked to stop; `stop_reason` says which (`time_limit` | `token_limit` | `user` — paused at the user's request, so the report shows it as a pause, not a failure). It is resumable — `new-run.sh` will not overwrite it without `--force`. `PARTIAL` with `stop_reason: done_refused` is a `DONE` the records did not support (criteria not passed or blocking integrity findings): the stop hook set it after refusing it twice. Budget fields: `references/budget-and-models.md`.
+`PAUSED` when the budget ran out or the user asked to stop; `stop_reason` says which (`time_limit` | `token_limit` | `user` — paused at the user's request, so the report shows it as a pause, not a failure). It is resumable — `new-run.sh` will not overwrite it without `--force`. `PARTIAL` with `stop_reason: done_refused` is a `DONE` the records did not support (criteria not passed or blocking integrity findings): the stop hook set it after refusing it twice. The hook also sets `BLOCKED` with `no_progress` / `hook_limit` (it stopped forcing continuations), `PAUSED` with the budget's reason, and `PARTIAL` with `waiting_user_decision` (only `[?]` criteria were left). `attempts` counts every failed check of the criterion: `plan.mjs done --verify` and the verifier rounds. Budget fields: `references/budget-and-models.md`.
 
 ## PLAN.md — stages and steps
 
@@ -103,7 +103,7 @@ It is sealed with the contract (`env_sha` in `contract.lock.json`): changing it 
 
 - Marks: `[ ]` pending · `[x]` passed (evidence on the next, indented line) · `[!]` failed in the last verification · `[?]` disputed (criterion proved wrong/impossible; only the user decides).
 - A criterion written without a gate carries `(provisional)` right after the id: `- [ ] D3 (provisional) (R2) — ...`.
-- `attempts` = number of verification rounds in which the criterion **failed** (passed first time = 0). `status.mjs` flags it as stuck at `limits.max_failures_per_criterion`.
+- `attempts` = number of times the criterion **failed**: its own check in `plan.mjs done --verify` or a verification round (passed first time = 0). At `limits.max_failures_per_criterion` change the approach; at twice that, mark it `[?]` and finish the rest. `status.mjs` flags it as stuck at `limits.max_failures_per_criterion`.
 - A `|` inside the criterion text is fine (e.g. a shell pipe); the fields start at ` | verify:` and ` | attempts:`.
 - `| repeat: N` (1–20, before `attempts:`; the timeout is a total budget for all N runs, the record's `duration_s` is the total and `duration_each_s` the slowest single run; part of the criterion fingerprint — removing or lowering it after the gate is a `criterion_changed` finding) on a command criterion: `verify.mjs` runs the command N times and it passes only when all N pass (N/N); the record keeps `runs` and `passed`. For flaky-prone checks (e2e, concurrency) — one green run is not evidence there (real run: a test that passed 1 of 3).
 - Optional scheduling fields, between `verify:` and `attempts:` (which stays last): `| after: D3, D5` (needs their work first) and `| files: src/x/**, src/y.ts` (what its work touches). `scripts/waves.mjs` reads them to say what is ready and what can run in parallel (`references/parallel.md`). They are not part of the contract: changing them after the gate is not a `criterion_changed`.

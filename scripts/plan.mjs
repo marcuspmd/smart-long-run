@@ -256,6 +256,42 @@ export function draft(d, { parallel = null } = {}) {
   return { text: out.join("\n"), schedule: sch };
 }
 
+// ---------- attempts (phase 3 and verification) ----------
+
+/** attempts + 1 on each criterion in DONE.md; Map id → the new count. */
+export function countFailedAttempts(d, ids) {
+  const f = path.join(d, "DONE.md");
+  const out = new Map();
+  if (!ids.length || !isFile(f)) return out;
+  const want = new Set(ids);
+  const lines = readText(f).split("\n").map((line) => {
+    const m = line.match(/^\s*-\s*\[[ xX!?]\]\s*(D\d+)\b/);
+    if (!m || !want.has(m[1])) return line;
+    return line.replace(/(\|\s*(?:attempts|tentativas)\s*:\s*)(\d+)(\s*)$/i, (_, a, n, e) => {
+      out.set(m[1], +n + 1);
+      return `${a}${+n + 1}${e}`;
+    });
+  });
+  fs.writeFileSync(f, lines.join("\n"), "utf8");
+  return out;
+}
+
+/** What to do once a criterion has failed often: at limits.max_failures_per_criterion change approach, at twice it set it aside. */
+export function attemptAdvice(d, counts) {
+  const max = parseInt(String(cfgGet("limits.max_failures_per_criterion", projectRoot(d), 3) ?? 3), 10) || 3;
+  const out = [];
+  for (const [id, n] of counts) {
+    if (n >= 2 * max) {
+      out.push(`⛔ ${id} has failed ${n} times (your checks and verifier rounds): stop. Mark it [?] in DONE.md with what was tried, ` +
+        "finish every criterion that does not depend on it, and report it first (final status PARTIAL).");
+    } else if (n >= max) {
+      out.push(`⚠ ${id} has failed ${n} times (your checks and verifier rounds): log "CHANGE OF APPROACH" — what was tried, why it fails, ` +
+        "the new strategy — and delegate its work with models.complex from now on.");
+    }
+  }
+  return out;
+}
+
 // ---------- editing PLAN.md / STATE.md / LOG.md ----------
 
 function appendLog(d, title, body = "") {
@@ -1183,6 +1219,10 @@ function main(argv) {
             if (e.exit !== 0 && e.tail?.trim()) console.log(e.tail.trim().split("\n").slice(-15).map((l) => `      ${l}`).join("\n"));
           }
           if (failed) {
+            // a failed own check is a failed attempt too (not only a verifier round): a step cannot spin in the
+            // execution loop until the budget runs out without ever reaching the change of approach
+            const counts = countFailedAttempts(d, results.filter((r) => r.record.exit !== 0).map((r) => r.id));
+            for (const line of attemptAdvice(d, counts)) console.error(line);
             console.error(`plan.mjs done: ${ids.join(", ")} not recorded — ${failed} criterion command(s) failed. Fix it, then run done again.`);
             return 1;
           }
