@@ -29,6 +29,7 @@ import { isFile, isMain, parseArgs, readText } from "./lib.mjs";
 import { reportMarkdown } from "./plan.mjs";
 import { parseDone, parseState, runStatus } from "./state.mjs";
 import { findStateDir } from "./statedir.mjs";
+import { resolveEnvironment, stopHookInstalled } from "./env.mjs";
 import * as usage from "./usage.mjs";
 import { readRounds } from "./verification.mjs";
 
@@ -56,11 +57,45 @@ function logEntries(d) {
   });
 }
 
+/**
+ * Why a DONE in STATE.md is not one the records support: the criteria not passed and the blocking integrity
+ * findings (a FAILED verdict, no independent round, a weakened test…). [] when the DONE stands. The stop hook
+ * refuses such a DONE twice and then sets PARTIAL itself; without the hook (Claude app, other agents) the report
+ * still says PARTIAL, so a refused DONE never reaches the user as DONE.
+ */
+export function doneRefusal(d, crits = parseDone(d)) {
+  const why = crits.filter((c) => c.status !== "passed").map((c) => c.id);
+  const g = safe(() => guard.check(d), null);
+  if (g?.sealed) why.push(...g.violations.filter((v) => v.blocking).map((v) => v.id));
+  return why;
+}
+
+/** The status the records support: STATE.md's, except a refused DONE, which is PARTIAL. */
+export function effectiveStatus(d, st = parseState(d), crits = parseDone(d)) {
+  const status = runStatus(st);
+  if (status !== "DONE") return { status, refused: [] };
+  const refused = doneRefusal(d, crits);
+  return refused.length ? { status: "PARTIAL", refused } : { status, refused };
+}
+
+/** "stop hook" | "protocol only": what LOG.md recorded in goal mode, else whether the stop hook is installed now. */
+export function continuity(d, log = logEntries(d)) {
+  const said = log.map((e) => e.title.match(/continuity:\s*(stop hook|protocol only)/i)?.[1]).filter(Boolean).at(-1);
+  if (said) return said.toLowerCase();
+  try {
+    const root = projectRoot(d);
+    return stopHookInstalled(root, resolveEnvironment(root)[0]) ? "stop hook" : "protocol only";
+  } catch {
+    return null;
+  }
+}
+
 /** The whole REPORT.md text. */
 export function build(d) {
   const st = parseState(d);
-  const status = runStatus(st);
   const crits = parseDone(d);
+  const eff = effectiveStatus(d, st, crits);
+  const status = eff.status;
   const passed = crits.filter((c) => c.status === "passed").length;
   const rounds = safe(() => readRounds(d), []);
   const ev = safe(() => guard.latestEvidence(d), new Map());
@@ -73,7 +108,15 @@ export function build(d) {
   const regular = rounds.filter((r) => !r.early);
   if (rounds.length) stats.push(`${regular.length} verification round(s)${rounds.length > regular.length ? ` + ${rounds.length - regular.length} early` : ""}`);
   if (u) stats.push(`${usage.fmtDur(u.active_s)} active`);
-  out.push(`# Report — ${name}`, "", `**Status: ${status}** — <fill: one sentence on the result> · ${stats.join(" · ")}`, "");
+  const shown = eff.refused.length ? `${status} (DONE refused: ${eff.refused.slice(0, 6).join(", ")}${eff.refused.length > 6 ? ` +${eff.refused.length - 6}` : ""})` : status;
+  out.push(`# Report — ${name}`, "", `**Status: ${shown}** — <fill: one sentence on the result> · ${stats.join(" · ")}`, "");
+  // no gate and no stop hook: nothing held the session on the run but the protocol — the user should know that first
+  const cont = st.gate === "assumed" || st.gate === "assumido" ? continuity(d, log) : null;
+  if (cont === "protocol only") out.push("**Continuity: protocol only** — no stop hook held this run while you were away (gate: assumed); `bash scripts/install-hook.sh` or `/smart-long-run init` installs it.", "");
+  if (eff.refused.length) {
+    out.push("## DONE refused", "", "STATE.md said DONE, but the records do not support it, so this run is reported as PARTIAL:",
+      ...eff.refused.map((id) => `- ${id}`), "");
+  }
 
   // assumptions and corrected provisional criteria
   const spec = isFile(path.join(d, "SPEC.md")) ? readText(path.join(d, "SPEC.md")) : "";
@@ -186,7 +229,7 @@ export const unfilled = (text) => (String(text).replace(/<!--[\s\S]*?-->/g, "").
 export const isTemplate = (text) => !String(text || "").trim() || /\*\*Status: DONE \| PARTIAL \| BLOCKED \| PAUSED\*\*/.test(text);
 
 // the "## " sections build() writes from the records: a refresh replaces them; every other section is the agent's
-const GENERATED = /^(⚠ Assumptions made without a gate|Criteria added after the gate|Critérios adicionados depois do gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Background processes still running|Usage|Appendix — screenshots|Appendix — files)\b/;
+const GENERATED = /^(DONE refused|⚠ Assumptions made without a gate|Criteria added after the gate|Critérios adicionados depois do gate|⚠ Not judged by an independent round|⚠ Sem julgamento de rodada independente|What was done|O que foi feito|Criteria|Evidence|Deviations and disputed criteria|Notes from the user|Verification rounds|Integrity|Background processes still running|Usage|Appendix — screenshots|Appendix — files)\b/;
 // written with <fill…> by build(), then by the agent: kept once filled in
 const FILLED_BY_AGENT = /^(How to run it|Blocker|Paused)\b/;
 

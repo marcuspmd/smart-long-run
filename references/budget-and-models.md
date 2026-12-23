@@ -72,7 +72,7 @@ So: **change `phase` in STATE.md first, then run the check** — the work that f
 
 ### Enforcement and its limit
 
-- The agent checks after every step; the **stop hook** (Claude Code, Gemini CLI, Antigravity, Codex) checks at every turn end: over budget and still `IN_PROGRESS`, it keeps the agent going (at most twice) with the instruction to pause, then lets it stop. At `WARN` it adds the wrap-up instruction to its usual "continue" message.
+- The agent checks after every step; the **stop hook** (Claude Code, Gemini CLI, Antigravity, Codex) checks at every turn end: over budget and still `IN_PROGRESS`, it keeps the agent going (at most twice) with the instruction to pause, then sets `PAUSED` itself and lets it stop. At `WARN` it adds the wrap-up instruction to its usual "continue" message.
 - Independently of the budget, the hook stops forcing after `limits.max_hook_continues` continuations without progress (30) and `limits.max_hook_continues_total` in all (200).
 - Where tokens cannot be measured (no transcript, or a transcript without token counts) the token limit is reported as not enforceable and only the time limit applies.
 - Checks happen **between steps**, so a run can overshoot by up to one step (a long subagent, a slow test suite). For a tight limit, keep steps short and leave margin.
