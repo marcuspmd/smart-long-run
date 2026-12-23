@@ -53,6 +53,9 @@ describe("procs: zombie and group (D65)", () => {
     assert.equal(s.status, 0, s.stderr);
     assert.ok(readProcs(p.state)[0].stopped);
     assert.deepEqual(liveProcs(p.state), []);
-    assert.equal(spawnSync("pgrep", ["-g", String(leader)]).status, 1, "group empty");
+    // the group holds no live member: a zombie left behind where PID 1 does not reap (some containers) is dead
+    const members = String(spawnSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8" }).stdout).split("\n")
+      .map((l) => l.trim().split(/\s+/)).filter(([g, st]) => Number(g) === leader && st && !st.startsWith("Z"));
+    assert.equal(members.length, 0, "group empty");
   });
 });
