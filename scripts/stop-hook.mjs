@@ -21,10 +21,12 @@
  *   final status (PARTIAL, BLOCKED, PAUSED, WAITING_USER)      → stop
  *   DONE with open criteria or blocking integrity findings     → keep going (at most twice), saying what is missing;
  *                                                                the third time it sets PARTIAL (stop_reason done_refused)
- *   budget exceeded                                            → keep going (at most twice) to pause the run cleanly
- *   open criteria                                              → keep going; gives up after limits.max_hook_continues
+ *   budget exceeded                                            → keep going (at most twice) to pause the run cleanly,
+ *                                                                then sets PAUSED itself (checked before the limits)
+ *   open criteria                                              → keep going; after limits.max_hook_continues
  *                                                                continuations without progress (30) or
- *                                                                limits.max_hook_continues_total in all (200)
+ *                                                                limits.max_hook_continues_total in all (200) it asks
+ *                                                                twice for BLOCKED + report, then sets BLOCKED itself
  *   every criterion [x] but status still IN_PROGRESS            → keep going (at most twice): integrity check,
  *                                                                verify.mjs, REPORT.md, final status
  * A continuation of a run IN_PROGRESS also carries the user's undelivered dashboard notes (inbox.mjs); notes never
@@ -33,6 +35,7 @@
  * Node.js 18+, built-in modules only.
  */
 import { liveProcs } from "./procs.mjs";
+import { parseDone } from "./state.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { get as cfgGet, projectRoot } from "./config_get.mjs";
@@ -46,7 +49,7 @@ import * as usage from "./usage.mjs";
 import { deliver as deliverNotes } from "./inbox.mjs";
 import { closingGaps, progressLine, setStateSections } from "./plan.mjs";
 import { appendEntry } from "./log.mjs";
-import { isTemplate, refresh } from "./report.mjs";
+import { build as buildReport, isTemplate, refresh } from "./report.mjs";
 import { planWarnings, waves } from "./waves.mjs";
 
 const STOP_OK = new Set(["PARTIAL", "BLOCKED", "PAUSED", "WAITING_USER"]);
@@ -187,9 +190,44 @@ export function refreshReport(d) {
  * Gaps that are only about closing (no "What was done", a report placeholder) do not demote: the work stands.
  */
 export function demoteDone(d, why) {
-  setStateSections(d, {}, { status: "PARTIAL", stop_reason: "done_refused" });
-  appendEntry(d, "DONE refused — status set to PARTIAL by the stop hook", `- why: ${why}`);
-  refreshReport(d);
+  closeRun(d, "PARTIAL", "done_refused", why);
+}
+
+/**
+ * The hook ends the run itself after it asked twice: a status the run can be left in (PARTIAL, PAUSED, BLOCKED), the
+ * stop_reason, why in LOG.md, and REPORT.md rebuilt (written from the records when there is none yet).
+ */
+export function closeRun(d, status, reason, why) {
+  setStateSections(d, {}, { status, stop_reason: reason });
+  appendEntry(d, reason === "done_refused" ? "DONE refused — status set to PARTIAL by the stop hook" : `${status} set by the stop hook (${reason})`, `- why: ${why}`);
+  try {
+    const f = path.join(d, "REPORT.md");
+    if (!isFile(f) || isTemplate(readText(f))) fs.writeFileSync(f, buildReport(d) + "\n", "utf8");
+    else refreshReport(d);
+  } catch {
+    /* the report is additive: never break the hook */
+  }
+}
+
+/**
+ * While the run waits for the user: the open criteria ([ ] or [!]) that do not depend, through `after:`, on a criterion
+ * waiting for the user's decision ([?]). [] when nothing waits on a [?] (WAITING_USER for another reason). "Nothing
+ * broken" checks of the whole are left out: they judge the end state.
+ */
+export function workableWhileWaiting(d) {
+  const crits = parseDone(d);
+  const disputed = new Set(crits.filter((c) => c.status === "disputed").map((c) => c.id));
+  if (!disputed.size) return [];
+  const byId = new Map(crits.map((c) => [c.id, c]));
+  const blocked = (c, seen = new Set()) => (c.after || []).some((id) => {
+    if (disputed.has(id)) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const dep = byId.get(id);
+    return dep ? blocked(dep, seen) : false;
+  });
+  return crits.filter((c) => (c.status === "pending" || c.status === "failed") && !/nothing broken|nada quebrado/i.test(c.section || "") && !blocked(c))
+    .map((c) => c.id);
 }
 
 /** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
@@ -247,12 +285,28 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
         `node ${path.join(SCRIPTS_DIR, "procs.mjs")} ${d} stop --all — then finish.` + LAST_MESSAGE;
     }
   }
+  // an irreversible step waits for the user, but the rest of the run need not: finish what does not depend on it first
+  let workable = [];
+  if (s.status === "WAITING_USER") {
+    workable = workableWhileWaiting(d);
+    if (workable.length) {
+      const wdata = readCounter(counter);
+      wdata.waiting_blocks = intOr(wdata.waiting_blocks, 0) + 1;
+      fs.writeFileSync(counter, JSON.stringify(wdata));
+      if (wdata.waiting_blocks <= NUDGES) {
+        return `smart-long-run: ${path.basename(d)}/STATE.md is WAITING_USER, but ${workable.slice(0, 10).join(", ")} do not depend on the ` +
+          "criteria waiting for the user ([?]). Set status: IN_PROGRESS, finish them, then set WAITING_USER again with the decision " +
+          "prepared and the report written." + LAST_MESSAGE;
+      }
+    }
+  }
   if (STOP_OK.has(s.status) || s.total === 0) {
-    fs.rmSync(counter, { force: true });
+    if (!workable.length) fs.rmSync(counter, { force: true }); // told twice already: do not start over at the next stop
     return null;
   }
   const name = path.basename(d);
   const openN = s.criteria.pending + s.criteria.failed;
+  const disputedN = s.criteria.disputed || 0; // [?]: waits for the user's decision — never DONE
   const findings = s.integrity?.sealed ? s.integrity.violations.filter((v) => v.blocking) : [];
   const data = readCounter(counter);
   const save = () => fs.writeFileSync(counter, JSON.stringify(data));
@@ -271,16 +325,17 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
     }
   }
   if (s.status === "DONE") {
-    if (!openN && !findings.length && !gaps.length) {
+    if (!openN && !disputedN && !findings.length && !gaps.length) {
       fs.rmSync(counter, { force: true });
       return null;
     }
     const why = [];
     if (openN) why.push(`${openN} criteria are not passed (${s.open.slice(0, 10).map((x) => x.id).join(", ")})`);
+    if (disputedN) why.push(`${disputedN} criteria wait for the user's decision ([?]) — the run ends PARTIAL with them listed first`);
     if (findings.length) why.push(`integrity findings: ${findings.slice(0, 8).map((v) => `${v.id} (${v.detail})`).join("; ")}`);
     if (gaps.length) why.push(`the run is not closed: ${gaps.join("; ")}`);
     if (!nudge("done_blocks")) { // said twice: a refused DONE never stands — the hook sets the honest status itself
-      if (openN || findings.length) {
+      if (openN || disputedN || findings.length) {
         demoteDone(d, why.join(" and "));
         fs.rmSync(counter, { force: true });
       }
@@ -318,15 +373,47 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
   data.count = intOr(data.count, 0) + 1;
   data.total = intOr(data.total, 0) + 1;
   save();
-  if (data.count > maxNoProgress || data.total > maxTotal) return null; // stop forcing: the user will find the run unfinished
 
+  if (maxNoProgress <= 0 || maxTotal <= 0) return null; // 0 = never force a continuation
+
+  // the budget comes before the continuation limits: a run out of budget and stuck still pauses cleanly
   const budget = u?.budget?.status;
   if (budget === "EXCEEDED") {
-    if (!nudge("budget_blocks")) return null; // already told to pause: let it stop
+    if (!nudge("budget_blocks")) { // told twice: the hook pauses the run itself, so it never ends IN_PROGRESS
+      closeRun(d, "PAUSED", u.budget.reason || "budget", `budget exceeded (${usage.budgetLine(u)}) and the run was not paused after two instructions`);
+      fs.rmSync(counter, { force: true });
+      return null;
+    }
     return `smart-long-run budget exceeded (${usage.budgetLine(u)}). Do not start new work. Pause the run now: ` +
       `in ${name}/STATE.md set status: PAUSED and stop_reason: ${u.budget.reason}, write a precise ` +
       `'Next step'; write REPORT.md with status PAUSED, what is done/open and the block from ` +
       `\`node ${path.join(SCRIPTS_DIR, "usage.mjs")} --markdown\`; then stop.` + LAST_MESSAGE;
+  }
+
+  // no progress after limits.max_hook_continues, or limits.max_hook_continues_total in all: the run ends BLOCKED with a
+  // report, never silently IN_PROGRESS (0 = never force a continuation)
+  const stalled = (maxNoProgress > 0 && data.count > maxNoProgress) ? "no_progress" : (maxTotal > 0 && data.total > maxTotal) ? "hook_limit" : null;
+  if (stalled) {
+    const what = stalled === "no_progress" ? `no progress in ${maxNoProgress} forced continuations` : `${maxTotal} forced continuations in all`;
+    if (!nudge("stall_blocks")) {
+      closeRun(d, "BLOCKED", stalled, what);
+      fs.rmSync(counter, { force: true });
+      return null;
+    }
+    return `smart-long-run: ${what} — stop here. In ${name}/STATE.md set status: BLOCKED and stop_reason: ${stalled}, write in ` +
+      `'Next step' what blocks the run and what was tried, then write REPORT.md (\`node ${path.join(SCRIPTS_DIR, "report.mjs")}\`) with ` +
+      `the blocker filled in.` + LAST_MESSAGE;
+  }
+
+  // only [?] criteria left: nothing more to do alone — the run ends PARTIAL, the [?] ones first in the report
+  if (openN === 0 && disputedN) {
+    if (!nudge("disputed_blocks")) {
+      closeRun(d, "PARTIAL", "waiting_user_decision", `${disputedN} criteria wait for the user's decision ([?]) and nothing else is open`);
+      fs.rmSync(counter, { force: true });
+      return null;
+    }
+    return `smart-long-run: every criterion in ${name}/DONE.md is passed or waits for the user ([?]: ${disputedN}). Close the run: ` +
+      "status: PARTIAL in STATE.md, REPORT.md with the [?] criteria first (what each needs from the user), then stop." + LAST_MESSAGE;
   }
 
   if (openN === 0) {
