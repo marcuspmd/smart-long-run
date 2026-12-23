@@ -56,7 +56,8 @@ const SKIP_RE = new RegExp([
   String.raw`#\[ignore\]`,
   String.raw`markTest(?:Skipped|Incomplete)\(`,
 ].join("|"));
-const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified", "rejected", "unreviewed", "env-changed"]);
+const UNACKABLE = new Set(["request_changed", "criterion_changed", "criterion_removed", "unverified", "rejected", "unreviewed", "env-changed",
+  "corrected_unjudged", "request_gap", "contract_unreviewed"]);
 
 const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 const fileSha = (f) => {
@@ -226,9 +227,10 @@ export function seal(d, { force = false, reason = "" } = {}) {
   const state = parseState(d);
   const globs = protectedGlobs(root);
   const criteria = {};
-  for (const c of parseDone(d)) criteria[c.id] = { hash: c.hash, provisional: c.provisional };
+  // a provisional criterion keeps its sealed wording: a correction reaches the verifier as before / after
+  for (const c of parseDone(d)) criteria[c.id] = { hash: c.hash, provisional: c.provisional, ...(c.provisional ? { text: c.text, verify: c.verify } : {}) };
   const lock = {
-    version: 1,
+    version: 2,
     sealed_at: isoLocal(),
     gate: state.gate || "?",
     request_sha: requestSha(d),
@@ -426,6 +428,29 @@ function projectFindings(root, lock, d, notes = []) {
  * { sealed, sealed_at, gate, baseline, violations: [{id, kind, detail, blocking, ackable, acked}],
  *   blocking, notes: [string], evidence: [record], reseals }
  */
+/** A regular verification round judged this criterion (not carried) with its current wording and passed it. */
+function judgedAsIs(d, c) {
+  return readRounds(d).some((r) => !r.early && r.verdicts?.[c.id] === "PASSED" && !(c.id in (r.carried || {})) && r.hashes?.[c.id] === c.hash);
+}
+
+/**
+ * Provisional criteria whose wording changed since the seal, with the sealed wording (null when the lock predates
+ * version 2 and did not keep it): Map id → { before: {text, verify} | null, after: {text, verify}, judged }.
+ */
+export function correctedProvisional(d) {
+  d = resolvePath(d);
+  const out = new Map();
+  const lock = readLock(d);
+  if (!lock) return out;
+  for (const c of parseDone(d)) {
+    const sealed = lock.criteria?.[c.id];
+    if (!sealed?.provisional || sealed.hash === c.hash) continue;
+    out.set(c.id, { before: sealed.text != null ? { text: sealed.text, verify: sealed.verify || "" } : null,
+      after: { text: c.text, verify: c.verify }, judged: judgedAsIs(d, c) });
+  }
+  return out;
+}
+
 export const stats = { checks: 0 };
 export function check(d) {
   stats.checks++;
@@ -447,11 +472,14 @@ export function check(d) {
   for (const [id, sealed] of Object.entries(lock.criteria || {})) {
     const c = byId.get(id);
     if (!c) {
-      if (sealed.provisional) notes.push(`provisional criterion removed: ${id}`);
+      // without a gate every criterion is provisional: removing one must not be the quiet way to a DONE
+      if (sealed.provisional) found.push({ id: `provisional_removed:${id}`, kind: "provisional_removed", detail: "provisional criterion removed after the seal — put it back, or `guard.mjs ack` it with the reason (shown in the report)" });
       else found.push({ id: `criterion_removed:${id}`, kind: "criterion_removed", detail: "approved criterion no longer in DONE.md" });
     } else if (c.hash !== sealed.hash) {
-      if (sealed.provisional) notes.push(`provisional criterion corrected: ${id} (the report must say before / after / why)`);
-      else found.push({ id: `criterion_changed:${id}`, kind: "criterion_changed", detail: "text or verify method of an approved criterion changed after the gate" });
+      if (sealed.provisional) {
+        notes.push(`provisional criterion corrected: ${id} (the report must say before / after / why)`);
+        if (!judgedAsIs(d, c)) found.push({ id: `corrected_unjudged:${id}`, kind: "corrected_unjudged", detail: "provisional criterion corrected after the seal and no regular verification round has judged the new wording yet (`verification.mjs scope` gives the verifier the before / after)" });
+      } else found.push({ id: `criterion_changed:${id}`, kind: "criterion_changed", detail: "text or verify method of an approved criterion changed after the gate" });
     }
   }
   const addedLater = crits.filter((c) => !(c.id in (lock.criteria || {}))).map((c) => c.id);
@@ -486,6 +514,17 @@ export function check(d) {
     }
   } else if (crits.length && crits.every((c) => c.status === "passed")) {
     found.push({ id: "unreviewed", kind: "unreviewed", detail: "every criterion is [x] but no independent verification round was recorded (`verification.mjs record`)" });
+  }
+  // the latest regular round read the request sentence by sentence: what it found uncovered or unmet holds DONE
+  const lastRegular = readRounds(d).findLast((r) => !r.early);
+  if (lastRegular?.request?.length) {
+    found.push({ id: "request_gap", kind: "request_gap", detail: `verification round ${lastRegular.round} found request sentences not covered or not met: ` +
+      `${lastRegular.request.slice(0, 4).map((x) => `"${x.slice(0, 120)}"`).join("; ")}${lastRegular.request.length > 4 ? ` (+${lastRegular.request.length - 4})` : ""} — give each a criterion, then record a new round` });
+  }
+  // no gate: the contract was never read by anyone but its author — a contract round must review it (lock version 2+)
+  const verifierOn = !["false", "no", "off", "0", "nao", "não"].includes(String(cfgGet("verification.independent_verifier", root, true)).trim().toLowerCase());
+  if ((lock.version || 1) >= 2 && /^(assumed|assumido)$/i.test(String(lock.gate || "")) && verifierOn && !isFile(path.join(d, "verification", "contract.json"))) {
+    found.push({ id: "contract_unreviewed", kind: "contract_unreviewed", detail: "gate: assumed and no contract round recorded — spawn the verifier on REQUEST/SPEC/DONE and `verification.mjs contract` (references/verifier.md)" });
   }
 
   const acks = new Map((lock.acks || []).map((a) => [a.id, a]));

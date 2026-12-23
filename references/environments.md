@@ -52,7 +52,7 @@ Optional, recommended for unattended or multi-hour runs. One script, `scripts/st
 What it decides, for the session that owns the run:
 
 - **lets it stop** on `PARTIAL`, `BLOCKED`, `PAUSED`, `WAITING_USER`, on a clean `DONE`, and when there are no criteria yet;
-- **`DONE` with open criteria or blocking integrity findings** → keeps going (at most twice), saying what is missing: fix it, or set the honest status;
+- **`DONE` with open criteria or blocking integrity findings** → keeps going (at most twice), saying what is missing: fix it, or set the honest status; the third time it sets `status: PARTIAL`, `stop_reason: done_refused` itself, logs why and refreshes `REPORT.md` (without the hook, `report.mjs` still reports such a DONE as PARTIAL);
 - **budget exceeded** → keeps going (at most twice) with the instruction to pause the run (`status: PAUSED`, report with usage); at `WARN` it adds the wrap-up instruction to its usual message;
 - **open criteria** → keeps going: re-read `STATE.md`, continue from "Next step";
 - **lets the turn end, without counting a forced continuation,** while only subagents run and nothing is ready to start, or while a verification round is open with every step done: their completion wakes the agent;

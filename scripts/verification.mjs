@@ -12,6 +12,8 @@
  *   node verification.mjs show [dir] [<round>]
  *   node verification.mjs scope [dir] [--full|--early] [--json]   which criteria the next round judges
  *   node verification.mjs record [dir] --early                          an early round, during execution
+ *   node verification.mjs contract [dir] [--file <answer.md>] [--by verifier|self-check] [--deviation "why"]
+ *        the contract round (gate: assumed): a verifier's review of REQUEST/SPEC/DONE before the first step
  *
  * `record` keeps the verifier's whole answer and makes it count:
  *   - <state dir>/verification/round-<n>.md   the answer, verbatim, with a header line
@@ -35,6 +37,9 @@
  *
  * guard.mjs reads these rounds: a criterion marked [x] that the latest round FAILED, and a run with
  * every criterion [x] and no round recorded, are blocking findings until a new round approves.
+ * A "## Request × result" line other than "all covered" rejects a regular round whatever the criteria say
+ * (guard: request_gap), and each round keeps the wording (hash) of the criteria it judged, so a provisional
+ * criterion corrected after the seal is judged again, with its before / after in the scope.
  * Node.js 18+, built-in modules only.
  */
 import { spawnSync } from "node:child_process";
@@ -53,7 +58,7 @@ import { globRe } from "./waves.mjs";
 import { hookPending } from "./hook.mjs";
 import { PROVIDERS } from "./providers/index.mjs";
 import { weakCriteria } from "./verify.mjs";
-import { latestEvidence } from "./guard.mjs";
+import { correctedProvisional, latestEvidence, readLock } from "./guard.mjs";
 
 /**
  * The configured post_verification review (a code review, usually) that has not run yet in this run, or null.
@@ -141,8 +146,19 @@ export function parseVerdict(text) {
   const byId = new Map();
   let final = null;
   let inFinal = false;
+  let inRequest = false;
+  const request = [];
   for (const line of String(text || "").split(/\r?\n/)) {
-    if (/^#+\s/.test(line)) inFinal = FINAL_HEAD_RE.test(line);
+    if (/^#+\s/.test(line)) {
+      inFinal = FINAL_HEAD_RE.test(line);
+      inRequest = REQUEST_HEAD_RE.test(line);
+      continue;
+    }
+    if (inRequest) { // "## Request × result": every line but "all covered" is a sentence of the request not covered or not met
+      const gap = requestGap(line);
+      if (gap) request.push(gap);
+      continue;
+    }
     const m = line.match(VERDICT_RE);
     if (m && !inFinal) {
       const verdict = WORDS[m[2].toUpperCase().replace(/\s+/g, " ")] || "FAILED";
@@ -160,7 +176,18 @@ export function parseVerdict(text) {
   // a final verdict that contradicts the criteria lines: the stricter one wins
   if (failed.length) final = "REJECTED";
   else if (!final && criteria.length) final = "APPROVED";
-  return { criteria, final, failed };
+  return { criteria, final, failed, request };
+}
+
+const REQUEST_HEAD_RE = /^#+\s*(request\s*(?:×|x|vs\.?)\s*result|pedido\s*(?:×|x|vs\.?)\s*resultado)/i;
+const COVERED_RE = /^(all covered|everything covered|nothing missing|none|tudo coberto|todas? (as frases )?cobert[ao]s?|nada faltando|nenhum[a]?)\b/i;
+
+/** A line of the "Request × result" section → the gap it names, or null ("all covered", blank, prose without a bullet). */
+export function requestGap(line) {
+  const m = String(line).match(/^\s*[-*+]\s+(.*\S)\s*$/);
+  if (!m) return null;
+  const t = m[1].replace(/^\*\*|\*\*$/g, "").trim();
+  return t && !COVERED_RE.test(t.replace(/^[—–-]\s*/, "")) ? t : null;
 }
 
 /** Every recorded round, oldest first: [{round, by, model, at, final, failed, verdicts, file}]. */
@@ -213,7 +240,10 @@ export function scope(d, { full = false, early = false } = {}) {
   const last = rounds.at(-1);
   const crits = parseDone(d);
   const round = (last?.round || 0) + 1;
-  const all = (why) => ({ full: true, round, judge: crits.map((c) => ({ id: c.id, why })), carry: [], changed: [], why });
+  const all = (why) => {
+    const corrected = safeCorrected(d);
+    return { full: true, round, judge: crits.map((c) => ({ id: c.id, why, ...(corrected.get(c.id) && !corrected.get(c.id).judged ? { corrected: corrected.get(c.id) } : {}) })), carry: [], changed: [], why };
+  };
   if (early) return earlyScope(d, rounds, crits, round);
   if (!last) return all("first round");
   if (full) return all("--full");
@@ -224,12 +254,15 @@ export function scope(d, { full = false, early = false } = {}) {
   const res = all(`changed outside every criterion's files: ${orphans.slice(0, 5).join(", ")}${orphans.length > 5 ? ` (+${orphans.length - 5})` : ""}`);
   if (orphans.length) return { ...res, changed, outside };
   const seen = latestVerdicts(rounds);
+  const corrected = safeCorrected(d);
   const judge = [];
   const carry = [];
   for (const c of crits) {
     const s = seen.get(c.id);
     const mine = owns(c, changed, adopted);
-    if (!s) judge.push({ id: c.id, why: "not judged yet" });
+    const fix = corrected.get(c.id);
+    if (fix && !fix.judged) judge.push({ id: c.id, why: "provisional criterion corrected since the seal", corrected: fix });
+    else if (!s) judge.push({ id: c.id, why: "not judged yet" });
     else if (s.v === "MISSING") judge.push({ id: c.id, why: `not judged in round ${s.missedIn}` });
     else if (s.v !== "PASSED") judge.push({ id: c.id, why: `${s.v.replace("_", " ")} in round ${s.round}` });
     else if (mine.length) judge.push({ id: c.id, why: `files changed: ${mine.slice(0, 3).join(", ")}${mine.length > 3 ? ` (+${mine.length - 3})` : ""}` });
@@ -244,6 +277,25 @@ export function scope(d, { full = false, early = false } = {}) {
     return { full: false, round, judge: [], rerun: judge.map((j) => j.id), docsOnly: true, carry: [...carry, ...judge.map((j) => ({ id: j.id, from: seen.get(j.id).from, command: byId.get(j.id).command }))], changed, outside, why: "only documentation changed" };
   }
   return { full: false, round, judge, carry, changed, outside, why: "incremental" };
+}
+
+/** guard.correctedProvisional, never breaking a scope. */
+function safeCorrected(d) {
+  try {
+    return correctedProvisional(d);
+  } catch {
+    return new Map();
+  }
+}
+
+/** The before / after lines of the corrected provisional criteria a round judges (they go into the verifier's prompt). */
+export function correctedLines(judge) {
+  const fmt = (w) => `${w.text}${w.verify ? ` | verify: ${w.verify}` : ""}`;
+  return judge.filter((j) => j.corrected).flatMap((j) => [
+    `  ${j.id} was corrected after the seal (no gate) — judge whether the new wording still demands everything the request asks; easier than before → FAILED:`,
+    `    before: ${j.corrected.before ? fmt(j.corrected.before) : "(not kept: sealed by an older version — compare with REQUEST.md)"}`,
+    `    after:  ${fmt(j.corrected.after)}`,
+  ]);
 }
 
 /** Documentation outside test directories: changing it never needs a verifier, only the command criteria that own it. */
@@ -361,13 +413,15 @@ export function scopeText(s) {
   // while the verifier runs, the main session waits: the suite twice at once doubles load and time (all-tests-green)
   const note = s.outside?.length ? [`  committed outside the run (not judged): ${s.outside.slice(0, 8).join(", ")}${s.outside.length > 8 ? ` (+${s.outside.length - 8})` : ""}`] : [];
   const hold = "  While it runs, do not re-run the suite or the other long commands yourself (verify.mjs holds those until `record`): wait for its answer.";
-  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...note, hold, ...review];
+  const fixes = correctedLines(s.judge);
+  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...fixes, ...note, hold, ...review];
   if (s.docsOnly) return [`[verification] round ${s.round}: only documentation changed since round ${s.round - 1} (approved) — no verifier round: re-run \`verify.mjs <state_dir> ${s.rerun.join(" ")}\`; a pass keeps them [x].`, ...note];
   if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`, ...note, ...review];
   const cmds = s.carry.filter((c) => c.command).map((c) => c.id);
   return [
     `[verification] round ${s.round} judges ${s.judge.length} of ${s.judge.length + s.carry.length} criteria (incremental):`,
     ...s.judge.map((j) => `  - ${j.id} — ${j.why}`),
+    ...fixes,
     ...(s.carry.length ? [`  carried over (PASSED, files untouched since): ${s.carry.map((c) => `${c.id} (round ${c.from})`).join(", ")}`] : []),
     ...(s.changed.length ? [`  changed since round ${s.round - 1}: ${s.changed.slice(0, 12).join(", ")}${s.changed.length > 12 ? ` (+${s.changed.length - 12})` : ""}`] : []),
     ...note,
@@ -690,11 +744,19 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   const missing = asked.filter((id) => !(id in verdicts));
   // a regular round that leaves criteria of its scope unjudged does not approve the run
   if (!early && missing.length && parsed.final === "APPROVED") parsed.final = "INCOMPLETE";
+  // a sentence of the request not covered or not met rejects a regular round, whatever the criteria say
+  // (an early round judges part of the work: what is not built yet is not a gap)
+  const request = early ? [] : parsed.request || [];
+  if (request.length) parsed.final = "REJECTED";
+  // the wording each criterion had when this round judged it: a corrected provisional criterion needs a round on the new one
+  const byId = new Map(parseDone(d).map((c) => [c.id, c.hash]));
+  const hashes = Object.fromEntries(parsed.criteria.filter((c) => byId.has(c.id)).map((c) => [c.id, byId.get(c.id)]));
   const rec = {
     round, by, model: model || undefined, at: isoLocal(), ...(pend ? { started: pend.started } : {}),
     // an early round judges part of the work: it can reject, never approve the run
     final: early ? (parsed.failed.length ? "REJECTED" : "PARTIAL") : parsed.final, failed: parsed.failed,
-    verdicts, ...(Object.keys(carried).length ? { carried } : {}), ...(missing.length ? { missing } : {}),
+    verdicts, hashes, ...(Object.keys(carried).length ? { carried } : {}), ...(missing.length ? { missing } : {}),
+    ...(request.length ? { request } : {}),
     ...(early ? { early: true, ...(sc.orphans?.length ? { orphans: sc.orphans } : {}) } : {}),
     ...(deviation ? { deviation } : {}), ...(subagent ? { subagent } : {}), ...(source ? { source } : {}),
     file: `${VERIFICATION_DIR}/round-${round}.md`,
@@ -713,9 +775,72 @@ export function record(d, text, { by = "verifier", model = "", early = false, de
   const ran = verifierRuns(d, pend, prior);
   if (ran) body.push(`- ${ran}`);
   if (missing.length) body.push(`- not judged although in scope: ${missing.join(", ")}`);
+  for (const g of request) body.push(`- request not covered or not met: ${g.slice(0, 300)}`);
   for (const c of parsed.criteria) if (c.verdict !== "PASSED") body.push(`- ${c.id}: ${c.verdict.replace("_", " ")} — ${c.evidence.slice(0, 400)}`);
   appendLog(d, `${early ? "early " : ""}verification round ${round} — ${rec.final}${rec.failed.length ? ` (${rec.failed.join(", ")})` : ""}`, body.join("\n"));
   return { ok: true, round, parsed, file, rec, missing, flipped: flip.flipped, notFlipped: flip.notFlipped };
+}
+
+// ---------- contract round (gate: assumed) ----------
+
+const CONTRACT_JSON = "contract.json";
+const WEAK_HEAD_RE = /^#+\s*(weak criteria|crit[ée]rios fracos)/i;
+
+/** The contract round on record, or null. */
+export function readContract(d) {
+  try {
+    return JSON.parse(readText(path.join(d, VERIFICATION_DIR, CONTRACT_JSON)));
+  } catch {
+    return null;
+  }
+}
+
+/** "## Request × result" and "## Weak criteria" of a contract round → { request: [...], weak: [...] }, or null without the request section. */
+export function parseContract(text) {
+  const t = String(text || "");
+  if (!t.split(/\r?\n/).some((l) => REQUEST_HEAD_RE.test(l))) return null;
+  const weak = [];
+  let inWeak = false;
+  for (const line of t.split(/\r?\n/)) {
+    if (/^#+\s/.test(line)) {
+      inWeak = WEAK_HEAD_RE.test(line);
+      continue;
+    }
+    if (inWeak) {
+      const g = requestGap(line); // same bullets: "none" means nothing
+      if (g) weak.push(g);
+    }
+  }
+  return { request: parseVerdict(t).request, weak };
+}
+
+/** The subagent that reviewed the contract: the latest one whose description says "contract", or null. */
+export function contractReviewer(u) {
+  return [...(u?.subagents || [])].filter((r) => /contract|contrato/i.test(`${r.description || ""} ${r.type || ""}`))
+    .sort((a, b) => (b.start ?? 0) - (a.start ?? 0))[0] || null;
+}
+
+/**
+ * Record the contract round: with gate: assumed nobody but its author read the contract, so before any step a verifier
+ * reads REQUEST.md, SPEC.md and DONE.md and lists the request sentences no criterion decides and the criteria a stub
+ * would pass (references/verifier.md). Writes verification/contract.md (verbatim) and contract.json; guard.mjs holds DONE
+ * on a run sealed with gate: assumed until this exists.
+ */
+export function recordContract(d, text, { by = "verifier", model = "", deviation = "", subagent = null, source = "" } = {}) {
+  const parsed = parseContract(text);
+  if (!parsed) return { ok: false, error: "the answer has no \"## Request × result\" section (references/verifier.md, contract round)" };
+  const dir = path.join(d, VERIFICATION_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "contract.md"), `<!-- smart-long-run · contract round · by ${by}${model ? ` · model ${model}` : ""} · ${isoLocal()} -->\n\n${String(text).trim()}\n`, "utf8");
+  const rec = { at: isoLocal(), by, ...(model ? { model } : {}), request: parsed.request, weak: parsed.weak,
+    ...(deviation ? { deviation } : {}), ...(subagent ? { subagent } : {}), ...(source ? { source } : {}), file: `${VERIFICATION_DIR}/contract.md` };
+  fs.writeFileSync(path.join(dir, CONTRACT_JSON), JSON.stringify(rec, null, 1) + "\n", "utf8");
+  const body = [`By: ${by}${model ? ` (${model})` : ""}${subagent ? ` · confirmed: ${subagent.provider} ${String(subagent.id).slice(0, 8)}` : ""} · full answer: ${rec.file}`,
+    ...parsed.request.map((g) => `- request not decided by any criterion: ${g.slice(0, 300)}`),
+    ...parsed.weak.map((w) => `- weak criterion: ${w.slice(0, 300)}`)];
+  appendLog(d, `contract round — ${parsed.request.length} request gap(s), ${parsed.weak.length} weak criteria`, body.join("\n"));
+  if (deviation) appendLog(d, "deviation: contract round by self-check", `- why: ${deviation}`);
+  return { ok: true, rec };
 }
 
 function readStdin() {
@@ -744,7 +869,7 @@ function main(argv) {
     console.error(`verification.mjs: ${e.message}`);
     return 2;
   }
-  if (!["record", "list", "show", "scope"].includes(action)) {
+  if (!["record", "list", "show", "scope", "contract"].includes(action)) {
     console.log("usage: node verification.mjs record [dir] [--file answer.md] [--by verifier|self-check] [--model m]\n" +
       "       node verification.mjs list [dir] [--json]\n       node verification.mjs show [dir] [round]");
     return 1;
@@ -781,6 +906,47 @@ function main(argv) {
     console.log(a.json ? JSON.stringify(s, null, 2) : lines.join("\n"));
     return 0;
   }
+  if (action === "contract") {
+    const given = a.file ? readText(path.resolve(a.file)) : process.stdin.isTTY ? "" : readStdin();
+    let who = { ok: true };
+    let own = null;
+    if (isSelf(a.by)) {
+      who = admit(d, { by: a.by, deviation: a.deviation });
+    } else {
+      let u = null;
+      try {
+        u = measure(d);
+      } catch {
+        u = null;
+      }
+      if (transcriptsReadable(u)) {
+        const r = contractReviewer(u);
+        if (!r) {
+          who = { ok: false, error: "no subagent described as a contract review ran in this run's sessions — spawn the verifier with the contract-round prompt " +
+            "(references/verifier.md; description \"contract review\"), or, only where spawning is impossible here, `--by self-check --deviation \"why\"`" };
+        } else {
+          who = { ok: true, model: r.model || "", subagent: { provider: r.provider || "", id: String(r.id || "") } };
+          own = verifierAnswer(r.provider, r.file);
+        }
+      }
+    }
+    if (!who.ok) {
+      console.error(`verification.mjs contract: ${who.error}`);
+      return 3;
+    }
+    const text = own && parseContract(own) ? own : given;
+    const r = recordContract(d, text, { by: a.by, model: a.model || who.model || "", deviation: who.deviation || "", subagent: who.subagent || null,
+      source: text === own ? "transcript" : "given" });
+    if (!r.ok) {
+      console.error(`verification.mjs contract: ${r.error}`);
+      return 1;
+    }
+    console.log(`[verification] contract round recorded (${r.rec.file}): ${r.rec.request.length} request gap(s), ${r.rec.weak.length} weak criteria`);
+    for (const g of r.rec.request) console.log(`  - request not decided by any criterion: ${g.slice(0, 200)}`);
+    for (const w of r.rec.weak) console.log(`  - weak criterion: ${w.slice(0, 200)}`);
+    if (r.rec.request.length || r.rec.weak.length) console.log("  Fold each into SPEC.md / DONE.md now, before the first step (new or stricter criteria stay (provisional)).");
+    return 0;
+  }
   if (action === "record") {
     const given = a.file ? readText(path.resolve(a.file)) : process.stdin.isTTY ? "" : readStdin();
     const ok = admit(d, { by: a.by, deviation: a.deviation, early: !!a.early });
@@ -806,6 +972,7 @@ function main(argv) {
     console.log(`[verification] round ${r.round}: ${p.final}` + (p.failed.length ? ` (${p.failed.join(", ")})` : "") +
       ` — ${p.criteria.length} criteria judged` + (r.rec.carried ? `, ${Object.keys(r.rec.carried).length} carried over` : "") + `, saved to ${rel}`);
     if (ans.source === "transcript") console.log("  answer read from the verifier's own transcript, verbatim");
+    for (const g of r.rec.request || []) console.log(`  ⚠ request not covered or not met: ${g.slice(0, 200)} — give it a criterion; the round is REJECTED until a new one finds none`);
     if (r.missing.length) console.log(`  ⚠ in scope but not judged: ${r.missing.join(", ")} — the round does not approve the run (INCOMPLETE): ask the verifier for them and record again`);
     if (r.flipped.length) console.log(`  DONE.md: ${r.flipped.join(", ")} [!] → [x] (judged PASSED, evidence agrees)`);
     for (const n of r.notFlipped) console.log(`  DONE.md: ${n.id} stays [!] — judged PASSED but ${n.why}`);

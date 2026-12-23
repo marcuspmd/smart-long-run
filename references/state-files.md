@@ -40,7 +40,7 @@ started: 2026-11-15 13:05
 budget_time: 3h           # "90m", "3h", "1h30m" | none
 budget_tokens: 5M         # "500k", "5M" | none — uncached input + output + cache writes
 budget_since:             # set when a PAUSED run resumes with a new budget (empty = started)
-stop_reason: none         # none | time_limit | token_limit | user
+stop_reason: none         # none | time_limit | token_limit | user | done_refused
 updated: 2026-11-15 14:32
 
 ## In progress
@@ -52,7 +52,7 @@ T2.2 — error message with the maximum allowed installment, then M3 (README)
 
 `WAITING_USER` only during the gate or an irreversible decision; the stop hook lets the agent stop in that status.
 `gate: approved | assumed` is what triggers the seal of the contract (the next `usage.mjs --check`, or the stop hook). A manual `guard.mjs seal` before that is refused (exit 3): record the approval first. A lock sealed early by an older version gets `gate`, `gate_was` and `gate_at` filled in when the gate closes.
-`PAUSED` when the budget ran out or the user asked to stop; `stop_reason` says which (`time_limit` | `token_limit` | `user` — paused at the user's request, so the report shows it as a pause, not a failure). It is resumable — `new-run.sh` will not overwrite it without `--force`. Budget fields: `references/budget-and-models.md`.
+`PAUSED` when the budget ran out or the user asked to stop; `stop_reason` says which (`time_limit` | `token_limit` | `user` — paused at the user's request, so the report shows it as a pause, not a failure). It is resumable — `new-run.sh` will not overwrite it without `--force`. `PARTIAL` with `stop_reason: done_refused` is a `DONE` the records did not support (criteria not passed or blocking integrity findings): the stop hook set it after refusing it twice. Budget fields: `references/budget-and-models.md`.
 
 ## PLAN.md — stages and steps
 

@@ -57,7 +57,7 @@ The **only mandatory gate with the user ends phase 1.** After it, work alone: no
 (`references/environments.md`, `budget-and-models.md`):
 
 - **Ownership.** A run belongs to its attached sessions: `new-run.sh` attaches its creator; a resuming session runs `node {baseDir}/scripts/session.mjs attach <state_dir>`. Only they are held by the hook and counted. Never touch another's run unasked.
-- **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn; it refuses `DONE` with open criteria, integrity findings, unrecorded steps, no "What was done" or no real verifier.
+- **Stop hook** (Claude Code, Gemini CLI, Antigravity, Codex; `install-hook.sh`): while `IN_PROGRESS` it sends you back to `STATE.md` instead of ending the turn; it refuses `DONE` with open criteria, integrity findings, unrecorded steps, no "What was done" or no real verifier — twice, then sets `PARTIAL` itself. `report.mjs` never reports such a `DONE` as DONE.
 - **Budget.** 4h active time and 10M tokens unless config or gate say otherwise ("no limit" is an explicit choice). `--check` → `OK`, `WARN` (≥ 80%: finish the step, start nothing new, verify, report) or `EXCEEDED` (pause cleanly: `status: PAUSED`, `stop_reason`, "Next step", report).
 - **Integrity** (`guard.mjs`). The gate seals the contract — request, approved criteria, the project's test files. A changed approved criterion, an edited or deleted pre-existing test, an added skip marker, or an `[x]` that `verify.mjs` did not see pass shows up in `guard.mjs check` and the report, and holds the hook.
 - **Models and load.** Classify every spawn (`explore`, `mechanical`, `implement`, `complex`, `verifier`), class in the description (`[implement] T4.1 …`), and pass exactly the model `env.mjs` prints. The spawn hook logs `spawn (class → model)` and refuses a too-strong one; without it, log it yourself. Respect `resources.mjs`; heavy commands one at a time.
@@ -83,9 +83,9 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 **The gate.** Present at once the contract summary and **every** question that changes the work, via the question tool `env.mjs` names (≤ 4 per call, recommended first); a second round for questions that depend on it, and after a free-text answer that changes the approach (restate the new reading first). Include the **budget** (default or Run History), `env.mjs`'s cache line and, if relevant, dependencies, commits, delivery, the hook. Record `gate: approved` and the budget in `STATE.md` and `LOG.md`; the next `--check` seals the contract.
 
-**User not present** ("vou sair", no answer): do not stall. Take the most reasonable reading, mark the choices `(assumed, no gate)` in `SPEC.md` and your criteria `(provisional)`, set `gate: assumed`, keep the default budget, go on. The report puts these first.
+**User not present** ("vou sair", no answer): do not stall. Take the most reasonable reading, mark the choices `(assumed, no gate)` in `SPEC.md` and your criteria `(provisional)`, set `gate: assumed`, keep the default budget, go on. The report puts these first. Before phase 2, a **contract round**: the verifier reviews REQUEST, SPEC and DONE alone (`verifier.md`); fold its findings in.
 
-**Approved vs. provisional.** An approved criterion is contract: only the user changes it. A provisional one is your translation; if it misdescribes its requirement, fix it and log `criterion corrected: before / after / why`. It must still demand all the *request* demands.
+**Approved vs. provisional.** An approved criterion is contract: only the user changes it. A provisional one is your translation: make it more exact, never easier, never remove it; log `criterion corrected: before / after / why`. The next round judges before/after against the *request*.
 
 ## Phase 2 — Plan (every run)
 
@@ -95,18 +95,18 @@ Request verbatim into `REQUEST.md`, then `SPEC.md`, `DONE.md`.
 
 Per step — **no code before its `start`**: `plan.mjs start T<n>` → do it (failing test → implementation → passing test → refactor) → `plan.mjs done T<n> --summary "what was built" --verify --next` (runs its criteria, starts what is ready; `--note` logs) → commit per stage if enabled
 
-**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends. `by: main` needs `--deviation "why"`; a PreToolUse guard keeps the main session off those files (not in Gemini CLI).
+**Parallel stage = subagents, mandatory:** `plan.mjs start T2.1 T2.2 …` prints one brief per step — spawn them all **in one message** (`references/parallel.md`), then end your turn — never poll; start a step once its `after:` is done (`ready NOW`), not when its stage ends.
 
-**Context is cost**: tests, builds, SQL go through `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` (a guard denies bare ones); past `limits.handoff_context` every step goes to a subagent.
+**Context is cost**: tests, builds, SQL through `node {baseDir}/scripts/quiet.mjs <state_dir> -- <cmd>` (`budget-and-models.md`).
 
 **Scope:** needed, not in SPEC → do it, log it; nice to have → SPEC "Out-of-scope ideas". A dashboard `[note nN]` is context, never contract. **Budget:** `WARN` → no new stage; `EXCEEDED` → pause; never skip verification for one more step.
 
 ## Phase 4 — Verification
 
-**Start early:** when `plan.mjs done` says a stage is delivered, spawn the verifier in the background on `verification.mjs scope <state_dir> --early`, keep executing, `record --early`. When every step is done, verify **all** criteria (the final round judges what is left or changed).
+**Start early:** when `plan.mjs done` says a stage is delivered, an early round in the background (`verifier.md`). When every step is done, verify **all** criteria (the final round judges what is left or changed).
 
-1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion (a pass on unchanged files is reused; `--fresh` reruns) (and keeps the screenshots/reports e2e commands write); do the manual ones yourself and keep every screenshot: `evidence.mjs attach <state_dir> D<n> <file> --caption "…"`.
-2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report`, `guard.mjs check` and, after a round, `verification.mjs scope` — never `LOG.md`. It opens the built output (green test on a stub ≠ pass). No spawn tool: self-check. **Record it:** `node {baseDir}/scripts/verification.mjs record <state_dir>` reads its answer verbatim from its transcript; no approved round → the guard holds `DONE`.
+1. `node {baseDir}/scripts/verify.mjs <state_dir>` runs and records every command criterion; do the manual ones yourself and keep every screenshot: `evidence.mjs attach <state_dir> D<n> <file> --caption "…"`.
+2. **Independent verifier** (`references/verifier.md`): a subagent that did not watch the work (`models.verifier`), given `REQUEST.md`, `SPEC.md`, `DONE.md`, the artifacts, `plan.mjs report`, `guard.mjs check` and, after a round, `verification.mjs scope` — never `LOG.md`. It opens the built output (green test on a stub ≠ pass). A request sentence it finds uncovered rejects the round. No spawn tool: self-check. **Record it:** `node {baseDir}/scripts/verification.mjs record <state_dir>` reads its answer verbatim from its transcript; no approved round → the guard holds `DONE`.
 3. Re-read `REQUEST.md` sentence by sentence against the result (not SPEC).
 4. `node {baseDir}/scripts/guard.mjs check <state_dir>` must be clean. A test that legitimately had to change gets `guard.mjs ack <id> --reason "…"` and stays in the report; everything else gets fixed.
 

@@ -19,7 +19,8 @@
  *
  * For the owning session:
  *   final status (PARTIAL, BLOCKED, PAUSED, WAITING_USER)      → stop
- *   DONE with open criteria or blocking integrity findings     → keep going (at most twice), saying what is missing
+ *   DONE with open criteria or blocking integrity findings     → keep going (at most twice), saying what is missing;
+ *                                                                the third time it sets PARTIAL (stop_reason done_refused)
  *   budget exceeded                                            → keep going (at most twice) to pause the run cleanly
  *   open criteria                                              → keep going; gives up after limits.max_hook_continues
  *                                                                continuations without progress (30) or
@@ -43,7 +44,8 @@ import { summarize } from "./summary.mjs";
 import { openRound } from "./verify.mjs";
 import * as usage from "./usage.mjs";
 import { deliver as deliverNotes } from "./inbox.mjs";
-import { closingGaps, progressLine } from "./plan.mjs";
+import { closingGaps, progressLine, setStateSections } from "./plan.mjs";
+import { appendEntry } from "./log.mjs";
 import { isTemplate, refresh } from "./report.mjs";
 import { planWarnings, waves } from "./waves.mjs";
 
@@ -179,6 +181,17 @@ export function refreshReport(d) {
   }
 }
 
+/**
+ * A DONE refused twice (criteria not passed or blocking integrity findings): STATE.md becomes PARTIAL with
+ * stop_reason done_refused, LOG.md says why and REPORT.md is rebuilt — the report never says DONE for it.
+ * Gaps that are only about closing (no "What was done", a report placeholder) do not demote: the work stands.
+ */
+export function demoteDone(d, why) {
+  setStateSections(d, {}, { status: "PARTIAL", stop_reason: "done_refused" });
+  appendEntry(d, "DONE refused — status set to PARTIAL by the stop hook", `- why: ${why}`);
+  refreshReport(d);
+}
+
 /** The reason to keep going, or null to let the agent stop. Updates the run's counter file. */
 /** A verification round is open (`scope` wrote verification/pending.json): the verifier is working, not the main session. */
 function roundOpen(d) {
@@ -262,11 +275,17 @@ export function decide(d, session, base, { background = 0, onIdle = null } = {})
       fs.rmSync(counter, { force: true });
       return null;
     }
-    if (!nudge("done_blocks")) return null; // said twice: the report will show the same findings
     const why = [];
     if (openN) why.push(`${openN} criteria are not passed (${s.open.slice(0, 10).map((x) => x.id).join(", ")})`);
     if (findings.length) why.push(`integrity findings: ${findings.slice(0, 8).map((v) => `${v.id} (${v.detail})`).join("; ")}`);
     if (gaps.length) why.push(`the run is not closed: ${gaps.join("; ")}`);
+    if (!nudge("done_blocks")) { // said twice: a refused DONE never stands — the hook sets the honest status itself
+      if (openN || findings.length) {
+        demoteDone(d, why.join(" and "));
+        fs.rmSync(counter, { force: true });
+      }
+      return null;
+    }
     return `smart-long-run: ${name}/STATE.md says DONE but ${why.join(" and ")}. DONE needs every criterion [x] and a clean ` +
       `\`node ${path.join(SCRIPTS_DIR, "guard.mjs")} check\`. Either fix it (run \`node ${path.join(SCRIPTS_DIR, "verify.mjs")}\` for ` +
       `unverified criteria; undo or \`guard.mjs ack\` test changes with a reason) or set the honest status — PARTIAL or BLOCKED — ` +
