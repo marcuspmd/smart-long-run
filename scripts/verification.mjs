@@ -235,7 +235,23 @@ export function builtBy(d) {
  * What the next round judges: { full, round, judge: [{id, why}], carry: [{id, from}], changed: [paths], why }.
  * `changed` = files changed since the gate whose mtime is after the previous round (or deleted).
  */
-export function scope(d, { full = false, early = false } = {}) {
+export function scope(d, opts = {}) {
+  const s = scopeOf(d, opts);
+  // what the verifier gets instead of the run's own account (plan.mjs report): the files changed since the seal
+  if (!s.early) s.sinceSeal = filesSinceSeal(d);
+  return s;
+}
+
+/** Files changed since the gate (state dir, agents' folders and generated output left out). */
+export function filesSinceSeal(d) {
+  try {
+    return changedFiles(d).map((f) => f.path).filter((f) => !TOOLING.test(f) && !inState(d, f));
+  } catch {
+    return [];
+  }
+}
+
+function scopeOf(d, { full = false, early = false } = {}) {
   const rounds = readRounds(d);
   const last = rounds.at(-1);
   const crits = parseDone(d);
@@ -414,7 +430,9 @@ export function scopeText(s) {
   const note = s.outside?.length ? [`  committed outside the run (not judged): ${s.outside.slice(0, 8).join(", ")}${s.outside.length > 8 ? ` (+${s.outside.length - 8})` : ""}`] : [];
   const hold = "  While it runs, do not re-run the suite or the other long commands yourself (verify.mjs holds those until `record`): wait for its answer.";
   const fixes = correctedLines(s.judge);
-  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...fixes, ...note, hold, ...review];
+  const files = s.sinceSeal?.length ? [`  Give the verifier the files changed since the seal (not plan.mjs report — the run's own account would anchor it): ` +
+    `${s.sinceSeal.slice(0, 30).join(", ")}${s.sinceSeal.length > 30 ? ` (+${s.sinceSeal.length - 30})` : ""}`] : [];
+  if (s.full) return [`[verification] round ${s.round} judges all ${s.judge.length} criteria (${s.why}).`, ...fixes, ...files, ...note, hold, ...review];
   if (s.docsOnly) return [`[verification] round ${s.round}: only documentation changed since round ${s.round - 1} (approved) — no verifier round: re-run \`verify.mjs <state_dir> ${s.rerun.join(" ")}\`; a pass keeps them [x].`, ...note];
   if (!s.judge.length) return [`[verification] round ${s.round}: nothing changed since round ${s.round - 1} and every criterion passed — no new round needed.`, ...note, ...review];
   const cmds = s.carry.filter((c) => c.command).map((c) => c.id);
@@ -422,6 +440,7 @@ export function scopeText(s) {
     `[verification] round ${s.round} judges ${s.judge.length} of ${s.judge.length + s.carry.length} criteria (incremental):`,
     ...s.judge.map((j) => `  - ${j.id} — ${j.why}`),
     ...fixes,
+    ...files,
     ...(s.carry.length ? [`  carried over (PASSED, files untouched since): ${s.carry.map((c) => `${c.id} (round ${c.from})`).join(", ")}`] : []),
     ...(s.changed.length ? [`  changed since round ${s.round - 1}: ${s.changed.slice(0, 12).join(", ")}${s.changed.length > 12 ? ` (+${s.changed.length - 12})` : ""}`] : []),
     ...note,

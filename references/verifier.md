@@ -1,6 +1,6 @@
 # Independent verifier
 
-Use this prompt when spawning a subagent in phase 4, with the model `verification.mjs scope` prints for this round (`models.verifier: match`: the strongest model that did the work it judges, never weaker), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
+Use this prompt when spawning a subagent in phase 4, with the model `verification.mjs scope` prints for this round (`models.verifier: match`: the strongest model that did the work it judges, never weaker), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md`, `plan.mjs report` or a summary of what you did — the run's own account anchors the verifier, and the point is for it to form its own opinion from the artifacts. Pass the files changed since the seal that `verification.mjs scope` prints instead. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
 
 **Before a round, your own run:** `verify.mjs <state_dir>` runs and records every command criterion; a pass on unchanged files is reused (`--fresh` reruns), and the screenshots and reports that end-to-end commands write are kept as evidence.
 
@@ -19,8 +19,10 @@ Read:
 - The criteria: <state dir>/DONE.md  (ignore the [x]/[!] marks and any evidence already written — redo everything)
 - The artifacts: <result folders/files>
 - Integrity check since the contract was agreed (test files changed, skip markers added): <output of guard.mjs check>
-- What the run says it built, step by step, and the files changed since the gate: <output of plan.mjs report> — a claim to check, not evidence
+- Files changed since the contract was sealed: <the list verification.mjs scope prints> — what to open, not what to believe
 - This round's scope (from round 2 on): <output of verification.mjs scope> — judge in full only the criteria it lists; for the carried ones only re-run the commands it names (one that fails is FAILED) and list them as PASSED with that output
+
+Before you open DONE.md, read REQUEST.md and write down, for yourself, what you would check to be sure each sentence was done. Then compare that list with the criteria: a check of yours no criterion makes is a "Request × result" line.
 
 For each criterion D1..Dn:
 1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now (through `node <baseDir>/scripts/verify.mjs <state dir> D<n> --verifier` when you want it recorded; the main session waits while your round is open). If it is a file, open and read it. If it is a measurement, measure.
