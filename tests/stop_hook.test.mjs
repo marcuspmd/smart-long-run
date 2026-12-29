@@ -208,14 +208,23 @@ describe("closing the run", () => {
     assert.equal(hook(), null); // said twice; the report shows the same thing
   });
 
-  it("gives up after the total number of forced continuations, progress or not", () => {
+  it("after the total number of forced continuations, progress or not, asks twice for BLOCKED and then sets it itself", () => {
     const env = { LONGRUN_MAX_CONTINUES_TOTAL: "3" };
     const call = () => run(["--env", "claude-code"], { session_id: "s1", cwd: p.root }, env);
     for (let i = 0; i < 3; i++) {
       p.writeState({ phase: `execution-${i}` }); // "progress" every time: the no-progress counter never trips
       assert.ok(call().includes("block"));
     }
+    for (let i = 0; i < 2; i++) {
+      p.writeState({ phase: `execution-${5 + i}` });
+      const out = JSON.parse(call());
+      assert.ok(out.reason.includes("3 forced continuations in all") && out.reason.includes("stop_reason: hook_limit"));
+    }
     p.writeState({ phase: "execution-9" });
     assert.equal(call(), "");
+    const st = fs.readFileSync(path.join(p.state, "STATE.md"), "utf8");
+    assert.match(st, /^status: BLOCKED/m);
+    assert.match(st, /^stop_reason: hook_limit/m);
+    assert.ok(fs.existsSync(path.join(p.state, "REPORT.md")), "the hook writes the report from the records");
   });
 });

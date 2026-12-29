@@ -1,5 +1,7 @@
 # Token economy — what costs, what breaks the cache, how to see it
 
+At the gate, show the `cache:` line that `env.mjs` prints (the main session's model, effort and fast mode): changing any of them during the run rebuilds the cache.
+
 What a run spends is mostly **re-reading the context**: every request sends the whole conversation again. A
 warm cache makes that cheap (Claude: 0.025×–0.1× the input price; Gemini: 90–95% off). A cold cache writes it
 all again (Claude: 1.25×, or 2× with the 1-hour cache). So the biggest saving is **not losing the cache**, and

@@ -153,12 +153,12 @@ describe("guard (git project)", () => {
     assert.deepEqual(ids(), ["skip:ATest.java", "skip:a_test.go", "skip:test_a.py", "skip:tests/CTest.php", "skip:tests/b.rs"]);
   });
 
-  it("an approved criterion cannot change or vanish; a provisional one may, and is noted", () => {
+  it("an approved criterion cannot change or vanish; a provisional one is noted and held until a round judges the new wording", () => {
     guard.seal(p.state);
     done(DONE.replace("handles quoted separators", "handles separators").replace("a few cents", "at most ((1+i)^n − 1)/i cents")
       .replace(/- \[ \] D3.*\n/, ""));
     const r = guard.check(p.state);
-    assert.deepEqual(r.violations.map((v) => v.id).sort(), ["criterion_changed:D1", "criterion_removed:D3"]);
+    assert.deepEqual(r.violations.map((v) => v.id).sort(), ["corrected_unjudged:D2", "criterion_changed:D1", "criterion_removed:D3"]);
     assert.ok(r.violations.every((v) => v.blocking && !v.ackable));
     assert.ok(r.notes.some((n) => n.includes("provisional criterion corrected: D2")));
     assert.equal(guard.ack(p.state, "criterion_changed:D1", "it reads better").ok, false);

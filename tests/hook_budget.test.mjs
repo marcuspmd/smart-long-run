@@ -27,7 +27,11 @@ describe("Stop hook and budget", () => {
       assert.ok(out.reason.includes("status: PAUSED"));
       assert.ok(out.reason.includes("stop_reason: time_limit"));
     }
-    assert.equal(hook(), null); // told twice: let it stop
+    assert.equal(hook(), null); // told twice: the hook pauses the run itself and lets it stop
+    const st = fs.readFileSync(path.join(p.state, "STATE.md"), "utf8");
+    assert.match(st, /^status: PAUSED/m);
+    assert.match(st, /^stop_reason: time_limit/m);
+    assert.equal(hook(), null); // a paused run is never blocked
   });
 
   it("a paused run is never blocked", () => {

@@ -17,7 +17,7 @@
    (after every step: budget check — 80% → wrap up, 100% → PAUSED)
 ```
 
-If you are away ("vou sair"), it does not stall at the gate: it records its assumptions, marks its criteria as _provisional_, and puts both at the top of the report for you to review.
+If you are away ("vou sair"), it does not stall at the gate: it records its assumptions, marks its criteria as _provisional_, and puts both at the top of the report for you to review. Before any work, a verifier reviews that contract alone (the contract round); a provisional criterion may then be made more exact, never removed or made easier, and the verifier judges each correction before / after.
 
 ## State folder and sessions
 

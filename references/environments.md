@@ -51,14 +51,15 @@ Optional, recommended for unattended or multi-hour runs. One script, `scripts/st
 
 What it decides, for the session that owns the run:
 
-- **lets it stop** on `PARTIAL`, `BLOCKED`, `PAUSED`, `WAITING_USER`, on a clean `DONE`, and when there are no criteria yet;
-- **`DONE` with open criteria or blocking integrity findings** → keeps going (at most twice), saying what is missing: fix it, or set the honest status;
-- **budget exceeded** → keeps going (at most twice) with the instruction to pause the run (`status: PAUSED`, report with usage); at `WARN` it adds the wrap-up instruction to its usual message;
+- **lets it stop** on `PARTIAL`, `BLOCKED`, `PAUSED`, on a clean `DONE`, and when there are no criteria yet; on `WAITING_USER` once no open criterion is left that does not depend (`after:`) on the `[?]` ones — before that it sends the session back twice to finish them;
+- **only `[?]` criteria left** → asks twice to close `PARTIAL` with them first in the report, then sets `PARTIAL` (`stop_reason: waiting_user_decision`) itself;
+- **`DONE` with open criteria or blocking integrity findings** → keeps going (at most twice), saying what is missing: fix it, or set the honest status; the third time it sets `status: PARTIAL`, `stop_reason: done_refused` itself, logs why and refreshes `REPORT.md` (without the hook, `report.mjs` still reports such a DONE as PARTIAL);
+- **budget exceeded** → keeps going (at most twice) with the instruction to pause the run (`status: PAUSED`, report with usage), then sets `PAUSED` itself; at `WARN` it adds the wrap-up instruction to its usual message;
 - **open criteria** → keeps going: re-read `STATE.md`, continue from "Next step";
 - **lets the turn end, without counting a forced continuation,** while only subagents run and nothing is ready to start, or while a verification round is open with every step done: their completion wakes the agent;
 - **every criterion `[x]` but still `IN_PROGRESS`** → keeps going (at most twice): `verify.mjs`, `guard.mjs check`, `REPORT.md`, final status.
 
-**Loop guards.** It gives up after `limits.max_hook_continues` forced continuations without progress (default 30; the counter resets when status or phase changes, more criteria pass or more `PLAN.md` tasks are ticked) and after `limits.max_hook_continues_total` in all (default 200). Env: `LONGRUN_MAX_CONTINUES`, `LONGRUN_MAX_CONTINUES_TOTAL` (0 = never force). In Antigravity it never prolongs a cancelled or errored turn, a platform limit, or a turn with background work still running. Claude Code itself ends the turn after 8 consecutive hook continuations with no tool call in between.
+**Loop guards.** After `limits.max_hook_continues` forced continuations without progress (default 30; the counter resets when status or phase changes, more criteria pass or more `PLAN.md` tasks are ticked) or `limits.max_hook_continues_total` in all (default 200) it stops forcing work: it asks twice for `status: BLOCKED` with the report, then sets `BLOCKED` (`stop_reason: no_progress` or `hook_limit`) itself and writes the report from the records — a run never ends silently `IN_PROGRESS`. An exceeded budget is checked first and ends the same way as `PAUSED`. Env: `LONGRUN_MAX_CONTINUES`, `LONGRUN_MAX_CONTINUES_TOTAL` (0 = never force). In Antigravity it never prolongs a cancelled or errored turn, a platform limit, or a turn with background work still running. Claude Code itself ends the turn after 8 consecutive hook continuations with no tool call in between.
 
 ```bash
 bash {baseDir}/scripts/install-hook.sh                      # the agent env.mjs detects, this project
@@ -131,7 +132,9 @@ These formats are the agents' own and can change with a release. The readers ski
 - Resume a session with `codex resume` (same thread, same rollout) or start a new one and say "continua de onde parou" — a new thread attaches itself with `session.mjs attach`.
 
 ### Claude app (cloud / desktop), others
-- No stop hook and no transcript: the discipline of not stopping before done comes from the flow itself, and usage is wall clock only.
+- No stop hook and no transcript: the discipline of not stopping before done comes from the flow itself, and usage is wall clock only. Say so at the gate, with the other two differences: verification is a recorded self-check, and a token limit cannot be enforced.
+- Nothing wakes you when a subagent finishes (`env.mjs --get wake`): wait for each result in the same turn.
+- Where the working folder does not outlive the conversation, keep `.longrun/` in the project's files or a repository, or tell the user at the gate that "continua de onde parou" in a later conversation will not find the run.
 - Claude app: mirror the plan stages in the task list; `SendUserMessage` for what the user must read when not watching (gate, irreversible decision, report); if the task outlives the session and the user agreed at the gate, schedule a continuation that starts with "read `.longrun/…/STATE.md` and continue with the smart-long-run skill".
 - No subagents: the adversarial self-check in `references/verifier.md` (where the agent has a spawn tool — Codex without `multi_agent` included — record it with `--deviation "why"`). Without model choice, log `model: n/a` on spawns.
 

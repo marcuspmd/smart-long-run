@@ -23,7 +23,8 @@ afterEach(() => p.cleanup());
 describe("report.mjs", () => {
   it("fills everything the records hold and leaves only the judgement parts as <fill…>", () => {
     const t = build(p.state);
-    assert.match(t, /\*\*Status: DONE\*\* — <fill: one sentence on the result> · 1\/2 criteria passed/);
+    // STATE.md says DONE with D2 open: the report says PARTIAL (critical review C1)
+    assert.match(t, /\*\*Status: PARTIAL \(DONE refused: D2\)\*\* — <fill: one sentence on the result> · 1\/2 criteria passed/);
     assert.match(t, /Theme is Google Cloud \(assumed, no gate\)/);
     assert.match(t, /## What was done[\s\S]*totals over every page/);
     assert.match(t, /\| D1 \| dashboard totals \| ✅ \| command never ran \|/);
@@ -66,7 +67,7 @@ describe("report.mjs", () => {
     const hand = "# Report\n\n## What was done\n\nD1 built: x.ts with the parser and its tests.\n";
     const t = refresh(p.state, hand);
     assert.equal(unfilled(t), 0);
-    assert.match(t, /\*\*Status: DONE\*\* — 1\/2 criteria passed/);
+    assert.match(t, /\*\*Status: PARTIAL \(DONE refused: D2\)\*\* — 1\/2 criteria passed/);
   });
 });
 

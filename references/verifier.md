@@ -1,6 +1,8 @@
 # Independent verifier
 
-Use this prompt when spawning a subagent in phase 4, with the model `verification.mjs scope` prints for this round (`models.verifier: match`: the strongest model that did the work it judges, never weaker), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md` or a summary of what you did — the point is for the verifier to form its own opinion from the artifacts. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
+Use this prompt when spawning a subagent in phase 4, with the model `verification.mjs scope` prints for this round (`models.verifier: match`: the strongest model that did the work it judges, never weaker), logged as `spawn (verifier → <model>)`; how to spawn in each agent is in `environments.md`. Pass real paths; do **not** pass `LOG.md`, `plan.mjs report` or a summary of what you did — the run's own account anchors the verifier, and the point is for it to form its own opinion from the artifacts. Pass the files changed since the seal that `verification.mjs scope` prints instead. Do pass the output of `node {baseDir}/scripts/guard.mjs check <state_dir>`: it is a fact about the artifacts (which tests changed since the gate), not your account of the work. Ask it to answer in the configured `language`.
+
+**Before a round, your own run:** `verify.mjs <state_dir>` runs and records every command criterion; a pass on unchanged files is reused (`--fresh` reruns), and the screenshots and reports that end-to-end commands write are kept as evidence.
 
 **From the second round on, pass the scope.** `node {baseDir}/scripts/verification.mjs scope <state_dir>` lists what the round judges: what did not pass, what the rework touched (`files:`), and the manual end-to-end criteria; the rest carry their PASSED over and only have their commands re-run. A file outside every criterion's `files:` is judged with the criteria of the step that built it (its `plan.mjs done` record in LOG.md); only a file no glob and no step owns makes it a full round — so always record steps with `plan.mjs done` (and `--files` when git cannot see them); `--full` forces one (say, when the rework was large). `record` fills the carried verdicts in. **Docs-only changes need no round:** after an APPROVED regular round, when only documentation changed (`.md`/`.mdx`/`.txt`/`.rst` outside test directories) and every criterion that change pulls in has a command, `scope` asks for no verifier round — it prints the ids to re-run with `verify.mjs <state_dir> D…`, and a pass keeps them `[x]`. Any code change, a manual criterion, or a REJECTED last round still gets a round.
 
@@ -17,8 +19,10 @@ Read:
 - The criteria: <state dir>/DONE.md  (ignore the [x]/[!] marks and any evidence already written — redo everything)
 - The artifacts: <result folders/files>
 - Integrity check since the contract was agreed (test files changed, skip markers added): <output of guard.mjs check>
-- What the run says it built, step by step, and the files changed since the gate: <output of plan.mjs report> — a claim to check, not evidence
+- Files changed since the contract was sealed: <the list verification.mjs scope prints> — what to open, not what to believe
 - This round's scope (from round 2 on): <output of verification.mjs scope> — judge in full only the criteria it lists; for the carried ones only re-run the commands it names (one that fails is FAILED) and list them as PASSED with that output
+
+Before you open DONE.md, read REQUEST.md and write down, for yourself, what you would check to be sure each sentence was done. Then compare that list with the criteria: a check of yours no criterion makes is a "Request × result" line.
 
 For each criterion D1..Dn:
 1. Run the verification method described ("verify: ..."). If it is a command, run it yourself now (through `node <baseDir>/scripts/verify.mjs <state dir> D<n> --verifier` when you want it recorded; the main session waits while your round is open). If it is a file, open and read it. If it is a measurement, measure.
@@ -35,7 +39,8 @@ Time: run independent commands in one shell call, not one call each. In a browse
 Screenshots: save the ones that prove or disprove a criterion (the screen at each width, the error you found) to a file and keep them — `node <baseDir>/scripts/evidence.mjs attach <state dir> D<n> <file> --caption "what it shows"` — and name them in your verdict line. They are what the developer will look at. The same goes for text output (test logs, SQL checks, oracle reports): the caption says what the file proves, not which command wrote it ("FEFO + weights: 55/55 settlements recalculated, diff 0", not "make benchmark-billing 6/6"). The dashboard and the report show the caption above the file's first lines.
 
 Also check:
-- Re-read REQUEST.md sentence by sentence: did anything the user asked for not become a requirement in SPEC, or become one but not get met in the result? This is the most valuable finding you can make.
+- Re-read REQUEST.md sentence by sentence: did anything the user asked for not become a requirement in SPEC, or become one but not get met in the result? This is the most valuable finding you can make. Write each one under "Request × result": any line there other than "all covered" rejects the round, even with every criterion PASSED.
+- A criterion the scope marks "corrected after the seal" (no gate): compare its before and after. If the new wording demands less than the old one, or less than the request, it is FAILED.
 - Any requirement R in SPEC with no criterion covering it?
 - Was any test/criterion weakened, skipped (skip/only/xit/@Disabled) or deleted? For every test file the integrity check lists as changed, open the diff and decide whether the change serves the requirement or only makes the work pass.
 - Does anything in the result contradict "Out of scope"?
@@ -47,7 +52,7 @@ Answer in this format, with no preamble:
 - D2: FAILED — <what you saw> — <likely cause>
 
 ## Request × result
-- <sentence of the request without a requirement or not met — or "all covered">
+- <sentence of the request without a requirement or not met — one per line — or exactly "all covered">
 
 ## General findings
 - <uncovered requirement, weakened test, scope deviation — or "none">
@@ -57,6 +62,24 @@ APPROVED | REJECTED (<failed criteria>)
 ```
 
 ---
+
+## Contract round (gate: assumed)
+
+With `gate: assumed` nobody but its author read the contract. Before the first step, spawn the verifier (`models.verifier`, description "contract review" — not "verifier", so a later round does not take it for its own) with only `REQUEST.md`, `SPEC.md`, `DONE.md` and the attached files, and this prompt:
+
+```
+You review a contract before any work starts. Read <state dir>/REQUEST.md sentence by sentence, then SPEC.md and DONE.md.
+List every sentence of the request that no criterion decides (a named case, a buried requirement, a file that demands
+something the text never mentions), and every criterion a stub or a hardcoded answer would pass. No preamble:
+
+## Request × result
+- <sentence of the request no criterion decides — or exactly "all covered">
+
+## Weak criteria
+- D<n>: <how it could pass without the work being done — or "none">
+```
+
+Record it: `node {baseDir}/scripts/verification.mjs contract <state_dir>` (read from the subagent's transcript; `--file` where transcripts cannot be read; `--by self-check --deviation "why"` only where spawning is impossible). It is not a verification round and counts toward no limit. Fold each finding into `SPEC.md` / `DONE.md` before the first step (new or stricter criteria stay `(provisional)`). Until it is recorded, `guard.mjs` holds `DONE` (`contract_unreviewed`) on a run sealed with `gate: assumed`.
 
 ## Using the answer
 
@@ -79,8 +102,10 @@ APPROVED | REJECTED (<failed criteria>)
   `verification_round` (regular rounds only — early rounds never count toward the limit) and `phase: rework | verification` in `STATE.md`, and logs the round in `LOG.md`.
   Never summarize the answer from memory instead: the chat is lost at the next compaction.
 - `guard.mjs` reads the rounds: a criterion you mark `[x]` again after a FAILED verdict stays a blocking
-  `rejected:D<n>` finding, and every criterion `[x]` with no round recorded is `unreviewed` — only a new
-  recorded round clears them. Neither can be acknowledged.
+  `rejected:D<n>` finding, every criterion `[x]` with no round recorded is `unreviewed`, a "Request × result" gap
+  in the latest regular round is `request_gap`, and a provisional criterion corrected after the seal that no regular
+  round has judged in its new wording is `corrected_unjudged:D<n>` — only a new recorded round clears them. None can be
+  acknowledged. Removing a provisional criterion is `provisional_removed:D<n>`: put it back, or ack it with the reason.
 - An answer without "- D<n>: PASSED | FAILED — …" lines is saved as `verification/unparsed-*.md` and
   changes nothing (exit 1): ask the verifier for the format above and record again.
 - Disagreement (you marked `[x]`, it says FAILED): the criterion becomes `[!]` until you reproduce and understand the difference. If after investigating you have clear evidence it was wrong (e.g. ran the command in the wrong folder), log it with the evidence and mark `[x]`.

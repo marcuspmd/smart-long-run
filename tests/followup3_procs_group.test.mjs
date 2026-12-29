@@ -16,7 +16,10 @@ after(() => {
   if (childPid) { try { process.kill(childPid, "SIGKILL"); } catch {} }
   p.cleanup();
 });
-const isUp = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// a killed child whose parent already exited is reparented to PID 1; where PID 1 does not reap (some containers) it
+// stays a zombie, which kill(pid, 0) still finds: a zombie is dead, as procs.mjs itself counts it
+const zombie = (pid) => String(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout).trim().startsWith("Z");
+const isUp = (pid) => { try { process.kill(pid, 0); } catch { return false; } return !zombie(pid); };
 const sleep = (ms) => spawnSync("node", ["-e", `setTimeout(()=>{},${ms})`]);
 
 describe("procs stop waits for the group (D62)", () => {

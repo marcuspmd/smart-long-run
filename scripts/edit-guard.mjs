@@ -201,8 +201,10 @@ export function decide(payload, environ = process.env, envFlag = null) {
   if (poll && String(cfgGet("limits.no_polling", root, "true")) !== "false") {
     return `smart-long-run: \`${poll}\` polls with sleep and holds the main session while it waits. Start the long command in the ` +
       "background instead (Claude Code: Bash with run_in_background; Codex/Antigravity: a background terminal) and you are notified " +
-      "when it ends — or wait on a condition with the Monitor tool. Waiting for subagents needs nothing: end the turn, you are woken " +
-      "when they finish. Meanwhile do other work of the run.";
+      "when it ends — or wait on a condition with the Monitor tool. " +
+      (n.env === "codex" ? "Waiting for subagents: `wait_agent` when the next step is blocked on the result. "
+        : "Waiting for subagents needs nothing: end the turn, you are woken when they finish. ") +
+      "Meanwhile do other work of the run.";
   }
   if (loud && String(cfgGet("limits.quiet_commands", root, "true")) !== "false") {
     return `smart-long-run: \`${loud.slice(0, 80)}\` would put its whole output in the main session's context, re-read by every later request. ` +

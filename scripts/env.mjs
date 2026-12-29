@@ -6,7 +6,7 @@
  * Usage:
  *   node env.mjs            human summary (read it in phase 0)
  *   node env.mjs --json     machine-readable
- *   node env.mjs --get goal print one capability (environment | goal | grill_me | subagents | questions | continuity | budget)
+ *   node env.mjs --get goal print one capability (environment | goal | grill_me | subagents | wake | questions | continuity | budget)
  *   node env.mjs --detect   only the environment detected from the process variables (ignores config)
  *
  * Environment = $LONGRUN_ENV, else the agent detected from the process environment, else config
@@ -141,7 +141,7 @@ export function liveHookScripts(file, root) {
   return out;
 }
 
-const stopHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /stop-hook\.mjs$/.test(s)));
+export const stopHookInstalled = (root, env) => hookFiles(root, env).some((f) => liveHookScripts(f, root).some((s) => /stop-hook\.mjs$/.test(s)));
 
 /** The agents whose PreToolUse hook can tell a subagent's write from the main session's (install-hook.sh installs it). */
 export const GUARD_ENVS = new Set(["claude-code", "antigravity", "codex"]);
@@ -366,6 +366,12 @@ export function describe(root = null, environ = process.env) {
     info.continuity = "state files in .longrun/ + the goal protocol (references/goal.md); no stop hook here";
     info.usage = "wall-clock time only — tokens n/a, so only the time budget is enforceable";
   }
+  // whether a finished background subagent wakes the main session (SKILL.md phase 3): only there may the turn end while
+  // subagents run; elsewhere an ended turn stops the run until the user comes back
+  info.wakes = ["claude-code", "antigravity"].includes(env);
+  info.wake = info.wakes
+    ? "a finished subagent wakes you: after spawning a parallel stage, end the turn — never poll"
+    : "nothing wakes you when a subagent finishes: wait for each result in this turn (an ended turn stops the run)";
   if (mcpServerInstalled(root)) info.questions = MCP_GATE + info.questions;
   return info;
 }
@@ -380,6 +386,7 @@ export function human(info) {
     `goal mode:   ${info.goal.use} — ${info.goal.how}`,
     `/grill-me:   ${info.grill_me.use} — ${info.grill_me.how}`,
     `subagents:   ${info.subagents}`,
+    `wake:        ${info.wake}`,
     `questions:   ${info.questions}`,
     `continuity:  ${info.continuity}`,
     `usage:       ${info.usage}`,
@@ -396,7 +403,7 @@ export function human(info) {
 }
 
 if (isMain(import.meta.url)) {
-  const GETS = ["environment", "goal", "grill_me", "subagents", "questions", "continuity", "usage", "budget"];
+  const GETS = ["environment", "goal", "grill_me", "subagents", "wake", "questions", "continuity", "usage", "budget"];
   let a;
   try {
     a = parseArgs(process.argv.slice(2), {
